@@ -1,0 +1,259 @@
+/*
+ * Copyright (c) 2024 loxilb-io
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package gpumon
+
+import (
+	"context"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/loxilb-io/loxilb-ebpf-agent/options"
+	"github.com/sirupsen/logrus"
+)
+
+// GPUMonitor is the main GPU monitoring component
+type GPUMonitor struct {
+	opts     *options.Options
+	ebpfMon  EBPFMonitor
+	nvmlMon  NVMLMonitor
+	exporter PrometheusExporter
+	grpcAPI  GRPCServer
+
+	mu       sync.RWMutex
+	running  bool
+	stopCh   chan struct{}
+
+	// Cached metrics
+	lastGPUMetrics     map[int]*GPUMetrics
+	lastProcessMetrics map[uint32]*ProcessMetrics
+	lastUpdate         time.Time
+}
+
+// NewGPUMonitor creates a new GPU monitor instance
+func NewGPUMonitor(opts *options.Options) (*GPUMonitor, error) {
+	monitor := &GPUMonitor{
+		opts:   opts,
+		stopCh: make(chan struct{}),
+	}
+
+	// Initialize eBPF monitor (will be implemented later)
+	ebpfMon, err := NewEBPFMonitor(opts)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create eBPF monitor: %v", err)
+	}
+	monitor.ebpfMon = ebpfMon
+
+	// Initialize NVML monitor (will be implemented later)
+	nvmlMon, err := NewNVMLMonitor(opts)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create NVML monitor: %v", err)
+	}
+	monitor.nvmlMon = nvmlMon
+
+	// Initialize Prometheus exporter
+	exporter, err := NewPrometheusExporter(opts)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create Prometheus exporter: %v", err)
+	}
+	monitor.exporter = exporter
+
+	// Initialize gRPC API server
+	grpcAPI, err := NewGRPCServer(opts, monitor)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create gRPC server: %v", err)
+	}
+	monitor.grpcAPI = grpcAPI
+
+	return monitor, nil
+}
+
+// Start begins GPU monitoring
+func (g *GPUMonitor) Start(ctx context.Context) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	if g.running {
+		return fmt.Errorf("monitor already running")
+	}
+
+	logrus.Info("Starting GPU monitor components...")
+
+	// Start eBPF monitoring
+	if err := g.ebpfMon.Start(ctx); err != nil {
+		return fmt.Errorf("failed to start eBPF monitor: %v", err)
+	}
+
+	// Start NVML monitoring
+	if err := g.nvmlMon.Start(ctx); err != nil {
+		return fmt.Errorf("failed to start NVML monitor: %v", err)
+	}
+
+	// Start Prometheus exporter
+	if err := g.exporter.Start(ctx); err != nil {
+		return fmt.Errorf("failed to start Prometheus exporter: %v", err)
+	}
+
+	// Start gRPC API server
+	if err := g.grpcAPI.Start(ctx); err != nil {
+		return fmt.Errorf("failed to start gRPC server: %v", err)
+	}
+
+	// Start main monitoring loop
+	go g.monitorLoop(ctx)
+
+	g.running = true
+	return nil
+}
+
+// Close shuts down the GPU monitor
+func (g *GPUMonitor) Close() error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	if !g.running {
+		return nil
+	}
+
+	logrus.Info("Stopping GPU monitor...")
+
+	// Signal stop
+	close(g.stopCh)
+
+	// Stop components
+	if g.grpcAPI != nil {
+		g.grpcAPI.Stop()
+	}
+
+	if g.exporter != nil {
+		g.exporter.Stop()
+	}
+
+	if g.nvmlMon != nil {
+		g.nvmlMon.Stop()
+	}
+
+	if g.ebpfMon != nil {
+		g.ebpfMon.Stop()
+	}
+
+	g.running = false
+	return nil
+}
+
+// monitorLoop runs the main monitoring cycle
+func (g *GPUMonitor) monitorLoop(ctx context.Context) {
+	ticker := time.NewTicker(g.opts.MetricsInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-g.stopCh:
+			return
+		case <-ticker.C:
+			g.collectAndProcess()
+		}
+	}
+}
+
+// collectAndProcess performs one cycle of data collection and processing
+func (g *GPUMonitor) collectAndProcess() {
+	start := time.Now()
+
+	// Collect GPU device metrics from NVML
+	var gpuMetrics map[int]*GPUMetrics
+	if g.nvmlMon != nil {
+		gpuMetrics = g.nvmlMon.GetDeviceStats()
+	} else {
+		gpuMetrics = make(map[int]*GPUMetrics)
+	}
+
+	// Collect process metrics from eBPF
+	var processMetrics map[uint32]*ProcessMetrics
+	if g.ebpfMon != nil {
+		processMetrics = g.ebpfMon.GetProcessStats()
+	} else {
+		processMetrics = make(map[uint32]*ProcessMetrics)
+	}
+
+	// Update cached metrics
+	g.mu.Lock()
+	g.lastGPUMetrics = gpuMetrics
+	g.lastProcessMetrics = processMetrics
+	g.lastUpdate = time.Now()
+	g.mu.Unlock()
+
+	// Update Prometheus metrics
+	if g.exporter != nil {
+		g.exporter.UpdateMetrics(gpuMetrics, processMetrics)
+	}
+
+	duration := time.Since(start)
+	if duration > g.opts.MetricsInterval/2 {
+		logrus.WithFields(logrus.Fields{
+			"duration": duration,
+			"gpu_devices": len(gpuMetrics),
+			"processes": len(processMetrics),
+		}).Warn("Monitoring cycle took longer than expected")
+	} else {
+		logrus.WithFields(logrus.Fields{
+			"duration": duration,
+			"gpu_devices": len(gpuMetrics),
+			"processes": len(processMetrics),
+		}).Debug("GPU monitoring cycle completed")
+	}
+}
+
+// GetGPUMetrics returns current GPU metrics
+func (g *GPUMonitor) GetGPUMetrics() map[int]*GPUMetrics {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+
+	if g.lastGPUMetrics == nil {
+		return make(map[int]*GPUMetrics)
+	}
+
+	// Return a copy to avoid race conditions
+	result := make(map[int]*GPUMetrics, len(g.lastGPUMetrics))
+	for id, metrics := range g.lastGPUMetrics {
+		metricsCopy := *metrics
+		result[id] = &metricsCopy
+	}
+
+	return result
+}
+
+// GetProcessMetrics returns current process metrics
+func (g *GPUMonitor) GetProcessMetrics() map[uint32]*ProcessMetrics {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+
+	if g.lastProcessMetrics == nil {
+		return make(map[uint32]*ProcessMetrics)
+	}
+
+	// Return a copy to avoid race conditions
+	result := make(map[uint32]*ProcessMetrics, len(g.lastProcessMetrics))
+	for pid, metrics := range g.lastProcessMetrics {
+		metricsCopy := *metrics
+		result[pid] = &metricsCopy
+	}
+
+	return result
+}

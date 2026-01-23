@@ -1,0 +1,39 @@
+graph TB
+    subgraph "Client Network - 10.10.10.0/24"
+        Client["<b>Client Host (l3h1)</b><br/>IP: 10.10.10.1<br/>Gateway: 10.10.10.254<br/><br/>Test Client<br/>TCP Connections<br/>Source Port: 55001"]
+    end
+
+    subgraph "LoxiLB Load Balancer (llb1)"
+        LB["<b>LoxiLB</b><br/>Hash-Based Selection<br/><br/>Interfaces:<br/>eth1: 10.10.10.254<br/>eth2: 31.31.31.254<br/>eth3: 32.32.32.254<br/>eth4: 33.33.33.254<br/><br/><b>VIP: 20.20.20.1:2020</b><br/>Algorithm: Hash<br/>Target Port: 8080"]
+    end
+
+    subgraph "Backend Network 1 - 31.31.31.0/24"
+        EP1["<b>Backend Server 1 (l3ep1)</b><br/>IP: 31.31.31.1<br/>Port: 8080<br/>Response: 'server1'<br/>Weight: 1"]
+    end
+
+    subgraph "Backend Network 2 - 32.32.32.0/24"
+        EP2["<b>Backend Server 2 (l3ep2)</b><br/>IP: 32.32.32.1<br/>Port: 8080<br/>Response: 'server2'<br/>Weight: 1"]
+    end
+
+    subgraph "Backend Network 3 - 33.33.33.0/24"
+        EP3["<b>Backend Server 3 (l3ep3)</b><br/>IP: 33.33.33.1<br/>Port: 8080<br/>Response: 'server3'<br/>Weight: 1"]
+    end
+
+    Client -->|"TCP: 10.10.10.1:55001<br/>-> 20.20.20.1:2020"| LB
+    LB -->|"Hash Selection<br/>31.31.31.254 -> 31.31.31.1:8080"| EP1
+    LB -->|"Hash Selection<br/>32.32.32.254 -> 32.32.32.1:8080"| EP2
+    LB -->|"Hash Selection<br/>33.33.33.254 -> 33.33.33.1:8080"| EP3
+
+    HashNote["<b>Hash Algorithm</b><br/>hash = f(src_ip, src_port, dst_ip, dst_port, protocol)<br/>backend = backends[hash % 3]<br/><br/><b>Session Affinity</b><br/>Same 5-tuple -> Same backend<br/>10.10.10.1:55001 -> Consistent backend selection"]
+
+    LB -.->|"Deterministic Selection"| HashNote
+
+    classDef clientStyle fill:#e1f5ff,stroke:#01579b,stroke-width:2px,color:#000
+    classDef lbStyle fill:#fff9c4,stroke:#f57f17,stroke-width:3px,color:#000
+    classDef backendStyle fill:#c8e6c9,stroke:#2e7d32,stroke-width:2px,color:#000
+    classDef noteStyle fill:#fff3e0,stroke:#e65100,stroke-width:2px,color:#000,stroke-dasharray: 5 5
+
+    class Client clientStyle
+    class LB lbStyle
+    class EP1,EP2,EP3 backendStyle
+    class HashNote noteStyle

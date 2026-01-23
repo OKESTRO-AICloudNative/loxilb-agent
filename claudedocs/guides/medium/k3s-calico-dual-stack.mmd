@@ -1,0 +1,107 @@
+graph TB
+    subgraph "Client Zone"
+        USER[("Client (user)<br/>───────────<br/>IPv4: 1.1.1.1/24<br/>IPv6: 3ffe::1/64")]
+    end
+
+    subgraph "Edge Router Zone"
+        R1[("Router (r1)<br/>───────────<br/>IPv4 Interfaces:<br/>• 1.1.1.254/24 (to user)<br/>• 11.11.11.254/24 (to llb1)<br/>IPv6 Interfaces:<br/>• 3ffe::10/64 (to user)<br/>• 4ffe::10/64 (to llb1)")]
+    end
+
+    subgraph "External Load Balancer Zone"
+        LLB1[("LoxiLB (llb1)<br/>───────────<br/>External LB Instance<br/>───────────<br/>IPv4 Interfaces:<br/>• 11.11.11.1/24 (to r1)<br/>• 10.10.10.1/24 (to r2)<br/>• 12.12.12.1/24 (to K3s)<br/>IPv6 Interfaces:<br/>• 4ffe::1/64 (to r1)<br/>• 5ffe::1/64 (to r2)<br/>• 8ffe::1/96 (to K3s)<br/>───────────<br/>Service VIPs:<br/>• 20.20.20.1 (Static IPv4)<br/>• 2001::1 (Static IPv6)<br/>• 123.123.123.0/24 (IPAM Pool IPv4)<br/>• 2001::1/128 (IPAM Pool IPv6)<br/>───────────<br/>Services:<br/>• NAT64: 2001::1:1064 → IPv4 EPs<br/>• NAT66: 2001::1:1066 → IPv6 EPs")]
+    end
+
+    subgraph "Core Router Zone"
+        R2[("Router (r2)<br/>───────────<br/>IPv4 Interfaces:<br/>• 10.10.10.254/24 (to llb1)<br/>• 31.31.31.254/24 (to ep1)<br/>• 32.32.32.254/24 (to ep2)<br/>• 33.33.33.254/24 (to ep3)<br/>IPv6 Interfaces:<br/>• 5ffe::10/64 (to llb1)<br/>• 6ffa::10/64 (to ep1)<br/>• 6ffb::10/64 (to ep2)<br/>• 6ffc::10/64 (to ep3)")]
+    end
+
+    subgraph "Backend Endpoint Zone"
+        EP1[("Endpoint (ep1)<br/>───────────<br/>IPv4: 31.31.31.1/24<br/>IPv6: 6ffa::1/64")]
+        EP2[("Endpoint (ep2)<br/>───────────<br/>IPv4: 32.32.32.1/24<br/>IPv6: 6ffb::1/64")]
+        EP3[("Endpoint (ep3)<br/>───────────<br/>IPv4: 33.33.33.1/24<br/>IPv6: 6ffc::1/64")]
+    end
+
+    subgraph "K3s Cluster - Host System"
+        direction TB
+        K3S_NODE["K3s Node<br/>───────────<br/>Node IPs:<br/>• IPv4: 12.12.12.254/24<br/>• IPv6: 8ffe::2/96<br/>───────────<br/>Cluster Config:<br/>• Cluster CIDR: 10.42.0.0/16, 4dde::/64<br/>• Service CIDR: 10.43.0.0/16, 5dde::/108<br/>• CNI: Calico (dual-stack)<br/>• BGP: Bird (AS 64512)"]
+
+        subgraph "Control Plane Components"
+            CCM["loxi-ccm<br/>───────────<br/>Cloud Controller Manager<br/>for K3s integration"]
+            KUBE_LOXILB["kube-loxilb<br/>───────────<br/>LoxiLB K8s Operator<br/>───────────<br/>LoxiLB API: http://12.12.12.1:11111<br/>IPv4 IPAM: 123.123.123.0/24<br/>IPv6 IPAM: 2001::1/128"]
+        end
+
+        subgraph "Calico CNI - Network Layer"
+            CALICO_OPERATOR["Calico Tigera Operator<br/>───────────<br/>Manages Calico components"]
+            CALICO_NODE["Calico Node DaemonSet<br/>───────────<br/>IPv4 Pool: 192.168.0.0/16<br/>• Block Size: /26<br/>• Encapsulation: VXLANCrossSubnet<br/>• NAT Outgoing: Enabled<br/>───────────<br/>IPv6 Pool: 2002::/64<br/>• Block Size: /122<br/>• Encapsulation: None<br/>• NAT Outgoing: Enabled"]
+        end
+
+        subgraph "Application Workloads"
+            NGINX_LB["Service: nginx-lb<br/>───────────<br/>Type: LoadBalancer<br/>Manager: loxi-ccm<br/>IPv4 IPAM: Auto<br/>Port: 80/TCP<br/>───────────<br/>Traffic: Cluster-wide"]
+
+            NGINX_LB1["Service: nginx-lb1<br/>───────────<br/>Type: LoadBalancer<br/>Manager: kube-loxilb<br/>LoadBalancerClass: loxilb.io/loxilb<br/>IPv4 IPAM: 123.123.123.x<br/>Port: 55002/TCP → 80<br/>Traffic: Local<br/>───────────<br/>Pod: nginx-test"]
+
+            NGINX_LB1_IPV6["Service: nginx-lb1-ipv6<br/>───────────<br/>Type: LoadBalancer<br/>Manager: kube-loxilb<br/>LoadBalancerClass: loxilb.io/loxilb<br/>IPv6 IPAM: 2001::1<br/>Port: 55002/TCP → 80<br/>IP Families: IPv6<br/>Traffic: Local<br/>───────────<br/>Pod: nginx-test-ipv6"]
+
+            UDP_LB["Service: udp-lb1<br/>───────────<br/>Type: LoadBalancer<br/>Manager: kube-loxilb<br/>LoadBalancerClass: loxilb.io/loxilb<br/>Port: 55003/UDP → 33333<br/>Traffic: Local<br/>───────────<br/>Pod: udp-test (echo server)"]
+
+            SCTP_LB["Service: sctp-lb1<br/>───────────<br/>Type: LoadBalancer<br/>Manager: kube-loxilb<br/>LoadBalancerClass: loxilb.io/loxilb<br/>Port: 55004/SCTP → 9999<br/>Traffic: Local<br/>───────────<br/>Pod: sctp-test (socat)"]
+        end
+
+        K3S_NODE -.->|manages| CCM
+        K3S_NODE -.->|manages| KUBE_LOXILB
+        K3S_NODE -.->|manages| CALICO_OPERATOR
+        CALICO_OPERATOR -.->|deploys| CALICO_NODE
+        CALICO_NODE -.->|provides networking| NGINX_LB
+        CALICO_NODE -.->|provides networking| NGINX_LB1
+        CALICO_NODE -.->|provides networking| NGINX_LB1_IPV6
+        CALICO_NODE -.->|provides networking| UDP_LB
+        CALICO_NODE -.->|provides networking| SCTP_LB
+        CCM -->|programs LB rules| LLB1
+        KUBE_LOXILB -->|programs LB rules<br/>via API| LLB1
+    end
+
+    %% Physical Network Connections
+    USER <-->|IPv4: 1.1.1.0/24<br/>IPv6: 3ffe::/64| R1
+    R1 <-->|IPv4: 11.11.11.0/24<br/>IPv6: 4ffe::/64| LLB1
+    LLB1 <-->|IPv4: 10.10.10.0/24<br/>IPv6: 5ffe::/64| R2
+    R2 <-->|IPv4: 31.31.31.0/24<br/>IPv6: 6ffa::/64| EP1
+    R2 <-->|IPv4: 32.32.32.0/24<br/>IPv6: 6ffb::/64| EP2
+    R2 <-->|IPv4: 33.33.33.0/24<br/>IPv6: 6ffc::/64| EP3
+
+    %% K3s to LoxiLB Connection
+    K3S_NODE <-.->|IPv4: 12.12.12.0/24<br/>IPv6: 8ffe::/96<br/>BGP AS 64512| LLB1
+
+    %% BGP Routing
+    LLB1 -.->|BGP advertises:<br/>• Service VIPs<br/>• IPv4: 123.123.123.0/24<br/>• IPv6: 2001::1/128| R1
+    R1 -.->|BGP advertises:<br/>• Client routes<br/>• IPv4: 1.1.1.0/24<br/>• IPv6: 3ffe::/64| LLB1
+
+    %% Traffic Flow Annotations
+    USER -.->|"HTTP Request<br/>IPv4: http://123.123.123.x:55002<br/>IPv6: http://[2001::1]:55002"| NGINX_LB1
+    USER -.->|"UDP Request<br/>IPv4: 123.123.123.y:55003"| UDP_LB
+    USER -.->|"SCTP Request<br/>IPv4: 123.123.123.z:55004"| SCTP_LB
+    USER -.->|"NAT64 Request<br/>IPv6: http://[2001::1]:1064<br/>→ IPv4 Backends"| LLB1
+    USER -.->|"NAT66 Request<br/>IPv6: http://[2001::1]:1066<br/>→ IPv6 Backends"| LLB1
+
+    %% Fullnat Backend Connection
+    LLB1 -.->|"Fullnat Mode<br/>Static LB Rules<br/>VIP: 20.20.20.1:2020"| EP1
+    LLB1 -.->|"Fullnat Mode<br/>Static LB Rules<br/>VIP: 20.20.20.1:2020"| EP2
+    LLB1 -.->|"Fullnat Mode<br/>Static LB Rules<br/>VIP: 20.20.20.1:2020"| EP3
+
+    %% Styling
+    classDef clientStyle fill:#e1f5ff,stroke:#01579b,stroke-width:2px,color:#000
+    classDef routerStyle fill:#fff3e0,stroke:#e65100,stroke-width:2px,color:#000
+    classDef lbStyle fill:#f3e5f5,stroke:#4a148c,stroke-width:3px,color:#000
+    classDef endpointStyle fill:#e8f5e9,stroke:#1b5e20,stroke-width:2px,color:#000
+    classDef k3sStyle fill:#e3f2fd,stroke:#0d47a1,stroke-width:2px,color:#000
+    classDef controlStyle fill:#fce4ec,stroke:#880e4f,stroke-width:2px,color:#000
+    classDef cniStyle fill:#fff9c4,stroke:#f57f17,stroke-width:2px,color:#000
+    classDef serviceStyle fill:#e0f2f1,stroke:#004d40,stroke-width:2px,color:#000
+
+    class USER clientStyle
+    class R1,R2 routerStyle
+    class LLB1 lbStyle
+    class EP1,EP2,EP3 endpointStyle
+    class K3S_NODE k3sStyle
+    class CCM,KUBE_LOXILB controlStyle
+    class CALICO_OPERATOR,CALICO_NODE cniStyle
+    class NGINX_LB,NGINX_LB1,NGINX_LB1_IPV6,UDP_LB,SCTP_LB serviceStyle

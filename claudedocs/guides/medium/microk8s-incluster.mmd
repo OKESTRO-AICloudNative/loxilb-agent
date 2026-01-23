@@ -1,0 +1,161 @@
+graph TB
+    subgraph External["External Network (192.168.82.0/24)"]
+        Client["Client Machine<br/>192.168.82.1"]
+    end
+
+    subgraph VagrantHost["Vagrant Host Machine"]
+        subgraph VM1["MicroK8s Node VM<br/>mk8s-node1<br/>IP: 192.168.82.2<br/>8 CPU / 16GB RAM"]
+
+            subgraph HostNet["Host Network Namespace"]
+                HostNIC["eth1: 192.168.82.2<br/>eth0: 10.0.2.15 (NAT)"]
+            end
+
+            subgraph K8sSystem["Kubernetes System (kube-system namespace)"]
+
+                subgraph LoxiLBDS["LoxiLB DaemonSet"]
+                    LoxiLBPod["loxilb-lb Pod<br/>hostNetwork: true<br/>privileged: true"]
+
+                    subgraph LoxiLBComponents["LoxiLB Components"]
+                        EBPF["eBPF Data Plane<br/>XDP/TC Hooks<br/>Connection Tracking<br/>NAT Engine"]
+                        API["REST API<br/>Port: 11111"]
+                        BGP["BGP Daemon<br/>Port: 179<br/>(optional)"]
+                    end
+                end
+
+                subgraph KubeLoxiLB["kube-loxilb Controller"]
+                    KLController["kube-loxilb Pod<br/>hostNetwork: true"]
+
+                    subgraph KLComponents["Controller Components"]
+                        ServiceWatch["Service Watcher<br/>LoadBalancer Monitor"]
+                        IPPool["IP Pool Manager<br/>192.168.82.100/32"]
+                        EndpointSync["Endpoint Sync<br/>Backend Updates"]
+                    end
+                end
+
+                LoxiLBSvc["loxilb-lb-service<br/>ClusterIP: None<br/>Headless Service"]
+            end
+
+            subgraph DefaultNS["Default Namespace"]
+                subgraph AppService["Application Service"]
+                    TCPService["tcp-lb-onearm Service<br/>Type: LoadBalancer<br/>External IP: 192.168.82.100<br/>Port: 56002→80<br/>Annotations:<br/>- loxilb.io/lbmode: onearm<br/>- loxilb.io/liveness: yes"]
+                end
+
+                subgraph AppPods["Application Pods"]
+                    Pod1["tcp-onearm-test Pod<br/>nginx:stable<br/>Pod IP: 10.1.X.1<br/>Port: 80"]
+                end
+
+                Endpoints["Endpoints<br/>tcp-lb-onearm<br/>10.1.X.1:80"]
+            end
+
+            subgraph MicroK8sCore["MicroK8s Core"]
+                APIServer["kube-apiserver"]
+                Kubelet["kubelet"]
+                CNI["CNI Plugin"]
+            end
+        end
+    end
+
+    subgraph DataFlow["Data Flow - One-Arm Mode"]
+        direction TB
+        F1["1. Client Request<br/>SYN → 192.168.82.100:56002"]
+        F2["2. eBPF Ingress Hook<br/>XDP/TC on eth1"]
+        F3["3. Load Balancing Decision<br/>Select Backend: 10.1.X.1:80"]
+        F4["4. DNAT + Forward<br/>Dest: 10.1.X.1:80<br/>Source: Client IP"]
+        F5["5. Pod Processing<br/>nginx handles request"]
+        F6["6. Response Return<br/>nginx → LoxiLB"]
+        F7["7. SNAT to VIP<br/>Source: 192.168.82.100:56002"]
+        F8["8. eBPF Egress Hook<br/>Connection tracking"]
+        F9["9. Client Response<br/>← 192.168.82.100:56002"]
+    end
+
+    subgraph ControlFlow["Control Plane Flow"]
+        direction TB
+        C1["Service Creation<br/>kubectl apply"]
+        C2["kube-loxilb Detection<br/>LoadBalancer Type"]
+        C3["IP Allocation<br/>From CIDR Pool"]
+        C4["LoxiLB API Call<br/>Create LB Rule"]
+        C5["eBPF Program Update<br/>New Rule Loaded"]
+        C6["Service Status Update<br/>External IP Set"]
+        C7["Endpoint Watch<br/>Monitor Pod Changes"]
+        C8["Backend Sync<br/>Update LB Endpoints"]
+    end
+
+    %% External connections
+    Client -->|"HTTP Request<br/>192.168.82.100:56002"| HostNIC
+
+    %% Host to LoxiLB
+    HostNIC -->|"Packet ingress"| EBPF
+
+    %% LoxiLB internal
+    LoxiLBPod --> EBPF
+    LoxiLBPod --> API
+    LoxiLBPod --> BGP
+    LoxiLBSvc -.->|"Service Discovery"| LoxiLBPod
+
+    %% kube-loxilb connections
+    KLController --> ServiceWatch
+    KLController --> IPPool
+    KLController --> EndpointSync
+    ServiceWatch -->|"Watch Services"| APIServer
+    EndpointSync -->|"Watch Endpoints"| APIServer
+    IPPool -->|"Configure LB Rules"| API
+
+    %% Service to Pods
+    TCPService -->|"Selector: what=tcp-onearm-test"| Pod1
+    TCPService -.->|"Virtual IP"| Endpoints
+    Endpoints -->|"Backend IPs"| Pod1
+
+    %% eBPF to Pod
+    EBPF -->|"DNAT + Forward<br/>10.1.X.1:80"| Pod1
+    Pod1 -->|"Response"| EBPF
+    EBPF -->|"SNAT to VIP"| HostNIC
+
+    %% MicroK8s integration
+    APIServer -->|"Service API"| TCPService
+    Kubelet -->|"Pod Lifecycle"| Pod1
+    CNI -->|"Pod Networking"| Pod1
+
+    %% Response flow
+    HostNIC -->|"HTTP Response"| Client
+
+    %% Data flow sequence
+    F1 --> F2 --> F3 --> F4 --> F5 --> F6 --> F7 --> F8 --> F9
+
+    %% Control flow sequence
+    C1 --> C2 --> C3 --> C4 --> C5 --> C6 --> C7 --> C8
+    C8 -.->|"Loop"| C7
+
+    %% Styling
+    classDef external fill:#e1f5ff,stroke:#01579b,stroke-width:2px
+    classDef loxilb fill:#fff3e0,stroke:#e65100,stroke-width:3px
+    classDef controller fill:#f3e5f5,stroke:#4a148c,stroke-width:2px
+    classDef app fill:#e8f5e9,stroke:#1b5e20,stroke-width:2px
+    classDef k8s fill:#fce4ec,stroke:#880e4f,stroke-width:2px
+    classDef flow fill:#fff9c4,stroke:#f57f17,stroke-width:2px
+
+    class Client external
+    class LoxiLBPod,EBPF,API,BGP,LoxiLBSvc loxilb
+    class KLController,ServiceWatch,IPPool,EndpointSync controller
+    class TCPService,Pod1,Endpoints app
+    class APIServer,Kubelet,CNI,MicroK8sCore k8s
+    class F1,F2,F3,F4,F5,F6,F7,F8,F9,C1,C2,C3,C4,C5,C6,C7,C8 flow
+
+    %% Notes
+    note1["Note: One-Arm Mode<br/>- Single interface (eth1) for all traffic<br/>- SNAT required for return path<br/>- Connection tracking maintains state"]
+    note2["Note: hostNetwork: true<br/>- LoxiLB shares host network namespace<br/>- Direct access to host interfaces<br/>- No CNI overlay overhead"]
+    note3["Note: IP Pool<br/>- Single IP: 192.168.82.100/32<br/>- Allocated to first LoadBalancer service<br/>- Can be expanded to range"]
+
+    note1 -.->|"Applies to"| EBPF
+    note2 -.->|"Applies to"| LoxiLBPod
+    note3 -.->|"Applies to"| IPPool
+
+    %% Legend
+    subgraph Legend["Legend"]
+        L1["Solid Line: Data Path"]
+        L2["Dotted Line: Control Path / Reference"]
+        L3["Orange: LoxiLB Components"]
+        L4["Purple: kube-loxilb Controller"]
+        L5["Green: Application Workloads"]
+        L6["Pink: Kubernetes System"]
+        L7["Blue: External Clients"]
+    end

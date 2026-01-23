@@ -1,0 +1,161 @@
+---
+title: Kubernetes with Calico CNI and In-Cluster LoxiLB Network Topology
+---
+graph TB
+    subgraph VirtualBox["VirtualBox Environment"]
+        subgraph External["External Network - 192.168.80.0/24"]
+            Host["Host (Client)<br/>192.168.80.9<br/>192.168.90.9<br/>────────────<br/>Test Tools:<br/>• curl<br/>• udp_client<br/>• socat"]
+        end
+
+        subgraph K8sCluster["Kubernetes Cluster with Calico CNI"]
+            subgraph MasterNode["Master Node - 192.168.80.250"]
+                direction TB
+                K8sControl["Kubernetes Control Plane<br/>────────────<br/>• kube-apiserver<br/>• kube-scheduler<br/>• kube-controller-manager<br/>• etcd"]
+
+                CalicoController["Calico Controller<br/>────────────<br/>• calico-kube-controllers<br/>• Policy Management"]
+
+                CalicoNodeMaster["Calico Node (Master)<br/>────────────<br/>• BGP Router<br/>• VXLAN Tunneling<br/>• Network Policy Enforcement"]
+
+                KubeLoxilb["kube-loxilb<br/>────────────<br/>Type: Deployment<br/>Image: kube-loxilb:latest<br/>────────────<br/>Config:<br/>• cidrPools=192.168.80.5/32<br/>• setRoles=0.0.0.0<br/>────────────<br/>Functions:<br/>• Service Discovery<br/>• IP Allocation<br/>• LoxiLB API Client"]
+
+                LoxilbMaster["LoxiLB Load Balancer<br/>────────────<br/>Type: DaemonSet<br/>Image: loxilb-enterprise:latest<br/>hostNetwork: true<br/>────────────<br/>Ports:<br/>• 11111 (REST API)<br/>• 179 (BGP)<br/>• 50051 (gRPC)<br/>────────────<br/>Features:<br/>• eBPF Dataplane<br/>• OneArm Mode<br/>• FullNAT Mode<br/>• Health Checks"]
+
+                K8sControl --- CalicoController
+                K8sControl --- CalicoNodeMaster
+                K8sControl --- KubeLoxilb
+                CalicoNodeMaster --- LoxilbMaster
+                KubeLoxilb -.API Calls.-> LoxilbMaster
+            end
+
+            subgraph Worker1["Worker Node 1 - 192.168.80.201"]
+                direction TB
+                CalicoNode1["Calico Node<br/>────────────<br/>• BGP Peering<br/>• VXLAN Endpoint<br/>• Route Advertisement"]
+
+                PodSubnet1["Pod Network<br/>172.16.201.0/24<br/>────────────"]
+
+                TCPOnearm1["tcp-onearm-test<br/>────────────<br/>Image: nginx:stable<br/>IP: 172.16.201.5<br/>Port: 80<br/>────────────<br/>Labels:<br/>what=tcp-onearm-test"]
+
+                TCPFullnat1["tcp-fullnat-test<br/>────────────<br/>Image: nginx:stable<br/>IP: 172.16.201.6<br/>Port: 80<br/>────────────<br/>Labels:<br/>what=tcp-fullnat-test"]
+
+                UDPOnearm1["udp-onearm-test<br/>────────────<br/>Image: udp-echo:latest<br/>IP: 172.16.201.7<br/>Port: 9999<br/>────────────<br/>Protocol: UDP"]
+
+                UDPFullnat1["udp-fullnat-test<br/>────────────<br/>Image: udp-echo:latest<br/>IP: 172.16.201.8<br/>Port: 9999<br/>────────────<br/>Protocol: UDP"]
+
+                CalicoNode1 --- PodSubnet1
+                PodSubnet1 --- TCPOnearm1
+                PodSubnet1 --- TCPFullnat1
+                PodSubnet1 --- UDPOnearm1
+                PodSubnet1 --- UDPFullnat1
+            end
+
+            subgraph Worker2["Worker Node 2 - 192.168.80.202"]
+                direction TB
+                CalicoNode2["Calico Node<br/>────────────<br/>• BGP Peering<br/>• VXLAN Endpoint<br/>• Route Advertisement"]
+
+                PodSubnet2["Pod Network<br/>172.16.202.0/24<br/>────────────"]
+
+                SCTPOnearm2["sctp-onearm-test<br/>────────────<br/>Image: sctp-server:latest<br/>IP: 172.16.202.5<br/>Port: 9999<br/>────────────<br/>Protocol: SCTP"]
+
+                SCTPFullnat2["sctp-fullnat-test<br/>────────────<br/>Image: sctp-server:latest<br/>IP: 172.16.202.6<br/>Port: 9999<br/>────────────<br/>Protocol: SCTP"]
+
+                CalicoNode2 --- PodSubnet2
+                PodSubnet2 --- SCTPOnearm2
+                PodSubnet2 --- SCTPFullnat2
+            end
+
+            subgraph Services["Kubernetes Services"]
+                direction LR
+                SvcTCPOnearm["tcp-lb-onearm<br/>────────────<br/>Type: LoadBalancer<br/>External: 192.168.80.5:56002<br/>Target: 80<br/>────────────<br/>Mode: OneArm<br/>Traffic: Local<br/>Liveness: Yes"]
+
+                SvcTCPFullnat["tcp-lb-fullnat<br/>────────────<br/>Type: LoadBalancer<br/>External: 192.168.80.5:57002<br/>Target: 80<br/>────────────<br/>Mode: FullNAT<br/>Traffic: Local<br/>Liveness: Yes"]
+
+                SvcUDPOnearm["udp-lb-onearm<br/>────────────<br/>Type: LoadBalancer<br/>External: 192.168.80.5:56003<br/>Target: 9999<br/>────────────<br/>Mode: OneArm<br/>Protocol: UDP"]
+
+                SvcUDPFullnat["udp-lb-fullnat<br/>────────────<br/>Type: LoadBalancer<br/>External: 192.168.80.5:57003<br/>Target: 9999<br/>────────────<br/>Mode: FullNAT<br/>Protocol: UDP"]
+
+                SvcSCTPOnearm["sctp-lb-onearm<br/>────────────<br/>Type: LoadBalancer<br/>External: 192.168.80.5:56004<br/>Target: 9999<br/>────────────<br/>Mode: OneArm<br/>Protocol: SCTP"]
+
+                SvcSCTPFullnat["sctp-lb-fullnat<br/>────────────<br/>Type: LoadBalancer<br/>External: 192.168.80.5:57004<br/>Target: 9999<br/>────────────<br/>Mode: FullNAT<br/>Protocol: SCTP"]
+            end
+
+            CalicoNodeMaster -.VXLAN Overlay.-> CalicoNode1
+            CalicoNodeMaster -.VXLAN Overlay.-> CalicoNode2
+            CalicoNode1 -.VXLAN Overlay.-> CalicoNode2
+
+            KubeLoxilb -->|Watches| Services
+            LoxilbMaster -.Manages VIP.-> Services
+        end
+
+        subgraph NetworkDetails["Network Details"]
+            direction TB
+            PodCIDR["Pod Network CIDR<br/>────────────<br/>172.16.1.0/16<br/>────────────<br/>Managed by Calico IPAM<br/>VXLAN Encapsulation"]
+
+            ServiceCIDR["Service Network CIDR<br/>────────────<br/>172.17.1.0/18<br/>────────────<br/>ClusterIP Services<br/>Kubernetes kube-proxy"]
+
+            VIPPool["LoadBalancer VIP Pool<br/>────────────<br/>192.168.80.5/32<br/>────────────<br/>Managed by kube-loxilb<br/>Shared across services<br/>Port-based differentiation"]
+        end
+    end
+
+    subgraph TrafficFlows["Traffic Flow Examples"]
+        direction TB
+
+        subgraph OneArmFlow["OneArm Mode Traffic Flow"]
+            direction LR
+            OA1["Client Request<br/>192.168.80.9<br/>↓<br/>VIP:56002"]
+            OA2["LoxiLB DNAT<br/>VIP:56002<br/>↓<br/>Pod:80<br/>────────────<br/>Source IP: Preserved"]
+            OA3["Pod Response<br/>Pod:80<br/>↓<br/>Client IP<br/>────────────<br/>Routes via LoxiLB"]
+            OA4["LoxiLB Reverse<br/>Pod:80<br/>↓<br/>VIP:56002"]
+
+            OA1 --> OA2 --> OA3 --> OA4
+        end
+
+        subgraph FullNATFlow["FullNAT Mode Traffic Flow"]
+            direction LR
+            FN1["Client Request<br/>192.168.80.9<br/>↓<br/>VIP:57002"]
+            FN2["LoxiLB NAT<br/>DNAT: VIP→Pod<br/>SNAT: Client→LoxiLB<br/>────────────<br/>Pod sees LoxiLB IP"]
+            FN3["Pod Response<br/>Pod:80<br/>↓<br/>LoxiLB IP<br/>────────────<br/>Default Gateway OK"]
+            FN4["LoxiLB Reverse<br/>Reverse SNAT/DNAT<br/>↓<br/>VIP:57002"]
+
+            FN1 --> FN2 --> FN3 --> FN4
+        end
+    end
+
+    %% External Connections
+    Host -->|TCP 56002/57002<br/>UDP 56003/57003<br/>SCTP 56004/57004| LoxilbMaster
+
+    %% Service to Pod Connections
+    SvcTCPOnearm -.Selects.-> TCPOnearm1
+    SvcTCPFullnat -.Selects.-> TCPFullnat1
+    SvcUDPOnearm -.Selects.-> UDPOnearm1
+    SvcUDPFullnat -.Selects.-> UDPFullnat1
+    SvcSCTPOnearm -.Selects.-> SCTPOnearm2
+    SvcSCTPFullnat -.Selects.-> SCTPFullnat2
+
+    %% LoxiLB Load Balancing
+    LoxilbMaster ==>|OneArm DNAT| TCPOnearm1
+    LoxilbMaster ==>|FullNAT| TCPFullnat1
+    LoxilbMaster ==>|OneArm DNAT| UDPOnearm1
+    LoxilbMaster ==>|FullNAT| UDPFullnat1
+    LoxilbMaster ==>|OneArm DNAT| SCTPOnearm2
+    LoxilbMaster ==>|FullNAT| SCTPFullnat2
+
+    %% Styling
+    classDef masterNode fill:#e1f5ff,stroke:#01579b,stroke-width:3px,color:#000
+    classDef workerNode fill:#f3e5f5,stroke:#4a148c,stroke-width:2px,color:#000
+    classDef loxilbComponent fill:#fff9c4,stroke:#f57f17,stroke-width:3px,color:#000
+    classDef calicoComponent fill:#e8f5e9,stroke:#1b5e20,stroke-width:2px,color:#000
+    classDef serviceComponent fill:#fce4ec,stroke:#880e4f,stroke-width:2px,color:#000
+    classDef podComponent fill:#e0f2f1,stroke:#004d40,stroke-width:2px,color:#000
+    classDef networkInfo fill:#fff3e0,stroke:#e65100,stroke-width:2px,color:#000
+    classDef trafficFlow fill:#f1f8e9,stroke:#33691e,stroke-width:2px,color:#000
+    classDef clientNode fill:#ffebee,stroke:#b71c1c,stroke-width:2px,color:#000
+
+    class MasterNode,K8sControl masterNode
+    class Worker1,Worker2 workerNode
+    class LoxilbMaster,KubeLoxilb loxilbComponent
+    class CalicoController,CalicoNodeMaster,CalicoNode1,CalicoNode2 calicoComponent
+    class SvcTCPOnearm,SvcTCPFullnat,SvcUDPOnearm,SvcUDPFullnat,SvcSCTPOnearm,SvcSCTPFullnat serviceComponent
+    class TCPOnearm1,TCPFullnat1,UDPOnearm1,UDPFullnat1,SCTPOnearm2,SCTPFullnat2 podComponent
+    class PodCIDR,ServiceCIDR,VIPPool,PodSubnet1,PodSubnet2 networkInfo
+    class OneArmFlow,FullNATFlow,OA1,OA2,OA3,OA4,FN1,FN2,FN3,FN4 trafficFlow
+    class Host clientNode

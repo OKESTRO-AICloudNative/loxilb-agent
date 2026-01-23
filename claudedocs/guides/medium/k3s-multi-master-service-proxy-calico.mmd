@@ -1,0 +1,209 @@
+%% K3s Multi-Master Service Proxy with Calico - Network Topology
+%% This diagram shows the complete architecture including HA control plane,
+%% LoxiLB service proxy, Calico CNI, and multi-protocol load balancing
+
+graph TB
+    subgraph External ["External Network (192.168.80.0/24)"]
+        Host["<b>External Host</b><br/>192.168.80.9<br/><br/>Testing Client<br/>- TCP tests (curl)<br/>- UDP tests (udp_client)<br/>- SCTP tests (sctp_darn)"]
+
+        VIP["<b>Shared VIP</b><br/>192.168.80.80/32<br/><br/>API Server LoadBalancer<br/>- TLS Termination<br/>- Health Monitoring<br/>- Active/Active LB"]
+
+        LBIP["<b>Service LoadBalancer IP</b><br/>192.168.80.200/32<br/><br/>Application Services<br/>- TCP: 57002 → 80<br/>- UDP: 55002 → 9999<br/>- SCTP: 55003 → 9999"]
+    end
+
+    subgraph Management ["Management Network (192.168.90.0/24)"]
+        HostMgmt["Host<br/>192.168.90.9"]
+        M1Mgmt["Master1<br/>192.168.90.10"]
+        M2Mgmt["Master2<br/>192.168.90.11"]
+        M3Mgmt["Master3<br/>192.168.90.12"]
+    end
+
+    subgraph K3sCluster ["K3s Multi-Master Cluster"]
+        subgraph ControlPlane ["Control Plane (HA)"]
+            subgraph Master1 ["<b>Master1</b> - 192.168.80.10"]
+                M1API["API Server<br/>:6443"]
+                M1Etcd["etcd Member<br/>(Leader)"]
+                M1Sched["Scheduler"]
+                M1Ctrl["Controller<br/>Manager"]
+                M1LoxiLB["<b>LoxiLB Pod</b><br/><br/>Service Proxy<br/>- IPVS Mode<br/>- eBPF Hooks<br/>- Conntrack<br/><br/>LoadBalancer<br/>- VIP: .80.200<br/>- API LB Config"]
+                M1Calico["Calico Node<br/><br/>- Felix Agent<br/>- VXLAN: 8472<br/>- BGP (optional)<br/>- Network Policy"]
+            end
+
+            subgraph Master2 ["<b>Master2</b> - 192.168.80.11"]
+                M2API["API Server<br/>:6443"]
+                M2Etcd["etcd Member<br/>(Follower)"]
+                M2Sched["Scheduler"]
+                M2Ctrl["Controller<br/>Manager"]
+                M2LoxiLB["<b>LoxiLB Pod</b><br/><br/>Service Proxy<br/>- IPVS Mode<br/>- eBPF Hooks<br/>- Conntrack<br/><br/>LoadBalancer<br/>- VIP: .80.200<br/>- API LB Config"]
+                M2Calico["Calico Node<br/><br/>- Felix Agent<br/>- VXLAN: 8472<br/>- BGP (optional)<br/>- Network Policy"]
+            end
+
+            subgraph Master3 ["<b>Master3</b> - 192.168.80.12"]
+                M3API["API Server<br/>:6443"]
+                M3Etcd["etcd Member<br/>(Follower)"]
+                M3Sched["Scheduler"]
+                M3Ctrl["Controller<br/>Manager"]
+                M3LoxiLB["<b>LoxiLB Pod</b><br/><br/>Service Proxy<br/>- IPVS Mode<br/>- eBPF Hooks<br/>- Conntrack<br/><br/>LoadBalancer<br/>- VIP: .80.200<br/>- API LB Config"]
+                M3Calico["Calico Node<br/><br/>- Felix Agent<br/>- VXLAN: 8472<br/>- BGP (optional)<br/>- Network Policy"]
+            end
+
+            KubeLoxiLB["<b>kube-loxilb</b><br/>(Controller)<br/><br/>- Service Watcher<br/>- IP Pool Manager<br/>- LoxiLB Programmer<br/>- Pool: .80.200/32"]
+        end
+
+        subgraph Workers ["Worker Nodes"]
+            subgraph Worker1 ["<b>Worker1</b> - 192.168.80.101"]
+                W1Kubelet["Kubelet<br/><br/>IPVS Client<br/>via LoxiLB"]
+                W1Calico["Calico Node<br/><br/>- Felix Agent<br/>- VXLAN: 8472<br/>- Network Policy"]
+                W1Pods["Application Pods<br/><br/>- TCP Nginx<br/>- UDP Server<br/>- SCTP Server"]
+            end
+
+            subgraph Worker2 ["<b>Worker2</b> - 192.168.80.102"]
+                W2Kubelet["Kubelet<br/><br/>IPVS Client<br/>via LoxiLB"]
+                W2Calico["Calico Node<br/><br/>- Felix Agent<br/>- VXLAN: 8472<br/>- Network Policy"]
+                W2Pods["Application Pods<br/><br/>- TCP Nginx<br/>- UDP Server<br/>- SCTP Server"]
+            end
+        end
+
+        subgraph PodNetwork ["Pod Network (10.42.0.0/16)"]
+            VXLAN["<b>Calico VXLAN Overlay</b><br/><br/>Encapsulation: VXLAN<br/>Port: 8472<br/>MTU: 1450<br/><br/>IP Pools:<br/>- BlockSize: /26<br/>- NAT Outgoing: Enabled"]
+
+            subgraph Services ["Kubernetes Services"]
+                TCPSvc["<b>TCP Service</b><br/>tcp-lb-onearm<br/><br/>Type: LoadBalancer<br/>External: 192.168.80.200:57002<br/>Target: 80<br/>Mode: onearm<br/>Policy: Local<br/>Health: Enabled"]
+
+                UDPSvc["<b>UDP Service</b><br/>udp-lb-onearm<br/><br/>Type: LoadBalancer<br/>External: 192.168.80.200:55002<br/>Target: 9999<br/>Mode: onearm<br/>Policy: Local<br/>Health: Enabled"]
+
+                SCTPSvc["<b>SCTP Service</b><br/>sctp-lb-onearm<br/><br/>Type: LoadBalancer<br/>External: 192.168.80.200:55003<br/>Target: 9999<br/>Mode: onearm<br/>Policy: Local<br/>Health: Enabled"]
+
+                APISvc["<b>API Server Service</b><br/>(Pre-configured)<br/><br/>External: 192.168.80.80:6443<br/>Endpoints:<br/>- 192.168.80.10:6443<br/>- 192.168.80.11:6443<br/>- 192.168.80.12:6443<br/>Mode: Fullnat<br/>Health: TCP Probe"]
+            end
+        end
+    end
+
+    subgraph ConfigMgmt ["Configuration Management"]
+        LBConfig["<b>lbconfig.txt</b><br/><br/>API Server LB<br/>- VIP: 192.168.80.80<br/>- Port: 6443<br/>- 3 Endpoints<br/>- Monitor: true"]
+
+        EPConfig["<b>EPconfig.txt</b><br/><br/>Health Probes<br/>- Type: TCP<br/>- Port: 6443<br/>- Duration: 5s<br/>- Retries: 2"]
+
+        CalicoConfig["<b>custom-resources.yaml</b><br/><br/>Calico CNI<br/>- CIDR: 10.42.0.0/16<br/>- Encap: VXLAN<br/>- VXLAN Port: 8472<br/>- NAT: Enabled"]
+    end
+
+    subgraph HealthMon ["Health Monitoring"]
+        EPProbe["<b>Endpoint Probes</b><br/><br/>Master1: TCP:6443<br/>Master2: TCP:6443<br/>Master3: TCP:6443<br/><br/>Interval: 5s<br/>Retries: 2"]
+
+        SvcHealth["<b>Service Health</b><br/><br/>loxilb.io/liveness: yes<br/><br/>Probe Type: TCP/HTTP<br/>Auto-configured<br/>by kube-loxilb"]
+    end
+
+    %% External Traffic Flow
+    Host -->|"TCP: 57002<br/>UDP: 55002<br/>SCTP: 55003"| LBIP
+    Host -->|"kubectl via<br/>TLS: 6443"| VIP
+
+    %% API Server Load Balancing
+    VIP -->|"Health Probe ✓<br/>Active"| M1API
+    VIP -->|"Health Probe ✓<br/>Active"| M2API
+    VIP -->|"Health Probe ✓<br/>Active"| M3API
+
+    %% Service Load Balancing
+    LBIP -->|"IPVS + eBPF<br/>Session Persist"| M1LoxiLB
+    LBIP -->|"IPVS + eBPF<br/>Session Persist"| M2LoxiLB
+    LBIP -->|"IPVS + eBPF<br/>Session Persist"| M3LoxiLB
+
+    %% Control Plane Components
+    M1API <-->|"Raft<br/>Consensus"| M1Etcd
+    M2API <-->|"Raft<br/>Consensus"| M2Etcd
+    M3API <-->|"Raft<br/>Consensus"| M3Etcd
+
+    M1Etcd <-->|"etcd Cluster<br/>Quorum: 2/3"| M2Etcd
+    M2Etcd <-->|"etcd Cluster<br/>Quorum: 2/3"| M3Etcd
+    M3Etcd <-->|"etcd Cluster<br/>Quorum: 2/3"| M1Etcd
+
+    %% LoxiLB Service Proxy
+    M1LoxiLB -->|"VXLAN Tunnel<br/>10.42.0.0/16"| M1Calico
+    M2LoxiLB -->|"VXLAN Tunnel<br/>10.42.0.0/16"| M2Calico
+    M3LoxiLB -->|"VXLAN Tunnel<br/>10.42.0.0/16"| M3Calico
+
+    %% Calico Overlay Network
+    M1Calico <-->|"VXLAN:8472"| M2Calico
+    M2Calico <-->|"VXLAN:8472"| M3Calico
+    M3Calico <-->|"VXLAN:8472"| W1Calico
+    M1Calico <-->|"VXLAN:8472"| W1Calico
+    M2Calico <-->|"VXLAN:8472"| W2Calico
+    M3Calico <-->|"VXLAN:8472"| W2Calico
+    W1Calico <-->|"VXLAN:8472"| W2Calico
+
+    %% Pod Network
+    M1Calico -->|"Route to Pods"| VXLAN
+    M2Calico -->|"Route to Pods"| VXLAN
+    M3Calico -->|"Route to Pods"| VXLAN
+    W1Calico -->|"Route to Pods"| VXLAN
+    W2Calico -->|"Route to Pods"| VXLAN
+
+    %% Service to Pods
+    VXLAN -->|"Service Selector<br/>Load Balance"| W1Pods
+    VXLAN -->|"Service Selector<br/>Load Balance"| W2Pods
+
+    %% kube-loxilb Integration
+    KubeLoxiLB -->|"API: 11111<br/>Program LB Rules"| M1LoxiLB
+    KubeLoxiLB -->|"API: 11111<br/>Program LB Rules"| M2LoxiLB
+    KubeLoxiLB -->|"API: 11111<br/>Program LB Rules"| M3LoxiLB
+
+    KubeLoxiLB -->|"Watch Services<br/>Assign IPs"| Services
+
+    %% Worker API Access
+    W1Kubelet -->|"via VIP<br/>192.168.80.80:6443"| VIP
+    W2Kubelet -->|"via VIP<br/>192.168.80.80:6443"| VIP
+
+    %% Configuration Files
+    LBConfig -->|"Mount at<br/>/etc/loxilb/"| M1LoxiLB
+    LBConfig -->|"Mount at<br/>/etc/loxilb/"| M2LoxiLB
+    LBConfig -->|"Mount at<br/>/etc/loxilb/"| M3LoxiLB
+
+    EPConfig -->|"Mount at<br/>/etc/loxilb/"| M1LoxiLB
+    EPConfig -->|"Mount at<br/>/etc/loxilb/"| M2LoxiLB
+    EPConfig -->|"Mount at<br/>/etc/loxilb/"| M3LoxiLB
+
+    CalicoConfig -->|"Applied by<br/>kubectl"| M1API
+
+    %% Health Monitoring
+    EPProbe -->|"TCP Probe"| M1API
+    EPProbe -->|"TCP Probe"| M2API
+    EPProbe -->|"TCP Probe"| M3API
+
+    SvcHealth -->|"Monitor"| W1Pods
+    SvcHealth -->|"Monitor"| W2Pods
+
+    %% Service Definitions
+    TCPSvc -.->|"Selector<br/>what=tcp-onearm-pod"| W1Pods
+    UDPSvc -.->|"Selector<br/>what=udp-onearm-test"| W1Pods
+    SCTPSvc -.->|"Selector<br/>what=sctp-onearm-test"| W1Pods
+    TCPSvc -.->|"Selector"| W2Pods
+    UDPSvc -.->|"Selector"| W2Pods
+    SCTPSvc -.->|"Selector"| W2Pods
+
+    APISvc -.->|"Pre-configured<br/>Static Endpoints"| M1API
+    APISvc -.->|"Pre-configured<br/>Static Endpoints"| M2API
+    APISvc -.->|"Pre-configured<br/>Static Endpoints"| M3API
+
+    %% Styling
+    classDef master fill:#e1f5ff,stroke:#01579b,stroke-width:3px,color:#000
+    classDef worker fill:#f3e5f5,stroke:#4a148c,stroke-width:2px,color:#000
+    classDef loxilb fill:#fff3e0,stroke:#e65100,stroke-width:3px,color:#000
+    classDef calico fill:#e8f5e9,stroke:#1b5e20,stroke-width:2px,color:#000
+    classDef vip fill:#ffebee,stroke:#b71c1c,stroke-width:4px,color:#000
+    classDef service fill:#fce4ec,stroke:#880e4f,stroke-width:2px,color:#000
+    classDef config fill:#f1f8e9,stroke:#33691e,stroke-width:2px,color:#000
+    classDef external fill:#fff9c4,stroke:#f57f17,stroke-width:2px,color:#000
+    classDef network fill:#e0f2f1,stroke:#004d40,stroke-width:2px,color:#000
+    classDef health fill:#fce4ec,stroke:#ad1457,stroke-width:2px,color:#000
+    classDef etcd fill:#e8eaf6,stroke:#283593,stroke-width:2px,color:#000
+
+    class Master1,Master2,Master3 master
+    class Worker1,Worker2 worker
+    class M1LoxiLB,M2LoxiLB,M3LoxiLB,KubeLoxiLB loxilb
+    class M1Calico,M2Calico,M3Calico,W1Calico,W2Calico,CalicoConfig calico
+    class VIP,LBIP vip
+    class TCPSvc,UDPSvc,SCTPSvc,APISvc,Services service
+    class LBConfig,EPConfig,CalicoConfig config
+    class Host,HostMgmt,M1Mgmt,M2Mgmt,M3Mgmt external
+    class VXLAN,PodNetwork network
+    class EPProbe,SvcHealth,HealthMon health
+    class M1Etcd,M2Etcd,M3Etcd etcd

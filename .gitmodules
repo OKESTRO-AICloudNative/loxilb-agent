@@ -1,0 +1,4 @@
+[submodule "gpu-ebpf/libbpf"]
+	path = gpu-ebpf/libbpf
+	url = https://github.com/libbpf/libbpf.git
+	branch = master

@@ -1,0 +1,142 @@
+# SPDX-License-Identifier: (GPL-2.0 OR BSD-2-Clause)
+#
+# GPU Monitor eBPF Makefile
+# Builds eBPF programs and userspace library for GPU monitoring
+#
+
+# Compiler toolchain
+CLANG := $(shell if [ -f /usr/bin/clang-14 ]; then echo clang-14; else echo clang; fi)
+LLC := llc
+CC ?= gcc
+BPFTOOL ?= bpftool
+AR ?= ar
+
+# Architecture detection
+UNAME := $(shell uname -m)
+ARCH := $(shell uname -m | sed 's/x86_64/x86/')
+ifeq ($(UNAME), aarch64)
+ARCH=arm64
+endif
+
+# Directory paths
+COMMON_DIR = ../common
+LIBBPF_DIR ?= ../libbpf/src
+
+# Output library name
+USER_TARGETS_LIB := libgpudp.a
+
+# Source files
+BPF_SRC = gpu_mon.c
+LIB_SRC = gpu_libdp.c
+
+# Object files
+BPF_OBJ = $(BPF_SRC:.c=.o)
+LIB_OBJ = $(LIB_SRC:.c=.o)
+
+# Skeleton header (generated from BPF object)
+BPF_SKEL = gpu_mon.skel.h
+
+# libbpf library
+OBJECT_LIBBPF = $(LIBBPF_DIR)/libbpf.a
+
+# Include paths
+INCLUDES = -I$(LIBBPF_DIR)/build/usr/include -I$(LIBBPF_DIR) -I../headers
+BPF_INCLUDES = $(INCLUDES) -I/usr/include/$(shell uname -m)-linux-gnu
+
+# Clang system includes for BPF target
+CLANG_BPF_SYS_INCLUDES = $(shell $(CLANG) -v -E - </dev/null 2>&1 \
+	| sed -n '/<...> search starts here:/,/End of search list./{ s| \(/.*\)|-idirafter \1|p }')
+
+# Compiler flags
+CFLAGS = $(INCLUDES) -Wall -g -O2
+LDFLAGS = -L$(LIBBPF_DIR)
+LIBS = -lelf -lz
+
+BPF_CFLAGS = -target bpf \
+	-D__BPF_TRACING__ \
+	-D__TARGET_ARCH_$(ARCH) \
+	$(BPF_INCLUDES) \
+	$(CLANG_BPF_SYS_INCLUDES) \
+	-Wall \
+	-Wno-unused-value \
+	-Wno-pointer-sign \
+	-Wno-compare-distinct-pointer-types \
+	-O2 -g
+
+# Default target
+all: llvm-check $(OBJECT_LIBBPF) vmlinux.h $(BPF_OBJ) $(BPF_SKEL) $(USER_TARGETS_LIB)
+
+# Check for required tools
+llvm-check:
+	@for TOOL in $(CLANG) $(LLC) $(BPFTOOL); do \
+		if [ ! $$(command -v $${TOOL} 2>/dev/null) ]; then \
+			echo "*** ERROR: Cannot find tool $${TOOL}" ;\
+			exit 1; \
+		fi; \
+	done
+
+# Build libbpf if not present
+$(OBJECT_LIBBPF):
+	@if [ ! -d $(LIBBPF_DIR) ]; then \
+		echo "Error: Need libbpf submodule at $(LIBBPF_DIR)"; \
+		echo "Run: git submodule update --init"; \
+		exit 1; \
+	fi
+	@echo "Building libbpf..."
+	cd $(LIBBPF_DIR) && $(MAKE) all
+	cd $(LIBBPF_DIR) && mkdir -p build && DESTDIR=build $(MAKE) install_headers
+	cd $(LIBBPF_DIR) && DESTDIR=build $(MAKE) install
+
+# Generate vmlinux.h from BTF
+vmlinux.h:
+	@echo "Generating vmlinux.h from BTF..."
+	@if [ -f /sys/kernel/btf/vmlinux ]; then \
+		$(BPFTOOL) btf dump file /sys/kernel/btf/vmlinux format c > $@; \
+	else \
+		echo "Warning: /sys/kernel/btf/vmlinux not found, creating empty vmlinux.h"; \
+		touch $@; \
+	fi
+
+# Compile eBPF program
+$(BPF_OBJ): $(BPF_SRC) gpu_kern_cdefs.h vmlinux.h
+	@echo "Compiling eBPF program: $<"
+	$(CLANG) $(BPF_CFLAGS) -c -o $@ $<
+
+# Generate BPF skeleton from object file
+$(BPF_SKEL): $(BPF_OBJ)
+	@echo "Generating BPF skeleton: $@"
+	$(BPFTOOL) gen skeleton $< > $@
+
+# Compile userspace library (depends on skeleton for struct definitions)
+$(LIB_OBJ): $(LIB_SRC) gpu_libdp.h $(BPF_SKEL) $(OBJECT_LIBBPF)
+	@echo "Compiling userspace library: $<"
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+# Create static library
+$(USER_TARGETS_LIB): $(LIB_OBJ)
+	@echo "Creating static library: $@"
+	$(AR) rcs $@ $^
+	ranlib $@
+
+# Install targets
+install: $(USER_TARGETS_LIB) $(BPF_OBJ)
+	@mkdir -p /opt/loxilb/gpu
+	cp $(USER_TARGETS_LIB) /opt/loxilb/gpu/
+	cp $(BPF_OBJ) /opt/loxilb/gpu/
+	cp gpu_kern_cdefs.h /opt/loxilb/gpu/
+	cp gpu_libdp.h /opt/loxilb/gpu/
+
+# Clean build artifacts
+clean:
+	rm -f $(BPF_OBJ) $(LIB_OBJ) $(USER_TARGETS_LIB) $(BPF_SKEL)
+	rm -f vmlinux.h
+	rm -f *.ll *~
+
+# Deep clean including libbpf
+distclean: clean
+	@if [ -d $(LIBBPF_DIR) ]; then \
+		$(MAKE) -C $(LIBBPF_DIR) clean; \
+		rm -rf $(LIBBPF_DIR)/build; \
+	fi
+
+.PHONY: all llvm-check install clean distclean

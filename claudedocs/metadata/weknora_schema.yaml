@@ -1,0 +1,273 @@
+# WeKnora Metadata Schema for LoxiLB Documentation
+# Version: 1.0
+# Last Updated: 2025-12-29
+
+# This schema defines the metadata structure for WeKnora knowledge base ingestion
+# All generated documentation should include this metadata in YAML frontmatter
+
+schema_version: "1.0"
+
+# Complexity-based Configuration
+complexity_configs:
+  simple:
+    kb_type: "User/Operator KB (FAQ + Document)"
+    conversation_strategy: "Quick response"
+    retrieval_threshold: 0.7
+    chunk_size: 1000
+    overlap: 200
+    priority: "high"
+    auto_suggest: true
+    description: "Simple Docker-based scenarios, <10 containers, single protocol"
+    examples: ["tcplb", "udplb", "sctplb"]
+    target_audience: ["network_operator", "beginner"]
+
+  medium:
+    kb_type: "User/Operator KB (Document)"
+    conversation_strategy: "Standard response with examples"
+    retrieval_threshold: 0.6
+    chunk_size: 1500
+    overlap: 300
+    priority: "medium"
+    auto_suggest: true
+    description: "K3s/K8s scenarios, 5-10 nodes, 1-2 3rd party tools"
+    examples: ["k3s-flannel-incluster", "k3s-calico", "k8s-multus"]
+    target_audience: ["kubernetes_admin", "intermediate_user"]
+
+  complex:
+    kb_type: "Enterprise Features KB (Document)"
+    conversation_strategy: "Rich response with context"
+    retrieval_threshold: 0.5
+    chunk_size: 2000
+    overlap: 400
+    priority: "standard"
+    auto_suggest: false
+    description: "Full K8s clusters, 10+ nodes, 3+ tools, enterprise features"
+    examples: ["k8s-calico-ipsec-ha", "cluster-intKA", "5g-scp"]
+    target_audience: ["enterprise_architect", "advanced_user"]
+
+# Required Metadata Fields
+required_fields:
+  - scenario          # Scenario name (string)
+  - complexity        # Complexity level: simple|medium|complex
+  - protocols         # List of protocols (e.g., ["TCP", "UDP"])
+  - tools             # List of tools (e.g., ["Docker", "LoxiLB"])
+  - deployment_time   # Estimated deployment time (e.g., "5-10 minutes")
+  - validated_on      # Platform validation (e.g., "Ubuntu 22.04")
+  - last_updated      # Last update date (ISO 8601)
+  - version           # Documentation version (e.g., "1.0")
+
+# Optional Metadata Fields
+optional_fields:
+  - kb_type                 # Override default KB type
+  - conversation_strategy   # Override default conversation strategy
+  - retrieval_threshold     # Override default retrieval threshold
+  - tags                    # Additional categorization tags
+  - search_keywords         # Explicit search keywords for retrieval
+  - prerequisite_scenarios  # List of prerequisite scenarios
+  - related_scenarios       # List of related scenarios
+  - difficulty_level        # beginner|intermediate|advanced
+  - user_personas          # Target user types
+
+# Tag Categories
+tag_categories:
+  complexity:
+    - "complexity:simple"
+    - "complexity:medium"
+    - "complexity:complex"
+
+  protocol:
+    - "protocol:tcp"
+    - "protocol:udp"
+    - "protocol:sctp"
+    - "protocol:http"
+    - "protocol:quic"
+    - "protocol:gtp"
+
+  tool:
+    - "tool:docker"
+    - "tool:k3s"
+    - "tool:k8s"
+    - "tool:kubernetes"
+    - "tool:gobgp"
+    - "tool:bird"
+    - "tool:keepalived"
+    - "tool:ipsec"
+    - "tool:calico"
+    - "tool:flannel"
+    - "tool:cilium"
+
+  environment:
+    - "env:docker"
+    - "env:kubernetes"
+    - "env:k3s"
+    - "env:k8s"
+    - "env:cloud"
+    - "env:on-premise"
+
+  usecase:
+    - "usecase:load-balancing"
+    - "usecase:high-availability"
+    - "usecase:security"
+    - "usecase:telco"
+    - "usecase:5g"
+    - "usecase:edge"
+    - "usecase:cloud-native"
+
+# Example Metadata Block
+example_metadata:
+  simple_scenario: |
+    ---
+    scenario: "tcplb"
+    complexity: "simple"
+    protocols: ["TCP"]
+    tools: ["Docker", "LoxiLB"]
+    deployment_time: "5-10 minutes"
+    validated_on: "Ubuntu 22.04, Docker 24.0.7"
+    last_updated: "2025-12-28"
+    version: "1.0"
+    weknora:
+      tags:
+        - "complexity:simple"
+        - "protocol:tcp"
+        - "tool:docker"
+        - "env:docker"
+        - "usecase:load-balancing"
+      search_keywords:
+        - "TCP load balancing"
+        - "simple LB setup"
+        - "Docker load balancer"
+        - "basic TCP LB"
+      difficulty_level: "beginner"
+      user_personas:
+        - "network_operator"
+        - "beginner"
+    ---
+
+  medium_scenario: |
+    ---
+    scenario: "k3s-flannel-incluster"
+    complexity: "medium"
+    protocols: ["TCP", "UDP"]
+    tools: ["K3s", "Flannel", "LoxiLB"]
+    deployment_time: "15-20 minutes"
+    validated_on: "Ubuntu 22.04, K3s v1.28"
+    last_updated: "2025-12-28"
+    version: "1.0"
+    weknora:
+      tags:
+        - "complexity:medium"
+        - "protocol:tcp"
+        - "protocol:udp"
+        - "tool:k3s"
+        - "tool:flannel"
+        - "env:kubernetes"
+        - "usecase:load-balancing"
+      search_keywords:
+        - "K3s load balancing"
+        - "Flannel CNI setup"
+        - "Kubernetes in-cluster LB"
+        - "K3s service LoadBalancer"
+      prerequisite_scenarios:
+        - "tcplb"
+      related_scenarios:
+        - "k3s-calico"
+        - "k8s-flannel"
+      difficulty_level: "intermediate"
+      user_personas:
+        - "kubernetes_admin"
+        - "intermediate_user"
+    ---
+
+  complex_scenario: |
+    ---
+    scenario: "k8s-calico-ipsec-ha"
+    complexity: "complex"
+    protocols: ["TCP", "UDP", "IPSec"]
+    tools: ["Kubernetes", "Calico", "StrongSwan", "LoxiLB", "keepalived"]
+    deployment_time: "30-45 minutes"
+    validated_on: "Ubuntu 22.04, K8s v1.28, Calico v3.26"
+    last_updated: "2025-12-28"
+    version: "1.0"
+    weknora:
+      tags:
+        - "complexity:complex"
+        - "protocol:tcp"
+        - "protocol:udp"
+        - "tool:k8s"
+        - "tool:kubernetes"
+        - "tool:calico"
+        - "tool:ipsec"
+        - "tool:keepalived"
+        - "env:kubernetes"
+        - "usecase:load-balancing"
+        - "usecase:high-availability"
+        - "usecase:security"
+      search_keywords:
+        - "Kubernetes HA load balancing"
+        - "IPSec encrypted LB"
+        - "Calico CNI with LoxiLB"
+        - "High availability Kubernetes"
+        - "Enterprise K8s load balancing"
+      prerequisite_scenarios:
+        - "k3s-flannel-incluster"
+        - "k8s-calico"
+      related_scenarios:
+        - "cluster-intKA"
+        - "k8s-multus-ipsec"
+      difficulty_level: "advanced"
+      user_personas:
+        - "enterprise_architect"
+        - "advanced_user"
+        - "devops_engineer"
+    ---
+
+# WeKnora Ingestion Manifest Structure
+manifest_structure:
+  version: "1.0"
+  generated_at: "<ISO 8601 timestamp>"
+  project: "loxilb-enterprise"
+  description: "LoxiLB CICD scenario documentation knowledge base"
+  knowledge_bases:
+    user_operator_faq:
+      name: "User/Operator Knowledge Base (FAQ + Document)"
+      description: "Simple scenarios for operators and users"
+      documents: []  # List of DocumentMetadata objects
+
+    user_operator_doc:
+      name: "User/Operator Knowledge Base (Document)"
+      description: "Medium complexity scenarios with Kubernetes integration"
+      documents: []
+
+    enterprise_features:
+      name: "Enterprise Features Knowledge Base"
+      description: "Complex enterprise scenarios with HA and advanced features"
+      documents: []
+
+# Document Entry Structure
+document_entry_structure:
+  path: "claudedocs/guides/tcplb_guide.md"
+  scenario: "tcplb"
+  complexity: "simple"
+  protocols: ["TCP"]
+  tools: ["Docker", "LoxiLB"]
+  kb_type: "User/Operator KB (FAQ + Document)"
+  conversation_strategy: "Quick response"
+  retrieval_threshold: 0.7
+  chunk_size: 1000
+  overlap: 200
+  priority: "high"
+  auto_suggest: true
+  deployment_time: "5-10 minutes"
+  last_updated: "2025-12-28"
+  validated_on: "Ubuntu 22.04, Docker 24.0.7"
+  version: "1.0"
+  tags:
+    - "complexity:simple"
+    - "protocol:tcp"
+    - "tool:docker"
+    - "env:docker"
+    - "usecase:load-balancing"
+  search_keywords:
+    - "TCP load balancing"
+    - "simple LB setup"
+    - "Docker load balancer"

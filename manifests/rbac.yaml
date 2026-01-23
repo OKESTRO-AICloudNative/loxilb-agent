@@ -1,0 +1,46 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: loxilb-ebpf-agent
+  namespace: loxilb-system
+  labels:
+    app.kubernetes.io/name: loxilb-ebpf-agent
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: loxilb-ebpf-agent
+  labels:
+    app.kubernetes.io/name: loxilb-ebpf-agent
+rules:
+  # Read pods for process-to-pod correlation
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  # Read endpoints for loxilb integration
+  - apiGroups: [""]
+    resources: ["endpoints", "services"]
+    verbs: ["get", "list", "watch"]
+  # Read nodes for GPU node information
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "watch"]
+  # Read device plugin allocations (if needed)
+  - apiGroups: [""]
+    resources: ["pods/status"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: loxilb-ebpf-agent
+  labels:
+    app.kubernetes.io/name: loxilb-ebpf-agent
+subjects:
+  - kind: ServiceAccount
+    name: loxilb-ebpf-agent
+    namespace: loxilb-system
+roleRef:
+  kind: ClusterRole
+  name: loxilb-ebpf-agent
+  apiGroup: rbac.authorization.k8s.io

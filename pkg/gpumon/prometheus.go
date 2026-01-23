@@ -1,0 +1,472 @@
+/*
+ * Copyright (c) 2024-2025 loxilb-io
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package gpumon
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/loxilb-io/loxilb-ebpf-agent/options"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+)
+
+// PrometheusConfig holds configuration for Prometheus exporter
+type PrometheusConfig struct {
+	ListenAddr string
+	MetricPath string
+	Namespace  string
+}
+
+// DefaultPrometheusConfig returns default Prometheus configuration
+func DefaultPrometheusConfig() *PrometheusConfig {
+	return &PrometheusConfig{
+		ListenAddr: ":9090",
+		MetricPath: "/metrics",
+		Namespace:  "gpu_agent",
+	}
+}
+
+// prometheusExporterImpl implements PrometheusExporter interface
+type prometheusExporterImpl struct {
+	config  *PrometheusConfig
+	server  *http.Server
+	running bool
+	mu      sync.RWMutex
+
+	// GPU Device Metrics
+	gpuTemperature    *prometheus.GaugeVec
+	gpuPowerUsage     *prometheus.GaugeVec
+	gpuMemoryTotal    *prometheus.GaugeVec
+	gpuMemoryUsed     *prometheus.GaugeVec
+	gpuMemoryFree     *prometheus.GaugeVec
+	gpuUtilization    *prometheus.GaugeVec
+	gpuMemUtilization *prometheus.GaugeVec
+	gpuThrottling     *prometheus.GaugeVec
+	gpuECCErrors      *prometheus.CounterVec
+	gpuClockSM        *prometheus.GaugeVec
+	gpuClockMemory    *prometheus.GaugeVec
+
+	// Health Score Metrics
+	gpuHealthOverall   *prometheus.GaugeVec
+	gpuHealthTemp      *prometheus.GaugeVec
+	gpuHealthMemory    *prometheus.GaugeVec
+	gpuHealthUtil      *prometheus.GaugeVec
+
+	// Process Metrics
+	processGPUMemory    *prometheus.GaugeVec
+	processKernelCount  *prometheus.CounterVec
+	processMemcpyBytes  *prometheus.CounterVec
+
+	// Agent Metrics
+	agentCollectionDuration *prometheus.HistogramVec
+	agentCollectionErrors   *prometheus.CounterVec
+}
+
+// NewPrometheusExporter creates a Prometheus exporter - wrapper that handles both real and mock
+func NewPrometheusExporter(opts interface{}) (PrometheusExporter, error) {
+	if config, ok := opts.(*options.Options); ok {
+		promConfig := &PrometheusConfig{
+			ListenAddr: config.PrometheusAddr,
+			MetricPath: "/metrics",
+			Namespace:  "gpu_agent",
+		}
+		return NewPrometheusExporterReal(promConfig)
+	}
+
+	// Direct config passed
+	if config, ok := opts.(*PrometheusConfig); ok {
+		return NewPrometheusExporterReal(config)
+	}
+
+	// Default config
+	return NewPrometheusExporterReal(DefaultPrometheusConfig())
+}
+
+// NewPrometheusExporterReal creates a real Prometheus exporter
+func NewPrometheusExporterReal(config *PrometheusConfig) (PrometheusExporter, error) {
+	if config == nil {
+		config = DefaultPrometheusConfig()
+	}
+
+	e := &prometheusExporterImpl{
+		config: config,
+	}
+
+	e.initMetrics()
+
+	return e, nil
+}
+
+// initMetrics initializes all Prometheus metrics
+func (e *prometheusExporterImpl) initMetrics() {
+	ns := e.config.Namespace
+
+	// GPU Device Metrics
+	e.gpuTemperature = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: ns,
+			Name:      "gpu_temperature_celsius",
+			Help:      "GPU temperature in Celsius",
+		},
+		[]string{"device_id", "device_name"},
+	)
+
+	e.gpuPowerUsage = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: ns,
+			Name:      "gpu_power_usage_milliwatts",
+			Help:      "GPU power usage in milliwatts",
+		},
+		[]string{"device_id", "device_name"},
+	)
+
+	e.gpuMemoryTotal = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: ns,
+			Name:      "gpu_memory_total_bytes",
+			Help:      "Total GPU memory in bytes",
+		},
+		[]string{"device_id", "device_name"},
+	)
+
+	e.gpuMemoryUsed = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: ns,
+			Name:      "gpu_memory_used_bytes",
+			Help:      "Used GPU memory in bytes",
+		},
+		[]string{"device_id", "device_name"},
+	)
+
+	e.gpuMemoryFree = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: ns,
+			Name:      "gpu_memory_free_bytes",
+			Help:      "Free GPU memory in bytes",
+		},
+		[]string{"device_id", "device_name"},
+	)
+
+	e.gpuUtilization = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: ns,
+			Name:      "gpu_utilization_percent",
+			Help:      "GPU utilization percentage",
+		},
+		[]string{"device_id", "device_name"},
+	)
+
+	e.gpuMemUtilization = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: ns,
+			Name:      "gpu_memory_utilization_percent",
+			Help:      "GPU memory utilization percentage",
+		},
+		[]string{"device_id", "device_name"},
+	)
+
+	e.gpuThrottling = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: ns,
+			Name:      "gpu_throttling",
+			Help:      "GPU throttling status (1 = throttling, 0 = normal)",
+		},
+		[]string{"device_id", "device_name"},
+	)
+
+	e.gpuECCErrors = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: ns,
+			Name:      "gpu_ecc_errors_total",
+			Help:      "Total GPU ECC errors",
+		},
+		[]string{"device_id", "device_name"},
+	)
+
+	e.gpuClockSM = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: ns,
+			Name:      "gpu_clock_sm_mhz",
+			Help:      "GPU SM clock speed in MHz",
+		},
+		[]string{"device_id", "device_name"},
+	)
+
+	e.gpuClockMemory = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: ns,
+			Name:      "gpu_clock_memory_mhz",
+			Help:      "GPU memory clock speed in MHz",
+		},
+		[]string{"device_id", "device_name"},
+	)
+
+	// Health Score Metrics
+	e.gpuHealthOverall = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: ns,
+			Name:      "gpu_health_score_overall",
+			Help:      "Overall GPU health score (0.0-1.0)",
+		},
+		[]string{"device_id", "device_name", "recommendation"},
+	)
+
+	e.gpuHealthTemp = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: ns,
+			Name:      "gpu_health_score_temperature",
+			Help:      "GPU temperature health score (0.0-1.0)",
+		},
+		[]string{"device_id", "device_name"},
+	)
+
+	e.gpuHealthMemory = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: ns,
+			Name:      "gpu_health_score_memory",
+			Help:      "GPU memory health score (0.0-1.0)",
+		},
+		[]string{"device_id", "device_name"},
+	)
+
+	e.gpuHealthUtil = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: ns,
+			Name:      "gpu_health_score_utilization",
+			Help:      "GPU utilization health score (0.0-1.0)",
+		},
+		[]string{"device_id", "device_name"},
+	)
+
+	// Process Metrics
+	e.processGPUMemory = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: ns,
+			Name:      "process_gpu_memory_bytes",
+			Help:      "GPU memory allocated by process",
+		},
+		[]string{"pid", "device_id", "pod_name", "namespace"},
+	)
+
+	e.processKernelCount = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: ns,
+			Name:      "process_kernel_launches_total",
+			Help:      "Total CUDA kernel launches by process",
+		},
+		[]string{"pid", "device_id", "pod_name", "namespace"},
+	)
+
+	e.processMemcpyBytes = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: ns,
+			Name:      "process_memcpy_bytes_total",
+			Help:      "Total bytes transferred via cudaMemcpy by process",
+		},
+		[]string{"pid", "device_id", "pod_name", "namespace"},
+	)
+
+	// Agent Metrics
+	e.agentCollectionDuration = prometheus.NewHistogramVec(
+		prometheus.HistogramOpts{
+			Namespace: ns,
+			Name:      "collection_duration_seconds",
+			Help:      "Time spent collecting metrics",
+			Buckets:   prometheus.DefBuckets,
+		},
+		[]string{"collector"},
+	)
+
+	e.agentCollectionErrors = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: ns,
+			Name:      "collection_errors_total",
+			Help:      "Total collection errors",
+		},
+		[]string{"collector"},
+	)
+
+	// Register all metrics
+	prometheus.MustRegister(
+		e.gpuTemperature,
+		e.gpuPowerUsage,
+		e.gpuMemoryTotal,
+		e.gpuMemoryUsed,
+		e.gpuMemoryFree,
+		e.gpuUtilization,
+		e.gpuMemUtilization,
+		e.gpuThrottling,
+		e.gpuECCErrors,
+		e.gpuClockSM,
+		e.gpuClockMemory,
+		e.gpuHealthOverall,
+		e.gpuHealthTemp,
+		e.gpuHealthMemory,
+		e.gpuHealthUtil,
+		e.processGPUMemory,
+		e.processKernelCount,
+		e.processMemcpyBytes,
+		e.agentCollectionDuration,
+		e.agentCollectionErrors,
+	)
+}
+
+// Start begins the Prometheus HTTP server
+func (e *prometheusExporterImpl) Start(ctx context.Context) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	if e.running {
+		return fmt.Errorf("Prometheus exporter already running")
+	}
+
+	mux := http.NewServeMux()
+	mux.Handle(e.config.MetricPath, promhttp.Handler())
+	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte("OK"))
+	})
+
+	e.server = &http.Server{
+		Addr:    e.config.ListenAddr,
+		Handler: mux,
+	}
+
+	e.running = true
+
+	go func() {
+		log.Printf("[Prometheus] Starting server on %s", e.config.ListenAddr)
+		if err := e.server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Printf("[Prometheus] Server error: %v", err)
+		}
+	}()
+
+	// Handle context cancellation
+	go func() {
+		<-ctx.Done()
+		e.Stop()
+	}()
+
+	return nil
+}
+
+// Stop shuts down the Prometheus HTTP server
+func (e *prometheusExporterImpl) Stop() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	if !e.running {
+		return nil
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if e.server != nil {
+		if err := e.server.Shutdown(ctx); err != nil {
+			log.Printf("[Prometheus] Shutdown error: %v", err)
+		}
+	}
+
+	e.running = false
+	log.Printf("[Prometheus] Server stopped")
+
+	return nil
+}
+
+// UpdateMetrics updates all metrics with current data
+func (e *prometheusExporterImpl) UpdateMetrics(gpuMetrics map[int]*GPUMetrics, processMetrics map[uint32]*ProcessMetrics) {
+	start := time.Now()
+
+	// Update GPU device metrics
+	for _, metrics := range gpuMetrics {
+		deviceID := fmt.Sprintf("%d", metrics.DeviceID)
+		deviceName := metrics.DeviceName
+		if deviceName == "" {
+			deviceName = fmt.Sprintf("GPU-%d", metrics.DeviceID)
+		}
+
+		e.gpuTemperature.WithLabelValues(deviceID, deviceName).Set(float64(metrics.Temperature))
+		e.gpuPowerUsage.WithLabelValues(deviceID, deviceName).Set(float64(metrics.PowerUsage))
+		e.gpuMemoryTotal.WithLabelValues(deviceID, deviceName).Set(float64(metrics.MemoryTotal))
+		e.gpuMemoryUsed.WithLabelValues(deviceID, deviceName).Set(float64(metrics.MemoryUsed))
+		e.gpuMemoryFree.WithLabelValues(deviceID, deviceName).Set(float64(metrics.MemoryFree))
+		e.gpuUtilization.WithLabelValues(deviceID, deviceName).Set(float64(metrics.GPUUtilization))
+		e.gpuMemUtilization.WithLabelValues(deviceID, deviceName).Set(float64(metrics.MemoryUtilization))
+		e.gpuClockSM.WithLabelValues(deviceID, deviceName).Set(float64(metrics.ClockSM))
+		e.gpuClockMemory.WithLabelValues(deviceID, deviceName).Set(float64(metrics.ClockMemory))
+
+		if metrics.IsThrottling {
+			e.gpuThrottling.WithLabelValues(deviceID, deviceName).Set(1)
+		} else {
+			e.gpuThrottling.WithLabelValues(deviceID, deviceName).Set(0)
+		}
+
+		// Calculate and update health score
+		healthScore := CalculateHealthScore(metrics, nil)
+		e.gpuHealthOverall.WithLabelValues(deviceID, deviceName, healthScore.Recommendation).Set(healthScore.Overall)
+		e.gpuHealthTemp.WithLabelValues(deviceID, deviceName).Set(healthScore.Temperature)
+		e.gpuHealthMemory.WithLabelValues(deviceID, deviceName).Set(healthScore.Memory)
+		e.gpuHealthUtil.WithLabelValues(deviceID, deviceName).Set(healthScore.GPU)
+	}
+
+	// Update process metrics
+	for _, metrics := range processMetrics {
+		pid := fmt.Sprintf("%d", metrics.PID)
+		deviceID := fmt.Sprintf("%d", metrics.GPUDeviceID)
+		podName := metrics.PodName
+		if podName == "" {
+			podName = "unknown"
+		}
+		namespace := metrics.Namespace
+		if namespace == "" {
+			namespace = "unknown"
+		}
+
+		e.processGPUMemory.WithLabelValues(pid, deviceID, podName, namespace).Set(float64(metrics.GPUMemoryAllocated))
+	}
+
+	// Record collection duration
+	duration := time.Since(start).Seconds()
+	e.agentCollectionDuration.WithLabelValues("prometheus").Observe(duration)
+}
+
+// UpdateHealthScores updates health score metrics
+func (e *prometheusExporterImpl) UpdateHealthScores(scores map[int]*HealthScore, deviceNames map[int]string) {
+	for deviceID, score := range scores {
+		id := fmt.Sprintf("%d", deviceID)
+		name := deviceNames[deviceID]
+		if name == "" {
+			name = fmt.Sprintf("GPU-%d", deviceID)
+		}
+
+		e.gpuHealthOverall.WithLabelValues(id, name, score.Recommendation).Set(score.Overall)
+		e.gpuHealthTemp.WithLabelValues(id, name).Set(score.Temperature)
+		e.gpuHealthMemory.WithLabelValues(id, name).Set(score.Memory)
+		e.gpuHealthUtil.WithLabelValues(id, name).Set(score.GPU)
+	}
+}
+
+// RecordError records a collection error
+func (e *prometheusExporterImpl) RecordError(collector string) {
+	e.agentCollectionErrors.WithLabelValues(collector).Inc()
+}

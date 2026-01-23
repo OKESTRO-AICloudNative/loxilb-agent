@@ -1,0 +1,136 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: loxilb-ebpf-agent
+  namespace: loxilb-system
+  labels:
+    app.kubernetes.io/name: loxilb-ebpf-agent
+    app.kubernetes.io/component: gpu-monitoring
+spec:
+  selector:
+    matchLabels:
+      app: loxilb-ebpf-agent
+  template:
+    metadata:
+      labels:
+        app: loxilb-ebpf-agent
+        app.kubernetes.io/name: loxilb-ebpf-agent
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9090"
+        prometheus.io/path: "/metrics"
+    spec:
+      # Only run on GPU nodes
+      nodeSelector:
+        nvidia.com/gpu.present: "true"
+      tolerations:
+        - key: nvidia.com/gpu
+          operator: Exists
+          effect: NoSchedule
+        - key: node-role.kubernetes.io/master
+          operator: Exists
+          effect: NoSchedule
+      hostNetwork: true
+      hostPID: true
+      serviceAccountName: loxilb-ebpf-agent
+      containers:
+        - name: gpu-agent
+          image: loxilb/ebpf-agent:latest
+          imagePullPolicy: IfNotPresent
+          args:
+            - "--log-level=info"
+            - "--prometheus-addr=:9090"
+            - "--grpc-addr=:50051"
+          ports:
+            - name: metrics
+              containerPort: 9090
+              hostPort: 9090
+              protocol: TCP
+            - name: grpc
+              containerPort: 50051
+              hostPort: 50051
+              protocol: TCP
+          securityContext:
+            privileged: true
+            capabilities:
+              add:
+                - SYS_ADMIN
+                - NET_ADMIN
+                - SYS_PTRACE
+                - BPF
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+          volumeMounts:
+            - name: sys-kernel-debug
+              mountPath: /sys/kernel/debug
+              readOnly: false
+            - name: sys-fs-bpf
+              mountPath: /sys/fs/bpf
+              readOnly: false
+            - name: proc
+              mountPath: /host/proc
+              readOnly: true
+            - name: lib-modules
+              mountPath: /lib/modules
+              readOnly: true
+            - name: cuda-lib
+              mountPath: /usr/local/cuda
+              readOnly: true
+            - name: nvidia-driver
+              mountPath: /usr/lib/nvidia
+              readOnly: true
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 9090
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 9090
+            initialDelaySeconds: 5
+            periodSeconds: 5
+      volumes:
+        - name: sys-kernel-debug
+          hostPath:
+            path: /sys/kernel/debug
+            type: Directory
+        - name: sys-fs-bpf
+          hostPath:
+            path: /sys/fs/bpf
+            type: DirectoryOrCreate
+        - name: proc
+          hostPath:
+            path: /proc
+            type: Directory
+        - name: lib-modules
+          hostPath:
+            path: /lib/modules
+            type: Directory
+        - name: cuda-lib
+          hostPath:
+            path: /usr/local/cuda
+            type: DirectoryOrCreate
+        - name: nvidia-driver
+          hostPath:
+            path: /usr/lib/nvidia
+            type: DirectoryOrCreate

@@ -1,0 +1,57 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: loxilb-ebpf-agent-config
+  namespace: loxilb-system
+  labels:
+    app.kubernetes.io/name: loxilb-ebpf-agent
+data:
+  config.yaml: |
+    # loxilb-ebpf-agent configuration
+    agent:
+      log_level: info
+      metrics_interval: 5s
+      gpu_ids: []  # Empty = all GPUs
+
+    ebpf:
+      enabled: true
+      map_size_proc_stats: 10240
+      ringbuf_size_mb: 16
+      sampling_rate: 1  # 1 = 100%, 100 = 1%
+      cuda_lib_path: /usr/local/cuda/lib64/libcudart.so
+
+    nvml:
+      enabled: true
+      polling_interval: 1s
+
+    kubernetes:
+      enabled: true
+      in_cluster: true
+
+    loxilb:
+      enabled: true
+      grpc_endpoint: "loxilb.kube-system.svc.cluster.local:50051"
+      health_check_interval: 100ms
+
+    prometheus:
+      enabled: true
+      listen_addr: ":9090"
+      metric_path: "/metrics"
+      namespace: "gpu_agent"
+
+    grpc:
+      enabled: true
+      listen_addr: ":50051"
+
+    health_scoring:
+      temp_warning: 75
+      temp_critical: 85
+      memory_warning: 0.85
+      memory_critical: 0.95
+      utilization_high: 0.90
+      ecc_error_threshold: 10
+      weight_temperature: 0.25
+      weight_memory: 0.30
+      weight_utilization: 0.20
+      weight_throttling: 0.15
+      weight_errors: 0.10

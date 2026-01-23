@@ -1,0 +1,63 @@
+graph TB
+    %% Init styling
+    %%{ init: { 'theme': 'default', 'themeVariables': { 'fontSize': '16px', 'nodeSpacing': 50, 'padding': 10 } } }%%
+
+    subgraph "Client Network (10.10.10.0/24)"
+        Client["l3h1<br/>Test Client<br/>10.10.10.1/24<br/>GW: 10.10.10.254"]
+    end
+
+    subgraph "LoxiLB Load Balancer"
+        LLB["llb1<br/>LoxiLB DSR Mode<br/>10.10.10.254/24 (client gw)<br/>31.31.31.254/24 (ep1 gw)<br/>32.32.32.254/24 (ep2 gw)<br/>33.33.33.254/24 (ep3 gw)"]
+    end
+
+    subgraph "Backend Servers"
+        subgraph "Endpoint 1 Network (31.31.31.0/24)"
+            EP1["l3ep1<br/>Backend Server 1<br/>31.31.31.1/24<br/>lo: 20.20.20.1/32<br/>socat: server1"]
+        end
+
+        subgraph "Endpoint 2 Network (32.32.32.0/24)"
+            EP2["l3ep2<br/>Backend Server 2<br/>32.32.32.1/24<br/>lo: 20.20.20.1/32<br/>socat: server2"]
+        end
+
+        subgraph "Endpoint 3 Network (33.33.33.0/24)"
+            EP3["l3ep3<br/>Backend Server 3<br/>33.33.33.1/24<br/>lo: 20.20.20.1/32<br/>socat: server3"]
+        end
+    end
+
+    subgraph "Service Configuration"
+        VIP["Service VIP<br/>20.20.20.1:2020<br/>Mode: DSR<br/>Select: hash<br/>Endpoints: 31.31.31.1:1<br/>32.32.32.1:1<br/>33.33.33.1:1"]
+    end
+
+    %% Network connections (solid lines for L3 connectivity)
+    Client ---|10.10.10.0/24| LLB
+    LLB ---|31.31.31.0/24| EP1
+    LLB ---|32.32.32.0/24| EP2
+    LLB ---|33.33.33.0/24| EP3
+
+    %% DSR Request Flow (through load balancer)
+    Client -->|"REQUEST FLOW<br/>src: 10.10.10.1:55001<br/>dst: 20.20.20.1:2020"| VIP
+    VIP -->|"Hash Selection"| LLB
+    LLB -->|"MAC Rewrite<br/>dst IP: 20.20.20.1 (VIP)<br/>dst MAC: backend MAC"| EP1
+    LLB -.->|"Alternative<br/>Path"| EP2
+    LLB -.->|"Alternative<br/>Path"| EP3
+
+    %% DSR Response Flow (direct to client - bypasses LB)
+    EP1 ==>|"RESPONSE FLOW (DIRECT)<br/>src: 20.20.20.1:2020<br/>dst: 10.10.10.1:55001<br/>[BYPASSES LOAD BALANCER]"| Client
+    EP2 ==>|"Alternative<br/>Direct Path"| Client
+    EP3 ==>|"Alternative<br/>Direct Path"| Client
+
+    %% Loopback VIP indicator
+    VIP -.->|"Configured on<br/>loopback"| EP1
+    VIP -.->|"Configured on<br/>loopback"| EP2
+    VIP -.->|"Configured on<br/>loopback"| EP3
+
+    %% Styling
+    classDef clientNode fill:#e1f5fe,stroke:#01579b,stroke-width:2px
+    classDef lbNode fill:#fff3e0,stroke:#e65100,stroke-width:3px
+    classDef backendNode fill:#e8f5e9,stroke:#1b5e20,stroke-width:2px
+    classDef vipNode fill:#fce4ec,stroke:#880e4f,stroke-width:2px
+
+    class Client clientNode
+    class LLB lbNode
+    class EP1,EP2,EP3 backendNode
+    class VIP vipNode

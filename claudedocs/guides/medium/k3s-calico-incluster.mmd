@@ -1,0 +1,110 @@
+graph TB
+    %% Init styling
+    %%{ init: { 'theme': 'default', 'themeVariables': { 'fontSize': '16px', 'nodeSpacing': 40, 'padding': 8 } } }%%
+
+    subgraph "BGP Network - 192.168.90.0/24 (Optional)"
+        HostBGP["Host<br/>192.168.90.9<br/>BGP Router (Optional)<br/>AS 64511"]
+        Master1BGP["master1<br/>192.168.90.10<br/>BGP Interface"]
+        Master2BGP["master2<br/>192.168.90.11<br/>BGP Interface"]
+    end
+
+    subgraph "Test Client Network - 192.168.80.0/24"
+        HostClient["Host<br/>192.168.80.9<br/>Test Client"]
+    end
+
+    subgraph "Kubernetes Cluster - Calico CNI"
+        subgraph "Master Nodes (LoxiLB Primary - 192.168.80.0/24)"
+            Master1["master1<br/>192.168.80.10<br/>loxilb pod (BGP-enabled)<br/>kube-loxilb pod"]
+            Master2["master2<br/>192.168.80.11<br/>loxilb pod (BGP-enabled)"]
+        end
+
+        subgraph "Worker Nodes (LoxiLB Peer - 192.168.80.0/24)"
+            Worker1["worker1<br/>192.168.80.101<br/>loxilb-peer pod"]
+            Worker2["worker2<br/>192.168.80.102<br/>loxilb-peer pod"]
+        end
+
+        subgraph "Application Pods"
+            NginxPod["nginx pod<br/>on master1<br/>Port: 80"]
+            UDPPod["udp-echo pod<br/>Port: 33333"]
+        end
+
+        subgraph "Service Configuration"
+            TCPService["TCP Service VIP<br/>nginx-lb1<br/>123.123.123.1:55002<br/>Mode: fullnat<br/>Policy: Local"]
+            UDPService["UDP Service VIP<br/>udp-lb1<br/>123.123.123.1:55003<br/>Mode: fullnat<br/>Liveness: yes"]
+        end
+
+        subgraph "Calico CNI Components"
+            CalicoNodes["Calico Node Pods<br/>VXLAN/IPIP Tunnels<br/>Blacklisted by LoxiLB"]
+        end
+    end
+
+    %% BGP Network connections (Optional)
+    HostBGP ---|Optional BGP Network| Master1BGP
+    HostBGP ---|Optional BGP Network| Master2BGP
+    Master1BGP -.->|Same host| Master1
+    Master2BGP -.->|Same host| Master2
+
+    %% Cluster Network connections (192.168.80.0/24)
+    HostClient ---|Cluster Network| Master1
+    HostClient ---|Cluster Network| Master2
+    HostClient ---|Cluster Network| Worker1
+    HostClient ---|Cluster Network| Worker2
+
+    Master1 ---|Cluster Network| Master2
+    Master1 ---|Cluster Network| Worker1
+    Master1 ---|Cluster Network| Worker2
+    Master2 ---|Cluster Network| Worker1
+    Master2 ---|Cluster Network| Worker2
+
+    %% BGP peering (optional, dashed lines)
+    HostBGP -.->|"Optional BGP Session<br/>AS 64511 ↔ AS 64512"| Master1
+    HostBGP -.->|"Optional BGP Session<br/>AS 64511 ↔ AS 64512"| Master2
+
+    %% Dual-deployment coordination
+    Master1 -.->|"Peer Coordination<br/>kube-loxilb manages"| Master2
+    Master1 -.->|"Peer Coordination<br/>kube-loxilb manages"| Worker1
+    Master1 -.->|"Peer Coordination<br/>kube-loxilb manages"| Worker2
+    Master2 -.->|"LoxiLB Peer Sync"| Worker1
+    Master2 -.->|"LoxiLB Peer Sync"| Worker2
+
+    %% Kubernetes integration
+    Master1 -->|"Service Discovery"| TCPService
+    Master1 -->|"Service Discovery"| UDPService
+    Master1 -->|"Configures"| Master2
+    Master1 -->|"Configures"| Worker1
+    Master1 -->|"Configures"| Worker2
+
+    %% Service routing with fullnat
+    TCPService -->|"Full NAT Load Balance"| NginxPod
+    UDPService -->|"Full NAT Load Balance<br/>+ Liveness Probe"| UDPPod
+
+    %% Traffic flow
+    HostClient -->|"HTTP Request<br/>123.123.123.1:55002"| TCPService
+    HostClient -->|"UDP Request<br/>123.123.123.1:55003"| UDPService
+
+    %% Optional BGP route advertisement
+    Master1 -.->|"Optional BGP Route<br/>Advertisement<br/>123.123.123.1/24"| HostBGP
+    Master2 -.->|"Optional BGP Route<br/>Advertisement<br/>123.123.123.1/24"| HostBGP
+
+    %% Calico integration
+    CalicoNodes -.->|"Interface Blacklist:<br/>cali.*|tunl.*|vxlan.*<br/>veth.*|cni[0-9a-z]"| Master1
+    CalicoNodes -.->|"Calico manages<br/>pod networking"| NginxPod
+    CalicoNodes -.->|"Calico manages<br/>pod networking"| UDPPod
+
+    %% Styling
+    classDef hostNode fill:#e1f5fe
+    classDef masterNode fill:#f3e5f5
+    classDef workerNode fill:#e8f5e8
+    classDef serviceNode fill:#fff8e1
+    classDef appNode fill:#fce4ec
+    classDef cniNode fill:#ffe0b2
+    classDef bgpNode fill:#f0f0f0
+
+    class HostBGP bgpNode
+    class Master1BGP,Master2BGP bgpNode
+    class HostClient hostNode
+    class Master1,Master2 masterNode
+    class Worker1,Worker2 workerNode
+    class TCPService,UDPService serviceNode
+    class NginxPod,UDPPod appNode
+    class CalicoNodes cniNode

@@ -1,0 +1,96 @@
+# Multi-stage build for loxilb-ebpf-agent
+# Stage 1: Build eBPF programs
+FROM ubuntu:22.04 AS ebpf-builder
+
+RUN apt-get update && apt-get install -y \
+    clang-14 \
+    llvm-14 \
+    libbpf-dev \
+    libelf-dev \
+    zlib1g-dev \
+    linux-headers-generic \
+    bpftool \
+    git \
+    make \
+    && rm -rf /var/lib/apt/lists/*
+
+# Set clang-14 as default
+RUN update-alternatives --install /usr/bin/clang clang /usr/bin/clang-14 100
+RUN update-alternatives --install /usr/bin/llc llc /usr/bin/llc-14 100
+
+WORKDIR /build
+
+# Copy eBPF source
+COPY gpu-ebpf/ ./gpu-ebpf/
+
+# Build libbpf
+WORKDIR /build/gpu-ebpf/libbpf/src
+RUN git clone --depth 1 https://github.com/libbpf/libbpf.git /tmp/libbpf && \
+    cp -r /tmp/libbpf/src/* . && \
+    make && mkdir -p build && DESTDIR=build make install_headers && DESTDIR=build make install
+
+# Build eBPF programs
+WORKDIR /build/gpu-ebpf/kernel
+RUN make || echo "eBPF build may require BTF support - continuing..."
+
+# Stage 2: Build Go binary
+FROM golang:1.21 AS go-builder
+
+# Install C build dependencies
+RUN apt-get update && apt-get install -y \
+    libbpf-dev \
+    libelf-dev \
+    zlib1g-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# Copy go mod files first for better caching
+COPY go.mod go.sum ./
+RUN go mod download
+
+# Copy source code
+COPY . .
+
+# Copy built eBPF artifacts
+COPY --from=ebpf-builder /build/gpu-ebpf/kernel/libgpudp.a ./gpu-ebpf/kernel/
+COPY --from=ebpf-builder /build/gpu-ebpf/kernel/*.o ./gpu-ebpf/kernel/
+COPY --from=ebpf-builder /build/gpu-ebpf/libbpf/src/build ./gpu-ebpf/libbpf/src/build/
+COPY --from=ebpf-builder /build/gpu-ebpf/libbpf/src/libbpf.a ./gpu-ebpf/libbpf/src/
+
+# Build the Go binary
+RUN CGO_ENABLED=1 GOOS=linux go build -o gpu-agent \
+    -ldflags="-s -w -X main.Version=$(git describe --tags --always --dirty 2>/dev/null || echo dev)" \
+    .
+
+# Stage 3: Final runtime image
+FROM nvidia/cuda:12.2.0-base-ubuntu22.04
+
+# Install runtime dependencies
+RUN apt-get update && apt-get install -y \
+    libelf1 \
+    zlib1g \
+    libbpf0 \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# Create non-root user (for non-privileged operations)
+RUN useradd -r -s /bin/false gpuagent
+
+WORKDIR /app
+
+# Copy binary and eBPF objects
+COPY --from=go-builder /app/gpu-agent .
+COPY --from=ebpf-builder /build/gpu-ebpf/kernel/*.o /opt/loxilb/gpu/
+
+# Copy default config
+RUN mkdir -p /etc/gpu-agent
+COPY manifests/configmap.yaml /etc/gpu-agent/default-config.yaml
+
+# Set capabilities hint (actual caps set at runtime)
+# The container needs to run privileged for eBPF
+
+EXPOSE 9090 50051
+
+ENTRYPOINT ["/app/gpu-agent"]
+CMD ["--config=/etc/gpu-agent/config.yaml"]

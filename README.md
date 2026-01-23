@@ -1,0 +1,183 @@
+# loxilb eBPF GPU Agent
+
+[![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
+[![Platform](https://img.shields.io/badge/platform-linux-lightgrey.svg)](https://www.linux.org/)
+[![Go Version](https://img.shields.io/badge/go-1.21+-blue.svg)](https://golang.org/)
+
+GPU-aware observability agent for [loxilb](https://github.com/loxilb-io/loxilb) load balancer. Provides real-time GPU resource monitoring and intelligent endpoint health management for AI/ML workloads.
+
+## Overview
+
+The loxilb eBPF GPU agent enables intelligent load balancing for GPU-accelerated applications by:
+
+- **Real-time Correlation**: Links HTTP requests → processes → GPU allocations → device state
+- **Intelligent Routing**: Provides GPU capacity data for loxilb routing decisions
+- **Multi-tenant Tracking**: Per-pod, per-namespace GPU usage attribution
+- **Proactive Health Management**: Detects GPU throttling, OOM risks, and hardware degradation
+
+## Quick Start
+
+### Prerequisites
+
+- Linux kernel 5.8+ (for eBPF RINGBUF support)
+- NVIDIA GPUs with CUDA drivers installed
+- eBPF toolchain: `clang`, `llvm`, `libbpf-dev`, `bpftool`
+
+```bash
+# Install dependencies
+make deps
+
+# Build
+make build
+
+# Run (requires sudo for eBPF)
+sudo ./gpu-agent --config=/etc/gpu-agent/config.yaml
+```
+
+### Docker Deployment
+
+```bash
+# Build container
+make docker
+
+# Run with GPU access
+docker run --rm --gpus all --privileged --network host \
+  --mount type=bind,source=/sys/kernel/debug,target=/sys/kernel/debug \
+  loxilb-ebpf-agent:latest
+```
+
+### Kubernetes Deployment
+
+```bash
+# Deploy as DaemonSet on GPU nodes
+kubectl apply -f manifests/
+
+# Check status
+kubectl logs -l app=loxilb-ebpf-agent -f
+```
+
+## Architecture
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                    GPU Node (Target Deployment)                │
+│  ┌─────────────────┐    ┌────────────────────────────────────┐  │
+│  │  vLLM Workload  │    │       eBPF Programs (Kernel)      │  │
+│  │  └─ CUDA calls  │◀──▶│  ├─ GPU kprobes (cudaMalloc/Free) │  │
+│  └─────────────────┘    │  └─ Per-CPU maps (lock-free)     │  │
+│                         └────────────┬───────────────────────┘  │
+│                                      │ CGO bridge                │
+│  ┌─────────────────────────────────┐  │                         │
+│  │    NVML Device APIs            │  │                         │
+│  │  ├─ Temperature, power         │  │                         │
+│  │  └─ ECC errors, throttling     │  │                         │
+│  └─────────────────┬───────────────┘  │                         │
+│                    │                  │                         │
+│                    ▼                  ▼                         │
+│  ┌─────────────────────────────────────────────────────────────┐  │
+│  │          Go Control Plane (Agent)                          │  │
+│  │  ├─ Health score calculation                               │  │
+│  │  ├─ Prometheus exporter (:9090/metrics)                   │  │
+│  │  └─ gRPC API for loxilb integration                       │  │
+│  └─────────────────┬───────────────────────────────────────────┘  │
+└────────────────────┼─────────────────────────────────────────────┘
+                     │ gRPC + Prometheus
+                     ▼
+    ┌─────────────────────────────────────────┐
+    │        loxilb Load Balancer             │
+    │  └─ GPU-aware routing decisions         │
+    └─────────────────────────────────────────┘
+```
+
+## Development
+
+### Build Commands
+
+```bash
+# Full build (eBPF + Go)
+make build
+
+# eBPF only
+make ebpf
+
+# Clean
+make clean
+
+# Run tests
+make test
+```
+
+### Testing
+
+```bash
+# Unit tests
+make test
+
+# eBPF loading test
+sudo make test-ebpf
+
+# NVML integration test
+make test-nvml
+```
+
+## Configuration
+
+Example configuration file (`/etc/gpu-agent/config.yaml`):
+
+```yaml
+log_level: info
+gpu_ids: ["0", "1", "2", "3"]  # or ["all"]
+metrics_interval: 5s
+prometheus_addr: ":9090"
+grpc_addr: ":50051"
+
+ebpf:
+  map_size_proc_stats: 10240
+  ringbuf_size_mb: 16
+  sampling_rate: 0.01  # 1% sampling
+
+nvml:
+  enabled: true
+  polling_interval: 1s
+
+loxilb:
+  grpc_endpoint: "loxilb.kube-system.svc.cluster.local:50051"
+  health_check_interval: 100ms
+```
+
+## Metrics
+
+The agent exposes Prometheus metrics on `:9090/metrics`:
+
+- GPU device metrics (utilization, memory, temperature, power)
+- Per-process GPU usage (memory allocation, kernel launches)
+- Health scores for routing decisions
+- eBPF performance metrics
+
+## API
+
+gRPC API for loxilb integration:
+
+```proto
+service GPUHealthService {
+  rpc GetEndpointHealth(EndpointHealthRequest) returns (EndpointHealthResponse);
+  rpc StreamHealthUpdates(HealthStreamRequest) returns (stream HealthUpdate);
+  rpc QueryCapacity(CapacityRequest) returns (CapacityResponse);
+}
+```
+
+## Implementation Status
+
+- ✅ Project foundation and build system
+- 🚧 eBPF data plane implementation
+- 🚧 Go-eBPF bridge and control plane
+- 🚧 NVML device integration
+- 🚧 API and deployment components
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development guidelines.
+
+## License
+
+Apache License 2.0 - see [LICENSE](LICENSE) for details.

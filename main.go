@@ -1,0 +1,117 @@
+/*
+ * Copyright (c) 2024 loxilb-io
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/loxilb-io/loxilb-ebpf-agent/options"
+	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/gpumon"
+	"github.com/sirupsen/logrus"
+	"github.com/spf13/cobra"
+)
+
+var BuildInfo string
+
+func main() {
+	var opts options.Options
+
+	rootCmd := &cobra.Command{
+		Use:   "gpu-agent",
+		Short: "loxilb GPU-aware observability agent",
+		Long: `GPU-aware observability agent for loxilb load balancer.
+Provides real-time GPU resource monitoring and intelligent endpoint health management.`,
+		Version: BuildInfo,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runAgent(&opts)
+		},
+	}
+
+	// Add command-line flags
+	rootCmd.PersistentFlags().StringVarP(&opts.ConfigFile, "config", "c", "/etc/gpu-agent/config.yaml", "Config file path")
+	rootCmd.PersistentFlags().StringVar(&opts.LogLevel, "log-level", "info", "Log level (debug, info, warn, error)")
+	rootCmd.PersistentFlags().StringSliceVar(&opts.GPUIDs, "gpu-ids", []string{"all"}, "GPU IDs to monitor (comma-separated or 'all')")
+	rootCmd.PersistentFlags().DurationVar(&opts.MetricsInterval, "metrics-interval", 5*time.Second, "Metrics collection interval")
+	rootCmd.PersistentFlags().StringVar(&opts.PrometheusAddr, "prometheus-addr", ":9090", "Prometheus metrics server address")
+	rootCmd.PersistentFlags().StringVar(&opts.GRPCAddr, "grpc-addr", ":50051", "gRPC API server address")
+	rootCmd.PersistentFlags().BoolVar(&opts.TestMode, "test-mode", false, "Run in test mode (collect but don't send to loxilb)")
+	rootCmd.PersistentFlags().BoolVar(&opts.DevMode, "dev-mode", false, "Enable development mode features")
+
+	if err := rootCmd.Execute(); err != nil {
+		logrus.Fatal(err)
+	}
+}
+
+func runAgent(opts *options.Options) error {
+	// Set up logging
+	logLevel, err := logrus.ParseLevel(opts.LogLevel)
+	if err != nil {
+		return fmt.Errorf("invalid log level: %v", err)
+	}
+	logrus.SetLevel(logLevel)
+
+	if opts.DevMode {
+		logrus.SetFormatter(&logrus.TextFormatter{
+			FullTimestamp: true,
+			ForceColors:   true,
+		})
+	}
+
+	logrus.WithField("version", BuildInfo).Info("Starting loxilb eBPF GPU agent")
+
+	// Load configuration
+	if err := opts.LoadConfig(); err != nil {
+		return fmt.Errorf("failed to load config: %v", err)
+	}
+
+	// Create GPU monitor
+	monitor, err := gpumon.NewGPUMonitor(opts)
+	if err != nil {
+		return fmt.Errorf("failed to create GPU monitor: %v", err)
+	}
+	defer monitor.Close()
+
+	// Set up graceful shutdown
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+
+	// Start monitor
+	if err := monitor.Start(ctx); err != nil {
+		return fmt.Errorf("failed to start monitor: %v", err)
+	}
+
+	logrus.Info("GPU agent started successfully")
+
+	// Wait for shutdown signal
+	<-sigCh
+	logrus.Info("Shutdown signal received, stopping agent...")
+
+	// Give monitor time to clean up
+	cancel()
+	time.Sleep(2 * time.Second)
+
+	logrus.Info("GPU agent stopped")
+	return nil
+}

@@ -1,0 +1,72 @@
+graph TB
+    %% Init styling
+    %%{ init: { 'theme': 'default', 'themeVariables': { 'fontSize': '16px', 'nodeSpacing': 50, 'padding': 10 } } }%%
+
+    subgraph "Performance Testing Environment"
+        subgraph "Client Network (10.10.10.0/24)"
+            Client["l3h1<br/>Test Client<br/>10.10.10.1<br/><br/>Netperf TCP_CRR<br/>50 Parallel Instances"]
+        end
+
+        subgraph "Load Balancer Node"
+            LB["llb1<br/>LoxiLB / IPVS<br/><br/>Client Side: 10.10.10.254<br/>Backend1: 31.31.31.254<br/>Backend2: 32.32.32.254<br/>Backend3: 33.33.33.254"]
+
+            VIP["Virtual Service IP<br/>20.20.20.1<br/><br/>150 TCP Services<br/>Ports: 12865-13014"]
+        end
+
+        subgraph "Backend Servers"
+            Backend1["l3ep1<br/>Primary Backend<br/>31.31.31.1<br/><br/>Netserver<br/>Port: 12865"]
+            Backend2["l3ep2<br/>Reserved Backend<br/>32.32.32.1<br/><br/>(Configured,<br/>Not Used)"]
+            Backend3["l3ep3<br/>Reserved Backend<br/>33.33.33.1<br/><br/>(Configured,<br/>Not Used)"]
+        end
+    end
+
+    subgraph "Test Configurations"
+        LoxiLBConfig["LoxiLB Test<br/><br/>150 Services via loxicmd<br/>VIP → Backend 31.31.31.1:1<br/>Round-robin LB"]
+        IPVSConfig["IPVS Test<br/><br/>150 Services via ipvsadm<br/>VIP → Backend 31.31.31.1:port<br/>Masquerading Mode<br/>Round-robin Scheduler"]
+    end
+
+    %% Network connections
+    Client ---|"10.10.10.0/24<br/>Client Network"| LB
+    LB ---|"31.31.31.0/24<br/>Backend Network"| Backend1
+    LB ---|"32.32.32.0/24<br/>Backend Network"| Backend2
+    LB ---|"33.33.33.0/24<br/>Backend Network"| Backend3
+
+    %% Service relationships
+    LB -->|"Load Balancer<br/>Configuration"| VIP
+    VIP -->|"Primary Target<br/>All 150 Services"| Backend1
+    VIP -.->|"Reserved<br/>(Not Active)"| Backend2
+    VIP -.->|"Reserved<br/>(Not Active)"| Backend3
+
+    %% Test flow
+    Client -->|"TCP_CRR Test<br/>50 Parallel Streams<br/>Ports: 12866-12915"| VIP
+
+    %% Configuration relationships
+    LoxiLBConfig -.->|"First Test<br/>Phase 1"| LB
+    IPVSConfig -.->|"Second Test<br/>Phase 2"| LB
+
+    %% Performance measurement
+    Client -->|"Measure CPS<br/>Connections/Second"| PerfMetrics["Performance Metrics<br/><br/>LoxiLB CPS: [Result 1]<br/>IPVS CPS: [Result 2]<br/><br/>Comparison Analysis"]
+
+    %% Test sequence annotations
+    TestSeq1["Test Sequence:<br/>1. Configure 150 LoxiLB Services<br/>2. Run 50 Netperf TCP_CRR<br/>3. Measure Total CPS<br/>4. Cleanup LoxiLB Config"]
+    TestSeq2["5. Configure 150 IPVS Services<br/>6. Run 50 Netperf TCP_CRR<br/>7. Measure Total CPS<br/>8. Cleanup IPVS Config"]
+
+    LoxiLBConfig -.-> TestSeq1
+    IPVSConfig -.-> TestSeq2
+
+    %% Styling
+    classDef clientNode fill:#e1f5fe,stroke:#01579b,stroke-width:2px
+    classDef lbNode fill:#f3e5f5,stroke:#4a148c,stroke-width:2px
+    classDef backendNode fill:#e8f5e8,stroke:#1b5e20,stroke-width:2px
+    classDef vipNode fill:#fff8e1,stroke:#f57f17,stroke-width:2px
+    classDef configNode fill:#fce4ec,stroke:#880e4f,stroke-width:2px
+    classDef metricsNode fill:#e0f2f1,stroke:#004d40,stroke-width:2px
+    classDef seqNode fill:#fff3e0,stroke:#e65100,stroke-width:1px
+
+    class Client clientNode
+    class LB lbNode
+    class Backend1,Backend2,Backend3 backendNode
+    class VIP vipNode
+    class LoxiLBConfig,IPVSConfig configNode
+    class PerfMetrics metricsNode
+    class TestSeq1,TestSeq2 seqNode

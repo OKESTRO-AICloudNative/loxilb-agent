@@ -1,0 +1,42 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: loxilb-ebpf-agent
+  namespace: loxilb-system
+  labels:
+    app.kubernetes.io/name: loxilb-ebpf-agent
+    app.kubernetes.io/component: gpu-monitoring
+spec:
+  type: ClusterIP
+  selector:
+    app: loxilb-ebpf-agent
+  ports:
+    - name: metrics
+      port: 9090
+      targetPort: 9090
+      protocol: TCP
+    - name: grpc
+      port: 50051
+      targetPort: 50051
+      protocol: TCP
+---
+# Headless service for direct pod access (useful for loxilb)
+apiVersion: v1
+kind: Service
+metadata:
+  name: loxilb-ebpf-agent-headless
+  namespace: loxilb-system
+  labels:
+    app.kubernetes.io/name: loxilb-ebpf-agent
+spec:
+  type: ClusterIP
+  clusterIP: None
+  selector:
+    app: loxilb-ebpf-agent
+  ports:
+    - name: metrics
+      port: 9090
+      targetPort: 9090
+    - name: grpc
+      port: 50051
+      targetPort: 50051

@@ -1,0 +1,160 @@
+/*
+ * Copyright (c) 2024 loxilb-io
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package options
+
+import (
+	"fmt"
+	"os"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Options holds all configuration for the GPU agent
+type Options struct {
+	// CLI options
+	ConfigFile      string        `yaml:"-"`
+	LogLevel        string        `yaml:"log_level"`
+	GPUIDs          []string      `yaml:"gpu_ids"`
+	MetricsInterval time.Duration `yaml:"metrics_interval"`
+	PrometheusAddr  string        `yaml:"prometheus_addr"`
+	GRPCAddr        string        `yaml:"grpc_addr"`
+	TestMode        bool          `yaml:"test_mode"`
+	DevMode         bool          `yaml:"dev_mode"`
+
+	// eBPF configuration
+	EBPF EBPFConfig `yaml:"ebpf"`
+
+	// NVML configuration
+	NVML NVMLConfig `yaml:"nvml"`
+
+	// Kubernetes configuration
+	Kubernetes KubernetesConfig `yaml:"kubernetes"`
+
+	// loxilb integration
+	Loxilb LoxilbConfig `yaml:"loxilb"`
+}
+
+// EBPFConfig holds eBPF-specific configuration
+type EBPFConfig struct {
+	MapSizeProcStats int     `yaml:"map_size_proc_stats"`
+	RingbufSizeMB    int     `yaml:"ringbuf_size_mb"`
+	SamplingRate     float64 `yaml:"sampling_rate"`
+}
+
+// NVMLConfig holds NVML-specific configuration
+type NVMLConfig struct {
+	Enabled         bool          `yaml:"enabled"`
+	PollingInterval time.Duration `yaml:"polling_interval"`
+}
+
+// KubernetesConfig holds Kubernetes integration settings
+type KubernetesConfig struct {
+	Enabled    bool   `yaml:"enabled"`
+	Kubeconfig string `yaml:"kubeconfig"`
+}
+
+// LoxilbConfig holds loxilb integration settings
+type LoxilbConfig struct {
+	GRPCEndpoint        string        `yaml:"grpc_endpoint"`
+	HealthCheckInterval time.Duration `yaml:"health_check_interval"`
+	Enabled             bool          `yaml:"enabled"`
+}
+
+// DefaultOptions returns default configuration
+func DefaultOptions() *Options {
+	return &Options{
+		LogLevel:        "info",
+		GPUIDs:          []string{"all"},
+		MetricsInterval: 5 * time.Second,
+		PrometheusAddr:  ":9090",
+		GRPCAddr:        ":50051",
+		TestMode:        false,
+		DevMode:         false,
+
+		EBPF: EBPFConfig{
+			MapSizeProcStats: 10240,
+			RingbufSizeMB:    16,
+			SamplingRate:     0.01, // 1% sampling
+		},
+
+		NVML: NVMLConfig{
+			Enabled:         true,
+			PollingInterval: 1 * time.Second,
+		},
+
+		Kubernetes: KubernetesConfig{
+			Enabled:    false,
+			Kubeconfig: "/etc/kubernetes/admin.conf",
+		},
+
+		Loxilb: LoxilbConfig{
+			GRPCEndpoint:        "loxilb.kube-system.svc.cluster.local:50051",
+			HealthCheckInterval: 100 * time.Millisecond,
+			Enabled:             true,
+		},
+	}
+}
+
+// LoadConfig loads configuration from file, with CLI overrides
+func (o *Options) LoadConfig() error {
+	// Start with defaults
+	defaults := DefaultOptions()
+	*o = *defaults
+
+	// Load from config file if exists
+	if o.ConfigFile != "" {
+		if _, err := os.Stat(o.ConfigFile); err == nil {
+			data, err := os.ReadFile(o.ConfigFile)
+			if err != nil {
+				return fmt.Errorf("failed to read config file: %v", err)
+			}
+
+			if err := yaml.Unmarshal(data, o); err != nil {
+				return fmt.Errorf("failed to parse config file: %v", err)
+			}
+		}
+	}
+
+	// Validate configuration
+	return o.Validate()
+}
+
+// Validate checks configuration for consistency
+func (o *Options) Validate() error {
+	if o.MetricsInterval <= 0 {
+		return fmt.Errorf("metrics_interval must be positive")
+	}
+
+	if o.EBPF.MapSizeProcStats <= 0 {
+		return fmt.Errorf("ebpf.map_size_proc_stats must be positive")
+	}
+
+	if o.EBPF.RingbufSizeMB <= 0 {
+		return fmt.Errorf("ebpf.ringbuf_size_mb must be positive")
+	}
+
+	if o.EBPF.SamplingRate <= 0 || o.EBPF.SamplingRate > 1.0 {
+		return fmt.Errorf("ebpf.sampling_rate must be between 0.0 and 1.0")
+	}
+
+	if len(o.GPUIDs) == 0 {
+		return fmt.Errorf("gpu_ids cannot be empty")
+	}
+
+	return nil
+}
