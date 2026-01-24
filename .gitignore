@@ -85,16 +85,9 @@ loxicmd/
 cmd/
 cmd/loxicmd-enterprise/
 
-# AI assistant and development documentation
-.claude/
-.claude_instructions
-.serena/
-CLAUDE.md
-docs-dev/
-.loxilb-agents/
-# claudedocs/
-
 # Third-party dependencies
 3rdparty/
 dev-docs/
 gpu-agent
+loxilb-agent
+
