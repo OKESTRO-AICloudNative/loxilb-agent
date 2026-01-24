@@ -81,13 +81,13 @@ static inline int nvml_device_get_pcie_throughput_wrapper(nvmlDevice_t device,
     return (int)nvmlDeviceGetPcieThroughput(device, counter, value);
 }
 
-// Throttle reason constants
-static const unsigned long long NVML_THROTTLE_GPU_IDLE = 0x0000000000000001LL;
-static const unsigned long long NVML_THROTTLE_HW_SLOWDOWN = 0x0000000000000008LL;
-static const unsigned long long NVML_THROTTLE_HW_THERMAL = 0x0000000000000040LL;
-static const unsigned long long NVML_THROTTLE_HW_POWER_BRAKE = 0x0000000000000080LL;
-static const unsigned long long NVML_THROTTLE_SW_POWER_CAP = 0x0000000000000004LL;
-static const unsigned long long NVML_THROTTLE_SW_THERMAL = 0x0000000000000020LL;
+// Throttle reason constants - use #define for CGO compatibility
+#define NVML_THROTTLE_GPU_IDLE         0x0000000000000001ULL
+#define NVML_THROTTLE_HW_SLOWDOWN      0x0000000000000008ULL
+#define NVML_THROTTLE_HW_THERMAL       0x0000000000000040ULL
+#define NVML_THROTTLE_HW_POWER_BRAKE   0x0000000000000080ULL
+#define NVML_THROTTLE_SW_POWER_CAP     0x0000000000000004ULL
+#define NVML_THROTTLE_SW_THERMAL       0x0000000000000020ULL
 
 */
 import "C"
@@ -271,6 +271,8 @@ func (n *nvmlMonitorImpl) pollLoop() {
 func (n *nvmlMonitorImpl) collectDeviceStats() {
 	newStats := make(map[int]*GPUMetrics)
 
+	log.Printf("[TRACE] NVML collectDeviceStats: deviceCount=%d", n.deviceCount)
+
 	for i := 0; i < n.deviceCount; i++ {
 		// Check if we should monitor this device
 		if len(n.config.DeviceIDs) > 0 {
@@ -289,12 +291,18 @@ func (n *nvmlMonitorImpl) collectDeviceStats() {
 		metrics := n.collectDeviceMetrics(i)
 		if metrics != nil {
 			newStats[i] = metrics
+			log.Printf("[TRACE] NVML device %d: %s, temp=%dC, mem=%dMB/%dMB, util=%d%%",
+				i, metrics.DeviceName, metrics.Temperature,
+				metrics.MemoryUsed/(1024*1024), metrics.MemoryTotal/(1024*1024),
+				metrics.GPUUtilization)
 		}
 	}
 
 	n.statsMu.Lock()
 	n.deviceStats = newStats
 	n.statsMu.Unlock()
+
+	log.Printf("[TRACE] NVML collectDeviceStats: collected %d devices", len(newStats))
 }
 
 // collectDeviceMetrics collects metrics for a single device

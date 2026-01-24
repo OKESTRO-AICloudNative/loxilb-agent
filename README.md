@@ -60,27 +60,27 @@ kubectl logs -l app=loxilb-ebpf-agent -f
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                    GPU Node (Target Deployment)                │
+│                    GPU Node (Target Deployment)                 │
 │  ┌─────────────────┐    ┌────────────────────────────────────┐  │
-│  │  vLLM Workload  │    │       eBPF Programs (Kernel)      │  │
-│  │  └─ CUDA calls  │◀──▶│  ├─ GPU kprobes (cudaMalloc/Free) │  │
-│  └─────────────────┘    │  └─ Per-CPU maps (lock-free)     │  │
-│                         └────────────┬───────────────────────┘  │
-│                                      │ CGO bridge                │
+│  │  vLLM Workload  │    │       eBPF Programs (Kernel)       │  │
+│  │  └─ CUDA calls  │◀──▶│  ├─ GPU kprobes (cudaMalloc/Free)  │  │
+│  └─────────────────┘    │  └─ Per-CPU maps (lock-free)       │  │
+│                         └─────────────┬──────────────────────┘  │
+│                                       │ CGO bridge              │
 │  ┌─────────────────────────────────┐  │                         │
-│  │    NVML Device APIs            │  │                         │
-│  │  ├─ Temperature, power         │  │                         │
-│  │  └─ ECC errors, throttling     │  │                         │
+│  │    NVML Device APIs             │  │                         │
+│  │  ├─ Temperature, power          │  │                         │
+│  │  └─ ECC errors, throttling      │  │                         │
 │  └─────────────────┬───────────────┘  │                         │
 │                    │                  │                         │
 │                    ▼                  ▼                         │
-│  ┌─────────────────────────────────────────────────────────────┐  │
-│  │          Go Control Plane (Agent)                          │  │
-│  │  ├─ Health score calculation                               │  │
+│  ┌───────────────────────────────────────────────────────────┐  │
+│  │          Go Control Plane (Agent)                         │  │
+│  │  ├─ Health score calculation                              │  │
 │  │  ├─ Prometheus exporter (:9090/metrics)                   │  │
 │  │  └─ gRPC API for loxilb integration                       │  │
-│  └─────────────────┬───────────────────────────────────────────┘  │
-└────────────────────┼─────────────────────────────────────────────┘
+│  └─────────────────┬─────────────────────────────────────────┘  │
+└────────────────────┼────────────────────────────────────────────┘
                      │ gRPC + Prometheus
                      ▼
     ┌─────────────────────────────────────────┐
@@ -168,11 +168,29 @@ service GPUHealthService {
 
 ## Implementation Status
 
-- ✅ Project foundation and build system
-- 🚧 eBPF data plane implementation
-- 🚧 Go-eBPF bridge and control plane
-- 🚧 NVML device integration
-- 🚧 API and deployment components
+### Core Features ✅
+- ✅ **eBPF Data Plane**: CUDA uprobe tracking (cudaMalloc, cudaFree, cudaLaunchKernel, cudaMemcpy, cudaDeviceSynchronize)
+- ✅ **Modern Exit Hook Cleanup**: Kernel-driven instant cleanup via sched_process_exit tracepoint (<200ms)
+- ✅ **Per-Process GPU Tracking**: Automatic PID registration, per-CPU maps, lock-free aggregation
+- ✅ **Prometheus Metrics**: Real-time GPU device and process metrics (:9090/metrics)
+- ✅ **NVML Integration**: Temperature, power, memory, utilization, throttling detection
+- ✅ **Health Score Calculation**: Multi-factor health assessment for routing decisions
+- ✅ **Go-eBPF Bridge**: CGO integration with libbpf, safe memory management
+- ✅ **Build System**: Multi-architecture support, Docker containerization
+
+### In Progress 🚧
+- 🚧 **Automatic CUDA Symbol Resolution**: Dynamic version detection (currently manual offsets)
+- 🚧 **gRPC API**: loxilb integration endpoints for health queries
+- 🚧 **Kubernetes Enrichment**: Automatic pod/namespace labeling from cgroups
+- 🚧 **Multi-GPU Support**: Concurrent device tracking per process
+
+### Planned 📋
+- 📋 **Security & Access Control**: JWT/OAuth authentication for metrics endpoint
+- 📋 **Alerting System**: Rule-based notifications (Slack, PagerDuty)
+- 📋 **Historical Data**: Time-series storage and anomaly detection
+- 📋 **Advanced CUDA Profiling**: Stream tracking, async operations, kernel latency
+
+See [PRODUCTION_READINESS_ROADMAP.md](PRODUCTION_READINESS_ROADMAP.md) for detailed roadmap and architecture documentation.
 
 ## Contributing
 

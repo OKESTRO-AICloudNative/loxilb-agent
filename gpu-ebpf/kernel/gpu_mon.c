@@ -299,42 +299,87 @@ int BPF_UPROBE(uprobe_cuda_set_device, int device)
 }
 
 /*
+ * Process exit tracepoint context structure
+ * Must match kernel tracepoint definition for sched_process_exit
+ */
+struct trace_event_raw_sched_process_exit {
+    unsigned short common_type;
+    unsigned char common_flags;
+    unsigned char common_preempt_count;
+    int common_pid;
+    char comm[16];
+    pid_t pid;
+    int prio;
+};
+
+/*
  * Process exit tracepoint
- * Clean up tracking when a GPU-using process exits
+ * Immediate cleanup when a GPU-using process exits (zero-delay cleanup)
  */
 SEC("tracepoint/sched/sched_process_exit")
-int tracepoint_sched_process_exit(void *ctx)
+int tracepoint_sched_process_exit(struct trace_event_raw_sched_process_exit *ctx)
 {
-    __u32 pid = bpf_get_current_pid_tgid() >> 32;
+    __u32 pid = ctx->pid;  /* Use PID from tracepoint context */
+    
+    bpf_printk("[GPU-EXIT] STEP 1: Tracepoint called for PID=%u", pid);
 
     /* Check if this process was using GPU */
     __u32 *device_id = bpf_map_lookup_elem(&gpu_pid_device_map, &pid);
-    if (!device_id)
+    if (!device_id) {
+        bpf_printk("[GPU-EXIT] STEP 2: PID=%u NOT in gpu_pid_device_map, skipping", pid);
         return 0;
-
-    /* Mark process as inactive in stats */
-    struct gpu_proc_key key = {
-        .pid = pid,
-        .device_id = *device_id,
-    };
-
-    struct gpu_proc_stats *stats = bpf_map_lookup_elem(&gpu_proc_stats_map, &key);
-    if (stats) {
-        stats->active = 0;
-        stats->last_activity_ns = GPU_GET_NS();
     }
+    
+    bpf_printk("[GPU-EXIT] STEP 2: PID=%u found in map, device_id=%u", pid, *device_id);
 
-    /* Submit process exit event */
+    __u32 dev_id = *device_id;
+    
+    /* Check if monitoring is enabled */
+    if (!gpu_is_enabled()) {
+        bpf_printk("[GPU-EXIT] STEP 3: GPU monitoring disabled, skipping cleanup");
+        return 0;
+    }
+    
+    bpf_printk("[GPU-EXIT] STEP 3: GPU monitoring enabled, proceeding with cleanup");
+    
+    /* Submit process exit event BEFORE cleanup */
+    bpf_printk("[GPU-EXIT] STEP 4: Submitting exit event to ring buffer");
     struct gpu_event evt = {
         .timestamp_ns = GPU_GET_NS(),
         .pid = pid,
-        .device_id = *device_id,
+        .device_id = dev_id,
         .event_type = GPU_EVENT_PROCESS_EXIT,
     };
-    gpu_submit_event(&evt);
+    int evt_ret = gpu_submit_event(&evt);
+    if (evt_ret == 0) {
+        bpf_printk("[GPU-EXIT] STEP 4: Event submitted successfully");
+    } else {
+        bpf_printk("[GPU-EXIT] STEP 4: Event submission failed, ret=%d", evt_ret);
+    }
 
-    /* Clean up PID mapping */
-    bpf_map_delete_elem(&gpu_pid_device_map, &pid);
+    /* Immediate cleanup: Delete from process stats map (all CPUs) */
+    bpf_printk("[GPU-EXIT] STEP 5: Deleting from gpu_proc_stats_map (PID=%u, dev=%u)", pid, dev_id);
+    struct gpu_proc_key key = {
+        .pid = pid,
+        .device_id = dev_id,
+    };
+    int ret = bpf_map_delete_elem(&gpu_proc_stats_map, &key);
+    if (ret == 0) {
+        bpf_printk("[GPU-EXIT] STEP 5: Successfully deleted from gpu_proc_stats_map");
+    } else {
+        bpf_printk("[GPU-EXIT] STEP 5: Delete FAILED from gpu_proc_stats_map, ret=%d", ret);
+    }
+
+    /* Clean up PID-to-device mapping */
+    bpf_printk("[GPU-EXIT] STEP 6: Deleting PID=%u from gpu_pid_device_map", pid);
+    ret = bpf_map_delete_elem(&gpu_pid_device_map, &pid);
+    if (ret == 0) {
+        bpf_printk("[GPU-EXIT] STEP 6: Successfully deleted from gpu_pid_device_map");
+    } else {
+        bpf_printk("[GPU-EXIT] STEP 6: Delete FAILED from gpu_pid_device_map, ret=%d", ret);
+    }
+    
+    bpf_printk("[GPU-EXIT] STEP 7: Cleanup complete for PID=%u", pid);
 
     return 0;
 }

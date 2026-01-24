@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := build
-bin=gpu-agent
+bin=loxilb-agent
 dock=loxilb-ebpf-agent
 
 # Check if debug mode is enabled
@@ -53,11 +53,30 @@ docker-arm64:
 
 # Install dependencies
 deps:
+	@echo "Installing system dependencies..."
 	sudo apt update
-	sudo apt install -y clang llvm libbpf-dev bpftool linux-headers-$(shell uname -r) libnvidia-ml-dev
+	sudo apt install -y clang llvm libbpf-dev linux-headers-$(shell uname -r) libnvidia-ml-dev nvidia-cuda-dev wget build-essential
+	@echo "Installing bpftool from source (following loxilb pattern)..."
+	./scripts/install-bpftool.sh
+	@echo "All dependencies installed successfully!"
 
 # Generate API code from protobuf/swagger
 api-gen:
 	cd api && ./build_api.sh
 
-.PHONY: build clean test run docker subsys subsys-clean test-ebpf test-nvml api-gen deps
+# Build test workloads
+test-workloads:
+	@echo "Building GPU test workloads..."
+	cd test-workloads && $(MAKE) all
+
+# Build basic test workloads (no CUDA required)
+test-basic:
+	@echo "Building basic test workloads (no CUDA required)..."
+	cd test-workloads && $(MAKE) basic-only
+
+# Run comprehensive test scenarios
+test-scenarios: test-workloads
+	@echo "Running comprehensive test scenarios..."
+	cd test-workloads && ./test_scenarios.sh
+
+.PHONY: build clean test run docker subsys subsys-clean test-ebpf test-nvml api-gen deps test-workloads test-basic test-scenarios

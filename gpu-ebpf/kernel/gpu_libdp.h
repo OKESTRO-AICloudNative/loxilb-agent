@@ -33,6 +33,7 @@ struct gpu_dp_config {
     uint32_t sampling_rate;
     uint32_t ringbuf_enabled;
     uint32_t debug_level;
+    uint32_t aging_threshold_sec;  /* Remove entries inactive for this many seconds (default: 300) */
 };
 
 /* Process key structure (matches eBPF side) */
@@ -43,16 +44,27 @@ struct gpu_dp_proc_key {
 
 /* Process stats structure (matches eBPF side) */
 struct gpu_dp_proc_stats {
-    uint64_t gpu_mem_allocated;
-    uint64_t gpu_mem_freed;
-    uint64_t kernel_launches;
-    uint64_t memcpy_calls;
-    uint64_t memcpy_bytes;
-    uint64_t sync_calls;
-    uint64_t last_activity_ns;
-    uint64_t first_seen_ns;
-    uint32_t active;
-    uint32_t _pad;
+    uint64_t gpu_mem_allocated;    /* Total GPU memory allocated (bytes) */
+    uint64_t gpu_mem_freed;        /* Total GPU memory freed (count) */
+    uint64_t kernel_launches;      /* Number of CUDA kernel launches */
+    uint64_t memcpy_calls;         /* Number of cudaMemcpy calls */
+    uint64_t memcpy_bytes;         /* Total bytes transferred via cudaMemcpy */
+    uint64_t sync_calls;           /* Number of synchronization calls */
+    uint64_t last_activity_ns;     /* Last activity timestamp (nanoseconds) */
+    uint64_t first_seen_ns;        /* First seen timestamp */
+    uint64_t exit_timestamp_ns;    /* Process exit timestamp */
+
+    /* Production tracking counters */
+    uint64_t kernel_allocs;        /* Kernel-level allocation calls */
+    uint64_t kernel_frees;         /* Kernel-level free calls */
+    uint64_t pmm_allocs;           /* PMM allocation calls */
+    uint64_t cuda_api_calls;       /* Total CUDA API calls */
+    uint64_t cuda_malloc_calls;    /* cudaMalloc calls */
+    uint64_t cuda_malloc_bytes;    /* cudaMalloc bytes */
+    uint64_t cuda_free_calls;      /* cudaFree calls */
+
+    uint32_t active;               /* Process still active */
+    uint32_t _pad;                 /* Padding for alignment */
 } __attribute__((packed));
 
 /* Device stats structure (matches eBPF side) */
@@ -89,6 +101,14 @@ struct gpu_dp_proc_stats_agg {
     uint64_t sync_calls;
     uint64_t last_activity_ns;
     uint64_t first_seen_ns;
+    uint64_t exit_timestamp_ns;
+    uint64_t kernel_allocs;
+    uint64_t kernel_frees;
+    uint64_t pmm_allocs;
+    uint64_t cuda_api_calls;
+    uint64_t cuda_malloc_calls;
+    uint64_t cuda_malloc_bytes;
+    uint64_t cuda_free_calls;
     uint32_t active;
 };
 
@@ -142,6 +162,21 @@ int gpu_dp_delete_proc_stats(uint32_t pid, uint32_t device_id);
 
 /* Clear all process stats (for cleanup) */
 int gpu_dp_clear_proc_stats(void);
+
+/* Cleanup statistics */
+struct gpu_dp_cleanup_stats {
+    uint32_t entries_scanned;
+    uint32_t entries_removed;
+    uint32_t dead_processes;
+    uint32_t aged_out;
+    uint64_t cleanup_duration_us;
+};
+
+/* Remove stale entries based on aging threshold and process liveness */
+int gpu_dp_cleanup_stale_entries(struct gpu_dp_cleanup_stats *stats);
+
+/* Check if a specific process is still alive */
+int gpu_dp_is_process_alive(uint32_t pid);
 
 /*
  * Device statistics functions

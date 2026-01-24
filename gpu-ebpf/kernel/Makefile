@@ -112,11 +112,15 @@ $(LIB_OBJ): $(LIB_SRC) gpu_libdp.h $(BPF_SKEL) $(OBJECT_LIBBPF)
 	@echo "Compiling userspace library: $<"
 	$(CC) $(CFLAGS) -c -o $@ $<
 
-# Create static library
-$(USER_TARGETS_LIB): $(LIB_OBJ)
+# Create static library with libbpf functions included
+$(USER_TARGETS_LIB): $(LIB_OBJ) $(OBJECT_LIBBPF)
 	@echo "Creating static library: $@"
-	$(AR) rcs $@ $^
+	# Extract libbpf objects and combine with our objects
+	mkdir -p temp_extract
+	cd temp_extract && $(AR) x ../$(OBJECT_LIBBPF)
+	$(AR) rcs $@ $< temp_extract/*.o
 	ranlib $@
+	rm -rf temp_extract
 
 # Install targets
 install: $(USER_TARGETS_LIB) $(BPF_OBJ)

@@ -18,7 +18,10 @@ package gpumon
 
 import (
 	"context"
+	"log"
 	"time"
+
+	"github.com/loxilb-io/loxilb-ebpf-agent/options"
 )
 
 // GPUMetrics represents device-level GPU metrics
@@ -99,11 +102,54 @@ type mockEBPFMonitor struct{}
 
 // NewEBPFMonitor creates an eBPF monitor - uses real implementation on Linux if available
 func NewEBPFMonitor(opts interface{}) (EBPFMonitor, error) {
-	// Try real implementation first (on Linux with eBPF support)
-	if config, ok := opts.(*EBPFMonitorConfig); ok {
+	log.Printf("[TRACE] NewEBPFMonitor called with opts type: %T", opts)
+
+	// Handle *options.Options (from main application)
+	if appOpts, ok := opts.(*options.Options); ok {
+		log.Printf("[TRACE] Converting *options.Options to *EBPFMonitorConfig (sampling_rate=%.2f)", appOpts.EBPF.SamplingRate)
+		// Use default config and customize based on options
+		config := DefaultEBPFConfig()
+
+		// Convert float sampling rate to uint32 (1=100%, 100=1%)
+		if appOpts.EBPF.SamplingRate > 0 {
+			config.SamplingRate = uint32(1.0 / appOpts.EBPF.SamplingRate)
+			if config.SamplingRate == 0 {
+				config.SamplingRate = 1
+			}
+		}
+		config.RingBufEnabled = true
+
+		// Production probe strategy configuration
+		config.ProbeStrategy = appOpts.ProbeStrategy
+		config.EnableKprobes = appOpts.EBPF.EnableKprobes
+		config.EnableUprobes = appOpts.EBPF.EnableUprobes
+		config.FallbackEnabled = appOpts.EBPF.FallbackEnabled
+		config.HealthCheckEnabled = appOpts.HealthCheck
+
+		// Convert trace level string to int
+		traceLevels := map[string]int{
+			"error": 1,
+			"warn":  2,
+			"info":  3,
+			"debug": 4,
+		}
+		if level, ok := traceLevels[appOpts.TraceLevel]; ok {
+			config.TraceLevel = level
+		}
+
+		log.Printf("[TRACE] eBPF config: SamplingRate=%d, RingBufEnabled=%v, ProbeStrategy=%s",
+			config.SamplingRate, config.RingBufEnabled, config.ProbeStrategy)
 		return NewEBPFMonitorReal(config)
 	}
+
+	// Handle direct *EBPFMonitorConfig
+	if config, ok := opts.(*EBPFMonitorConfig); ok {
+		log.Printf("[TRACE] Using direct *EBPFMonitorConfig")
+		return NewEBPFMonitorReal(config)
+	}
+
 	// Fall back to mock for development/testing
+	log.Printf("[WARN] NewEBPFMonitor: Unknown opts type %T, using mock implementation", opts)
 	return &mockEBPFMonitor{}, nil
 }
 
@@ -123,11 +169,30 @@ type mockNVMLMonitor struct{}
 
 // NewNVMLMonitor creates an NVML monitor - uses real implementation on Linux if available
 func NewNVMLMonitor(opts interface{}) (NVMLMonitor, error) {
-	// Try real implementation first (on Linux with NVML)
-	if config, ok := opts.(*NVMLConfig); ok {
+	log.Printf("[TRACE] NewNVMLMonitor called with opts type: %T", opts)
+
+	// Handle *options.Options (from main application)
+	if appOpts, ok := opts.(*options.Options); ok {
+		log.Printf("[TRACE] Converting *options.Options to *NVMLConfig (enabled=%v)", appOpts.NVML.Enabled)
+		if !appOpts.NVML.Enabled {
+			log.Printf("[TRACE] NVML disabled in config, using mock")
+			return &mockNVMLMonitor{}, nil
+		}
+		config := &NVMLConfig{
+			PollingInterval: appOpts.NVML.PollingInterval,
+			DeviceIDs:       nil, // Monitor all devices by default
+		}
 		return NewNVMLMonitorReal(config)
 	}
+
+	// Handle direct *NVMLConfig (from gpumon package)
+	if config, ok := opts.(*NVMLConfig); ok {
+		log.Printf("[TRACE] Using direct *NVMLConfig")
+		return NewNVMLMonitorReal(config)
+	}
+
 	// Fall back to mock for development/testing
+	log.Printf("[WARN] NewNVMLMonitor: Unknown opts type %T, using mock implementation", opts)
 	return &mockNVMLMonitor{}, nil
 }
 

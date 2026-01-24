@@ -7,7 +7,6 @@
 #ifndef __GPU_KERN_CDEFS_H__
 #define __GPU_KERN_CDEFS_H__
 
-#include <linux/bpf.h>
 #include <bpf/bpf_helpers.h>
 #include <bpf/bpf_endian.h>
 
@@ -20,12 +19,23 @@
 /* Event types for ring buffer */
 enum gpu_event_type {
     GPU_EVENT_NONE = 0,
-    GPU_EVENT_MALLOC,           /* cudaMalloc called */
-    GPU_EVENT_FREE,             /* cudaFree called */
+    /* Kernel-level events (primary) */
+    GPU_EVENT_KERNEL_ALLOC,     /* NVIDIA kernel driver allocation */
+    GPU_EVENT_KERNEL_FREE,      /* NVIDIA kernel driver free */
+    GPU_EVENT_PMM_ALLOC,        /* Physical Memory Manager allocation */
+    GPU_EVENT_UVM_ALLOC,        /* Unified Virtual Memory allocation */
+    /* CUDA API events (secondary) */
+    GPU_EVENT_CUDA_MALLOC,      /* cudaMalloc API called */
+    GPU_EVENT_CUDA_FREE,        /* cudaFree API called */
     GPU_EVENT_KERNEL_LAUNCH,    /* cudaLaunchKernel called */
     GPU_EVENT_MEMCPY,           /* cudaMemcpy called */
     GPU_EVENT_SYNC,             /* cudaDeviceSynchronize called */
+    /* System events */
     GPU_EVENT_PROCESS_EXIT,     /* Process using GPU exited */
+    GPU_EVENT_HEALTH_CHECK,     /* Health check probe */
+    /* Legacy compatibility */
+    GPU_EVENT_MALLOC = GPU_EVENT_CUDA_MALLOC,
+    GPU_EVENT_FREE = GPU_EVENT_CUDA_FREE,
 };
 
 /* GPU process tracking key - identifies a process on a GPU device */
@@ -37,13 +47,24 @@ struct gpu_proc_key {
 /* GPU process statistics - per-CPU values aggregated in userspace */
 struct gpu_proc_stats {
     __u64 gpu_mem_allocated;    /* Total GPU memory allocated (bytes) */
-    __u64 gpu_mem_freed;        /* Total GPU memory freed (bytes) */
+    __u64 gpu_mem_freed;        /* Total GPU memory freed (count) */
     __u64 kernel_launches;      /* Number of CUDA kernel launches */
     __u64 memcpy_calls;         /* Number of cudaMemcpy calls */
     __u64 memcpy_bytes;         /* Total bytes transferred via cudaMemcpy */
     __u64 sync_calls;           /* Number of synchronization calls */
     __u64 last_activity_ns;     /* Last activity timestamp (nanoseconds) */
     __u64 first_seen_ns;        /* First seen timestamp */
+    __u64 exit_timestamp_ns;    /* Process exit timestamp */
+
+    /* Production tracking counters */
+    __u64 kernel_allocs;        /* Kernel-level allocation calls */
+    __u64 kernel_frees;         /* Kernel-level free calls */
+    __u64 pmm_allocs;           /* PMM allocation calls */
+    __u64 cuda_api_calls;       /* Total CUDA API calls */
+    __u64 cuda_malloc_calls;    /* cudaMalloc calls */
+    __u64 cuda_malloc_bytes;    /* cudaMalloc bytes */
+    __u64 cuda_free_calls;      /* cudaFree calls */
+
     __u32 active;               /* Process still active */
     __u32 _pad;                 /* Padding for alignment */
 } __attribute__((packed));
@@ -58,6 +79,7 @@ struct gpu_event {
     __u64 size;                 /* Size for malloc/memcpy operations */
     __u64 ptr;                  /* Pointer for malloc/free operations */
     __u32 direction;            /* Direction for memcpy (host<->device) */
+    __u32 alloc_type;           /* Allocation type for kernel events */
     __u32 _pad;                 /* Padding */
 } __attribute__((packed));
 
@@ -69,6 +91,12 @@ struct gpu_device_stats {
     __u64 total_memcpy_bytes;   /* Total memcpy bytes */
     __u64 active_processes;     /* Number of active processes */
     __u64 last_update_ns;       /* Last update timestamp */
+
+    /* Production tracking counters */
+    __u64 kernel_allocs;        /* Kernel-level allocations */
+    __u64 kernel_frees;         /* Kernel-level frees */
+    __u64 pmm_allocs;           /* PMM allocations */
+    __u64 cuda_api_calls;       /* CUDA API calls on this device */
 } __attribute__((packed));
 
 /* Configuration map value */
@@ -77,6 +105,18 @@ struct gpu_config {
     __u32 sampling_rate;        /* Sampling rate (1 = 100%, 100 = 1%) */
     __u32 ringbuf_enabled;      /* Enable ring buffer events */
     __u32 debug_level;          /* Debug logging level */
+
+    /* Production features */
+    __u32 trace_level;          /* Trace output level (1=ERROR, 2=WARN, 3=INFO, 4=DEBUG) */
+    __u32 kprobe_enabled;       /* Enable kernel probes */
+    __u32 uprobe_enabled;       /* Enable userspace probes */
+    __u32 health_check_enabled; /* Enable health monitoring */
+
+    /* Probe status tracking */
+    __u32 kprobe_working;       /* Kprobes successfully attached */
+    __u32 uprobe_working;       /* Uprobes successfully attached */
+    __u32 fallback_mode;        /* Running in fallback mode */
+    __u32 _pad;                 /* Padding for alignment */
 } __attribute__((packed));
 
 /*
@@ -189,6 +229,11 @@ gpu_get_or_create_proc_stats(__u32 pid, __u32 device_id)
     new_stats.active = 1;
 
     bpf_map_update_elem(&gpu_proc_stats_map, &key, &new_stats, BPF_NOEXIST);
+    
+    /* CRITICAL: Register PID in device map for exit hook cleanup
+     * Without this, tracepoint_sched_process_exit won't find the process! */
+    bpf_map_update_elem(&gpu_pid_device_map, &pid, &device_id, BPF_ANY);
+    
     return bpf_map_lookup_elem(&gpu_proc_stats_map, &key);
 }
 

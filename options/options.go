@@ -36,6 +36,11 @@ type Options struct {
 	TestMode        bool          `yaml:"test_mode"`
 	DevMode         bool          `yaml:"dev_mode"`
 
+	// Production monitoring options
+	ProbeStrategy   string        `yaml:"probe_strategy"`   // auto, kprobe-only, uprobe-only, hybrid
+	HealthCheck     bool          `yaml:"health_check"`     // Enable probe health monitoring
+	TraceLevel      string        `yaml:"trace_level"`      // eBPF trace level (error, warn, info, debug)
+
 	// eBPF configuration
 	EBPF EBPFConfig `yaml:"ebpf"`
 
@@ -54,6 +59,13 @@ type EBPFConfig struct {
 	MapSizeProcStats int     `yaml:"map_size_proc_stats"`
 	RingbufSizeMB    int     `yaml:"ringbuf_size_mb"`
 	SamplingRate     float64 `yaml:"sampling_rate"`
+
+	// Production eBPF features
+	ProbeStrategy    string  `yaml:"probe_strategy"`     // Fallback if not set via CLI
+	EnableKprobes    bool    `yaml:"enable_kprobes"`     // Enable kernel probes
+	EnableUprobes    bool    `yaml:"enable_uprobes"`     // Enable userspace probes
+	FallbackEnabled  bool    `yaml:"fallback_enabled"`   // Enable automatic fallback
+	HealthCheck      bool    `yaml:"health_check"`       // Enable probe health monitoring
 }
 
 // NVMLConfig holds NVML-specific configuration
@@ -86,10 +98,22 @@ func DefaultOptions() *Options {
 		TestMode:        false,
 		DevMode:         false,
 
+		// Production monitoring defaults
+		ProbeStrategy:   "auto",    // Try kprobe first, fallback to uprobe
+		HealthCheck:     true,      // Enable probe health monitoring
+		TraceLevel:      "warn",    // Moderate eBPF tracing
+
 		EBPF: EBPFConfig{
 			MapSizeProcStats: 10240,
 			RingbufSizeMB:    16,
 			SamplingRate:     0.01, // 1% sampling
+
+			// Production eBPF defaults
+			ProbeStrategy:    "auto",
+			EnableKprobes:    true,
+			EnableUprobes:    true,
+			FallbackEnabled:  true,
+			HealthCheck:      true,
 		},
 
 		NVML: NVMLConfig{
@@ -154,6 +178,28 @@ func (o *Options) Validate() error {
 
 	if len(o.GPUIDs) == 0 {
 		return fmt.Errorf("gpu_ids cannot be empty")
+	}
+
+	// Validate probe strategy
+	validStrategies := map[string]bool{
+		"auto":        true,
+		"kprobe-only": true,
+		"uprobe-only": true,
+		"hybrid":      true,
+	}
+	if !validStrategies[o.ProbeStrategy] {
+		return fmt.Errorf("probe_strategy must be one of: auto, kprobe-only, uprobe-only, hybrid")
+	}
+
+	// Validate trace level
+	validTraceLevels := map[string]bool{
+		"error": true,
+		"warn":  true,
+		"info":  true,
+		"debug": true,
+	}
+	if !validTraceLevels[o.TraceLevel] {
+		return fmt.Errorf("trace_level must be one of: error, warn, info, debug")
 	}
 
 	return nil

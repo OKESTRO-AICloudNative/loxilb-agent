@@ -176,20 +176,46 @@ func (g *GPUMonitor) monitorLoop(ctx context.Context) {
 func (g *GPUMonitor) collectAndProcess() {
 	start := time.Now()
 
+	logrus.Debug("[TRACE] collectAndProcess: Starting collection cycle")
+
 	// Collect GPU device metrics from NVML
 	var gpuMetrics map[int]*GPUMetrics
 	if g.nvmlMon != nil {
 		gpuMetrics = g.nvmlMon.GetDeviceStats()
+		logrus.WithField("gpu_count", len(gpuMetrics)).Debug("[TRACE] NVML GetDeviceStats returned")
+		// Log individual GPU metrics for debugging
+		for id, m := range gpuMetrics {
+			logrus.WithFields(logrus.Fields{
+				"device_id":   id,
+				"device_name": m.DeviceName,
+				"temp_c":      m.Temperature,
+				"mem_used_mb": m.MemoryUsed / (1024 * 1024),
+				"mem_total_mb": m.MemoryTotal / (1024 * 1024),
+				"gpu_util_pct": m.GPUUtilization,
+			}).Debug("[TRACE] GPU device metrics")
+		}
 	} else {
 		gpuMetrics = make(map[int]*GPUMetrics)
+		logrus.Warn("[TRACE] nvmlMon is nil, using empty GPU metrics")
 	}
 
 	// Collect process metrics from eBPF
 	var processMetrics map[uint32]*ProcessMetrics
 	if g.ebpfMon != nil {
 		processMetrics = g.ebpfMon.GetProcessStats()
+		logrus.WithField("process_count", len(processMetrics)).Debug("[TRACE] eBPF GetProcessStats returned")
+		// Log individual process metrics for debugging
+		for pid, m := range processMetrics {
+			logrus.WithFields(logrus.Fields{
+				"pid":         pid,
+				"gpu_mem_mb":  m.GPUMemoryAllocated / (1024 * 1024),
+				"kernel_cnt":  m.KernelLaunches,
+				"device_id":   m.GPUDeviceID,
+			}).Debug("[TRACE] Process GPU metrics")
+		}
 	} else {
 		processMetrics = make(map[uint32]*ProcessMetrics)
+		logrus.Warn("[TRACE] ebpfMon is nil, using empty process metrics")
 	}
 
 	// Update cached metrics
@@ -201,7 +227,13 @@ func (g *GPUMonitor) collectAndProcess() {
 
 	// Update Prometheus metrics
 	if g.exporter != nil {
+		logrus.WithFields(logrus.Fields{
+			"gpu_count":     len(gpuMetrics),
+			"process_count": len(processMetrics),
+		}).Debug("[TRACE] Calling exporter.UpdateMetrics")
 		g.exporter.UpdateMetrics(gpuMetrics, processMetrics)
+	} else {
+		logrus.Warn("[TRACE] exporter is nil, skipping UpdateMetrics")
 	}
 
 	duration := time.Since(start)

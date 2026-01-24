@@ -77,8 +77,24 @@ Thums.db
 CLAUDE.md
 docs-dev/
 .loxilb-agents/
+claudedocs/
+gpu-tests/
+
+# Build artifacts and local tools
+loxicmd/
+cmd/
+cmd/loxicmd-enterprise/
+
+# AI assistant and development documentation
+.claude/
+.claude_instructions
+.serena/
+CLAUDE.md
+docs-dev/
+.loxilb-agents/
 # claudedocs/
 
 # Third-party dependencies
-# 3rdparty/
-scripts/ka_hook.sh
+3rdparty/
+dev-docs/
+gpu-agent

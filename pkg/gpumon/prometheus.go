@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -52,6 +53,10 @@ type prometheusExporterImpl struct {
 	running bool
 	mu      sync.RWMutex
 
+	// Track active PIDs for cleanup
+	activePIDs map[string]bool // key: "pid_deviceid"
+	pidsMu     sync.Mutex
+
 	// GPU Device Metrics
 	gpuTemperature    *prometheus.GaugeVec
 	gpuPowerUsage     *prometheus.GaugeVec
@@ -66,15 +71,15 @@ type prometheusExporterImpl struct {
 	gpuClockMemory    *prometheus.GaugeVec
 
 	// Health Score Metrics
-	gpuHealthOverall   *prometheus.GaugeVec
-	gpuHealthTemp      *prometheus.GaugeVec
-	gpuHealthMemory    *prometheus.GaugeVec
-	gpuHealthUtil      *prometheus.GaugeVec
+	gpuHealthOverall *prometheus.GaugeVec
+	gpuHealthTemp    *prometheus.GaugeVec
+	gpuHealthMemory  *prometheus.GaugeVec
+	gpuHealthUtil    *prometheus.GaugeVec
 
-	// Process Metrics
-	processGPUMemory    *prometheus.GaugeVec
-	processKernelCount  *prometheus.CounterVec
-	processMemcpyBytes  *prometheus.CounterVec
+	// Process Metrics (eBPF-collected)
+	processGPUMemory   *prometheus.GaugeVec
+	processKernelCount *prometheus.GaugeVec // Changed to Gauge - we report cumulative values from eBPF
+	processMemcpyBytes *prometheus.GaugeVec // Changed to Gauge - we report cumulative values from eBPF
 
 	// Agent Metrics
 	agentCollectionDuration *prometheus.HistogramVec
@@ -108,7 +113,8 @@ func NewPrometheusExporterReal(config *PrometheusConfig) (PrometheusExporter, er
 	}
 
 	e := &prometheusExporterImpl{
-		config: config,
+		config:     config,
+		activePIDs: make(map[string]bool),
 	}
 
 	e.initMetrics()
@@ -267,20 +273,20 @@ func (e *prometheusExporterImpl) initMetrics() {
 		[]string{"pid", "device_id", "pod_name", "namespace"},
 	)
 
-	e.processKernelCount = prometheus.NewCounterVec(
-		prometheus.CounterOpts{
+	e.processKernelCount = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
 			Namespace: ns,
-			Name:      "process_kernel_launches_total",
-			Help:      "Total CUDA kernel launches by process",
+			Name:      "ebpf_kernel_launches",
+			Help:      "Cumulative CUDA kernel launches by process (eBPF)",
 		},
 		[]string{"pid", "device_id", "pod_name", "namespace"},
 	)
 
-	e.processMemcpyBytes = prometheus.NewCounterVec(
-		prometheus.CounterOpts{
+	e.processMemcpyBytes = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
 			Namespace: ns,
-			Name:      "process_memcpy_bytes_total",
-			Help:      "Total bytes transferred via cudaMemcpy by process",
+			Name:      "ebpf_memcpy_bytes",
+			Help:      "Cumulative bytes transferred via cudaMemcpy by process (eBPF)",
 		},
 		[]string{"pid", "device_id", "pod_name", "namespace"},
 	)
@@ -397,6 +403,8 @@ func (e *prometheusExporterImpl) Stop() error {
 func (e *prometheusExporterImpl) UpdateMetrics(gpuMetrics map[int]*GPUMetrics, processMetrics map[uint32]*ProcessMetrics) {
 	start := time.Now()
 
+	log.Printf("[TRACE] Prometheus UpdateMetrics: gpuMetrics=%d, processMetrics=%d", len(gpuMetrics), len(processMetrics))
+
 	// Update GPU device metrics
 	for _, metrics := range gpuMetrics {
 		deviceID := fmt.Sprintf("%d", metrics.DeviceID)
@@ -404,6 +412,10 @@ func (e *prometheusExporterImpl) UpdateMetrics(gpuMetrics map[int]*GPUMetrics, p
 		if deviceName == "" {
 			deviceName = fmt.Sprintf("GPU-%d", metrics.DeviceID)
 		}
+
+		log.Printf("[TRACE] Prometheus: Setting metrics for GPU %s (%s): temp=%d, util=%d%%, mem=%dMB/%dMB",
+			deviceID, deviceName, metrics.Temperature, metrics.GPUUtilization,
+			metrics.MemoryUsed/(1024*1024), metrics.MemoryTotal/(1024*1024))
 
 		e.gpuTemperature.WithLabelValues(deviceID, deviceName).Set(float64(metrics.Temperature))
 		e.gpuPowerUsage.WithLabelValues(deviceID, deviceName).Set(float64(metrics.PowerUsage))
@@ -423,13 +435,16 @@ func (e *prometheusExporterImpl) UpdateMetrics(gpuMetrics map[int]*GPUMetrics, p
 
 		// Calculate and update health score
 		healthScore := CalculateHealthScore(metrics, nil)
+		log.Printf("[TRACE] Prometheus: Health score for GPU %s: overall=%.2f, recommendation=%s",
+			deviceID, healthScore.Overall, healthScore.Recommendation)
 		e.gpuHealthOverall.WithLabelValues(deviceID, deviceName, healthScore.Recommendation).Set(healthScore.Overall)
 		e.gpuHealthTemp.WithLabelValues(deviceID, deviceName).Set(healthScore.Temperature)
 		e.gpuHealthMemory.WithLabelValues(deviceID, deviceName).Set(healthScore.Memory)
 		e.gpuHealthUtil.WithLabelValues(deviceID, deviceName).Set(healthScore.GPU)
 	}
 
-	// Update process metrics
+	currentPIDs := make(map[string]bool)
+
 	for _, metrics := range processMetrics {
 		pid := fmt.Sprintf("%d", metrics.PID)
 		deviceID := fmt.Sprintf("%d", metrics.GPUDeviceID)
@@ -442,12 +457,51 @@ func (e *prometheusExporterImpl) UpdateMetrics(gpuMetrics map[int]*GPUMetrics, p
 			namespace = "unknown"
 		}
 
+		// Track this PID as active
+		pidKey := fmt.Sprintf("%s_%s", pid, deviceID)
+		currentPIDs[pidKey] = true
+
+		log.Printf("[TRACE] Prometheus: Setting process metrics PID=%s, device=%s, mem=%dMB, kernels=%d",
+			pid, deviceID, metrics.GPUMemoryAllocated/(1024*1024), metrics.KernelLaunches)
+
+		// Set eBPF-collected metrics (all cumulative values from uprobe tracing)
 		e.processGPUMemory.WithLabelValues(pid, deviceID, podName, namespace).Set(float64(metrics.GPUMemoryAllocated))
+		e.processKernelCount.WithLabelValues(pid, deviceID, podName, namespace).Set(float64(metrics.KernelLaunches))
+
+		// Note: MemcpyBytes not yet implemented in eBPF collector
+		// e.processMemcpyBytes.WithLabelValues(pid, deviceID, podName, namespace).Set(float64(metrics.MemcpyBytes))
 	}
+
+	// CRITICAL: Delete metrics for PIDs that are no longer active (instant cleanup)
+	e.pidsMu.Lock()
+	for oldPidKey := range e.activePIDs {
+		if !currentPIDs[oldPidKey] {
+			// PID disappeared - delete its metrics
+			parts := strings.Split(oldPidKey, "_")
+			if len(parts) == 2 {
+				pid := parts[0]
+				deviceID := parts[1]
+				log.Printf("[eBPF-CLEANUP] Removing Prometheus metrics for PID=%s, device=%s (process exited)", pid, deviceID)
+
+				// Delete from all process metric vectors
+				e.processGPUMemory.DeleteLabelValues(pid, deviceID, "unknown", "unknown")
+				e.processKernelCount.DeleteLabelValues(pid, deviceID, "unknown", "unknown")
+				// Try common pod/namespace combinations in case they were set
+				e.processGPUMemory.DeleteLabelValues(pid, deviceID, "", "")
+				e.processKernelCount.DeleteLabelValues(pid, deviceID, "", "")
+			}
+		}
+	}
+	e.activePIDs = currentPIDs
+	e.pidsMu.Unlock()
 
 	// Record collection duration
 	duration := time.Since(start).Seconds()
 	e.agentCollectionDuration.WithLabelValues("prometheus").Observe(duration)
+
+	if len(gpuMetrics) == 0 {
+		log.Printf("[WARN] Prometheus UpdateMetrics: No GPU metrics received - check NVML monitor")
+	}
 }
 
 // UpdateHealthScores updates health score metrics

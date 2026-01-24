@@ -56,6 +56,11 @@ Provides real-time GPU resource monitoring and intelligent endpoint health manag
 	rootCmd.PersistentFlags().BoolVar(&opts.TestMode, "test-mode", false, "Run in test mode (collect but don't send to loxilb)")
 	rootCmd.PersistentFlags().BoolVar(&opts.DevMode, "dev-mode", false, "Enable development mode features")
 
+	// Production monitoring flags
+	rootCmd.PersistentFlags().StringVar(&opts.ProbeStrategy, "probe-strategy", "auto", "eBPF probe strategy (auto, kprobe-only, uprobe-only, hybrid)")
+	rootCmd.PersistentFlags().BoolVar(&opts.HealthCheck, "health-check", true, "Enable probe health monitoring")
+	rootCmd.PersistentFlags().StringVar(&opts.TraceLevel, "trace-level", "warn", "eBPF trace level (error, warn, info, debug)")
+
 	if err := rootCmd.Execute(); err != nil {
 		logrus.Fatal(err)
 	}
