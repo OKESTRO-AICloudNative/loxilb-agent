@@ -237,4 +237,67 @@ gpu_get_or_create_proc_stats(__u32 pid, __u32 device_id)
     return bpf_map_lookup_elem(&gpu_proc_stats_map, &key);
 }
 
+/*
+ * GPU Device-Side Helpers (Phase 1 MVP with bpftime)
+ * 
+ * These helpers are provided by bpftime for GPU kernel instrumentation.
+ * They execute INSIDE GPU kernels and provide access to GPU-specific context.
+ * 
+ * Define GPU_DEVICE_HELPERS_AVAILABLE when compiling with bpftime support.
+ */
+
+#ifdef GPU_DEVICE_HELPERS_AVAILABLE
+
+/* Helper IDs for bpftime GPU helpers (from bpftime documentation) */
+#define BPF_FUNC_ebpf_puts          501  /* Print from GPU kernel */
+#define BPF_FUNC_bpf_get_globaltimer 502  /* GPU global timer (ns) */
+#define BPF_FUNC_bpf_get_block_idx  503  /* CUDA blockIdx */
+#define BPF_FUNC_bpf_get_block_dim  504  /* CUDA blockDim */
+#define BPF_FUNC_bpf_get_thread_idx 505  /* CUDA threadIdx */
+#define BPF_FUNC_bpf_gpu_membar     506  /* GPU memory barrier */
+
+/* GPU Helper Function Declarations
+ * These will be linked by bpftime at runtime when attaching to GPU kernels
+ */
+
+/* Print string from GPU kernel to host console
+ * Usage: ebpf_puts("Thread 0 executing\n");
+ */
+static int (*ebpf_puts)(const char *str) = (void *)BPF_FUNC_ebpf_puts;
+
+/* Read GPU global timer (nanosecond precision)
+ * Returns: Current GPU timestamp in nanoseconds
+ * Usage: u64 ts = bpf_get_globaltimer();
+ */
+static __u64 (*bpf_get_globaltimer)(void) = (void *)BPF_FUNC_bpf_get_globaltimer;
+
+/* Get CUDA block indices (blockIdx.x, blockIdx.y, blockIdx.z)
+ * Usage: 
+ *   u64 bx, by, bz;
+ *   bpf_get_block_idx(&bx, &by, &bz);
+ */
+static int (*bpf_get_block_idx)(__u64 *x, __u64 *y, __u64 *z) = (void *)BPF_FUNC_bpf_get_block_idx;
+
+/* Get CUDA block dimensions (blockDim.x, blockDim.y, blockDim.z)
+ * Usage:
+ *   u64 dx, dy, dz;
+ *   bpf_get_block_dim(&dx, &dy, &dz);
+ */
+static int (*bpf_get_block_dim)(__u64 *x, __u64 *y, __u64 *z) = (void *)BPF_FUNC_bpf_get_block_dim;
+
+/* Get CUDA thread indices (threadIdx.x, threadIdx.y, threadIdx.z)
+ * Usage:
+ *   u64 tx, ty, tz;
+ *   bpf_get_thread_idx(&tx, &ty, &tz);
+ */
+static int (*bpf_get_thread_idx)(__u64 *x, __u64 *y, __u64 *z) = (void *)BPF_FUNC_bpf_get_thread_idx;
+
+/* Execute GPU memory barrier (membar.sys)
+ * Ensures memory operations are visible across threads
+ * Usage: bpf_gpu_membar();
+ */
+static void (*bpf_gpu_membar)(void) = (void *)BPF_FUNC_bpf_gpu_membar;
+
+#endif /* GPU_DEVICE_HELPERS_AVAILABLE */
+
 #endif /* __GPU_KERN_CDEFS_H__ */

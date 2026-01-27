@@ -1,3 +1,6 @@
+//go:build linux
+// +build linux
+
 /*
  * Copyright (c) 2024-2025 loxilb-io
  *
@@ -13,9 +16,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
-//go:build linux
-// +build linux
 
 package gpumon
 
@@ -104,7 +104,7 @@ import (
 // NVMLConfig holds configuration for NVML monitor
 type NVMLConfig struct {
 	PollingInterval time.Duration
-	DeviceIDs       []int  // Specific devices to monitor, empty = all
+	DeviceIDs       []int // Specific devices to monitor, empty = all
 	DebugLevel      int
 }
 
@@ -388,8 +388,8 @@ func (n *nvmlMonitorImpl) GetDeviceMetrics(deviceID int) (*GPUMetrics, error) {
 	return &metricsCopy, nil
 }
 
-// HealthScoreConfig holds configuration for health scoring
-type HealthScoreConfig struct {
+// SimpleHealthScoreConfig holds configuration for simple health scoring (nvml-based)
+type SimpleHealthScoreConfig struct {
 	// Temperature thresholds (Celsius)
 	TempWarning  int32 // Default: 75
 	TempCritical int32 // Default: 85
@@ -405,32 +405,32 @@ type HealthScoreConfig struct {
 	ECCErrorThreshold uint64 // Default: 10
 
 	// Weights for composite score (should sum to 1.0)
-	WeightTemperature  float64
-	WeightMemory       float64
-	WeightUtilization  float64
-	WeightThrottling   float64
-	WeightErrors       float64
+	WeightTemperature float64
+	WeightMemory      float64
+	WeightUtilization float64
+	WeightThrottling  float64
+	WeightErrors      float64
 }
 
 // DefaultHealthScoreConfig returns default health scoring configuration
-func DefaultHealthScoreConfig() *HealthScoreConfig {
-	return &HealthScoreConfig{
-		TempWarning:        75,
-		TempCritical:       85,
-		MemoryWarning:      0.85,
-		MemoryCritical:     0.95,
-		UtilizationHigh:    0.90,
-		ECCErrorThreshold:  10,
-		WeightTemperature:  0.25,
-		WeightMemory:       0.30,
-		WeightUtilization:  0.20,
-		WeightThrottling:   0.15,
-		WeightErrors:       0.10,
+func DefaultHealthScoreConfig() *SimpleHealthScoreConfig {
+	return &SimpleHealthScoreConfig{
+		TempWarning:       75,
+		TempCritical:      85,
+		MemoryWarning:     0.85,
+		MemoryCritical:    0.95,
+		UtilizationHigh:   0.90,
+		ECCErrorThreshold: 10,
+		WeightTemperature: 0.25,
+		WeightMemory:      0.30,
+		WeightUtilization: 0.20,
+		WeightThrottling:  0.15,
+		WeightErrors:      0.10,
 	}
 }
 
 // CalculateHealthScore computes health score for a GPU device
-func CalculateHealthScore(metrics *GPUMetrics, config *HealthScoreConfig) *HealthScore {
+func CalculateHealthScore(metrics *GPUMetrics, config *SimpleHealthScoreConfig) *HealthScore {
 	if config == nil {
 		config = DefaultHealthScoreConfig()
 	}
@@ -454,7 +454,7 @@ func CalculateHealthScore(metrics *GPUMetrics, config *HealthScoreConfig) *Healt
 	if metrics.MemoryTotal > 0 {
 		usedRatio := float64(metrics.MemoryUsed) / float64(metrics.MemoryTotal)
 		if usedRatio <= config.MemoryWarning {
-			score.Memory = 1.0 - (usedRatio / config.MemoryWarning) * 0.3 // Scale 1.0 -> 0.7
+			score.Memory = 1.0 - (usedRatio/config.MemoryWarning)*0.3 // Scale 1.0 -> 0.7
 		} else if usedRatio >= config.MemoryCritical {
 			score.Memory = 0.0
 		} else {
@@ -514,7 +514,7 @@ func CalculateHealthScore(metrics *GPUMetrics, config *HealthScoreConfig) *Healt
 }
 
 // CalculateAllHealthScores computes health scores for all monitored devices
-func (n *nvmlMonitorImpl) CalculateAllHealthScores(config *HealthScoreConfig) map[int]*HealthScore {
+func (n *nvmlMonitorImpl) CalculateAllHealthScores(config *SimpleHealthScoreConfig) map[int]*HealthScore {
 	n.statsMu.RLock()
 	defer n.statsMu.RUnlock()
 

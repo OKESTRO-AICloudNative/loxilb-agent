@@ -58,17 +58,44 @@ kubectl logs -l app=loxilb-ebpf-agent -f
 
 ## Architecture
 
+### Monitoring Layers
+
+The agent provides three layers of GPU observability:
+
+**Layer 1: Host-Side eBPF (Production Ready)**
+- ✅ CUDA API uprobes (cudaMalloc, cudaLaunchKernel, cudaMemcpy, etc.)
+- ✅ Works for ALL GPU processes without modification
+- ✅ Per-process tracking with PID/namespace attribution
+- ✅ Lock-free per-CPU maps for high performance
+
+**Layer 2: NVML Device Metrics (Production Ready)**
+- ✅ GPU utilization, memory usage, temperature
+- ✅ Power consumption, clock speeds
+- ✅ ECC errors, throttling detection
+- ✅ Hardware-level observability
+
+**Layer 3: GPU Kernel Device Hooks (Experimental/POC)**
+- ⚠️ Requires bpftime integration (experimental)
+- ⚠️ Processes must be launched with bpftime cooperation
+- ⚠️ Not suitable for arbitrary process monitoring
+- 📊 Proof-of-concept for device-side instrumentation
+- 📖 See [PHASE3_NV_ATTACH_INTEGRATION.md](PHASE3_NV_ATTACH_INTEGRATION.md) for details
+
+**Recommendation:** Use Layers 1 & 2 for production deployments. They provide comprehensive GPU monitoring without requiring application modifications.
+
+### System Diagram
+
 ```
 ┌─────────────────────────────────────────────────────────────────┐
 │                    GPU Node (Target Deployment)                 │
 │  ┌─────────────────┐    ┌────────────────────────────────────┐  │
-│  │  vLLM Workload  │    │       eBPF Programs (Kernel)       │  │
-│  │  └─ CUDA calls  │◀──▶│  ├─ GPU kprobes (cudaMalloc/Free)  │  │
+│  │  vLLM Workload  │    │   Layer 1: eBPF Programs (Kernel)  │  │
+│  │  └─ CUDA calls  │◀──▶│  ├─ GPU uprobes (cudaMalloc/Free)  │  │
 │  └─────────────────┘    │  └─ Per-CPU maps (lock-free)       │  │
 │                         └─────────────┬──────────────────────┘  │
 │                                       │ CGO bridge              │
 │  ┌─────────────────────────────────┐  │                         │
-│  │    NVML Device APIs             │  │                         │
+│  │    Layer 2: NVML Device APIs    │  │                         │
 │  │  ├─ Temperature, power          │  │                         │
 │  │  └─ ECC errors, throttling      │  │                         │
 │  └─────────────────┬───────────────┘  │                         │
@@ -94,11 +121,15 @@ kubectl logs -l app=loxilb-ebpf-agent -f
 ### Build Commands
 
 ```bash
-# Full build (eBPF + Go)
+# Standard build (Layers 1 & 2 only, recommended for production)
 make build
 
-# eBPF only
-make ebpf
+# Build with experimental GPU device hooks (Layer 3)
+# Requires bpftime installation: ./scripts/setup_bpftime.sh
+make ENABLE_GPU_DEVICE=1
+
+# eBPF only (Layers 1 & 2)
+make -C gpu-ebpf
 
 # Clean
 make clean
@@ -106,6 +137,21 @@ make clean
 # Run tests
 make test
 ```
+
+### Disabling Layer 3 (bpftime GPU Device Hooks)
+
+By default, Layer 3 is **disabled**. To explicitly build without it:
+
+```bash
+# Build without ENABLE_GPU_DEVICE flag
+make clean
+make
+
+# Or explicitly disable in Makefile
+# Comment out or remove: ENABLE_GPU_DEVICE=1
+```
+
+This gives you production-ready monitoring with Layers 1 & 2 only.
 
 ### Testing
 

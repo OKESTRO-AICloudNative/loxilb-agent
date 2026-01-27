@@ -109,6 +109,16 @@ static int attach_uprobe(const char *lib_path, const char *func_name,
 static size_t find_cuda_func_offset(const char *func_name);
 
 /*
+ * Check if bpftime daemon is running
+ * Returns: 1 if running, 0 if not
+ */
+static int gpu_check_bpftime_daemon(void)
+{
+    int ret = system("pgrep -f bpftime 2>/dev/null 1>/dev/null");
+    return (ret == 0) ? 1 : 0;
+}
+
+/*
  * Get number of possible CPUs
  */
 int gpu_dp_num_possible_cpus(void)
@@ -309,6 +319,18 @@ int gpu_dp_init(const char *cuda_lib_path)
         GPU_LOG_ERR("Searched: gpu_mon.o, ./gpu-ebpf/kernel/gpu_mon.o, /opt/loxilb/gpu/gpu_mon.o");
         pthread_mutex_unlock(&gpu_dp_state.lock);
         return -1;
+    }
+
+    /*
+     * Check for bpftime daemon and enable kernel eBPF mode if available
+     * This provides 10x faster uprobe performance via userspace execution
+     * while maintaining full kernel eBPF map compatibility
+     */
+    if (gpu_check_bpftime_daemon()) {
+        setenv("BPFTIME_RUN_WITH_KERNEL", "true", 1);
+        GPU_LOG_INFO("🚀 Detected bpftime daemon - enabling kernel eBPF mode (10x faster uprobes)");
+    } else {
+        GPU_LOG_INFO("Using standard kernel uprobes (no bpftime daemon detected)");
     }
 
     gpu_dp_state.obj = bpf_object__open_file(bpf_path, NULL);

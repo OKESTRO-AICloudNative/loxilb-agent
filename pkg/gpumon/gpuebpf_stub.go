@@ -1,3 +1,6 @@
+//go:build !linux
+// +build !linux
+
 /*
  * Copyright (c) 2024-2025 loxilb-io
  *
@@ -14,9 +17,6 @@
  * limitations under the License.
  */
 
-//go:build !linux
-// +build !linux
-
 package gpumon
 
 import (
@@ -24,22 +24,7 @@ import (
 	"runtime"
 )
 
-// EBPFMonitorConfig holds configuration for eBPF monitor (stub)
-type EBPFMonitorConfig struct {
-	CUDALibPath    string
-	SamplingRate   uint32
-	RingBufEnabled bool
-	PollInterval   int
-	DebugLevel     int
-}
-
-// DefaultEBPFConfig returns default eBPF configuration
-func DefaultEBPFConfig() *EBPFMonitorConfig {
-	return &EBPFMonitorConfig{}
-}
-
-// ebpfMonitorStub is a stub implementation for non-Linux platforms
-type ebpfMonitorStub struct{}
+// Note: EBPFMonitorConfig and DefaultEBPFConfig are now defined in types.go
 
 // NewEBPFMonitorReal returns error on non-Linux platforms
 func NewEBPFMonitorReal(config *EBPFMonitorConfig) (EBPFMonitor, error) {

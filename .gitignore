@@ -87,7 +87,5 @@ cmd/loxicmd-enterprise/
 
 # Third-party dependencies
 3rdparty/
-dev-docs/
-gpu-agent
-loxilb-agent
+# loxilb-agent
 

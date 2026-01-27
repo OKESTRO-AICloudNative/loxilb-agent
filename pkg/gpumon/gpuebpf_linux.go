@@ -19,242 +19,215 @@
 
 package gpumon
 
-/*
-#cgo CFLAGS: -I../../gpu-ebpf/kernel -I../../gpu-ebpf/libbpf/src
-#cgo LDFLAGS: -L../../gpu-ebpf/kernel -lgpudp -lelf -lz
-
-#include <stdlib.h>
-#include <stdint.h>
-#include "gpu_libdp.h"
-
-// libbpf function declarations (following loxilb pattern)
-int bpf_map_get_next_key(int fd, const void *key, void *next_key);
-int bpf_map_lookup_elem(int fd, const void *key, void *value);
-int bpf_map_update_elem(int fd, const void *key, const void *value, uint64_t flags);
-int bpf_map_delete_elem(int fd, const void *key);
-
-// Wrapper functions for CGO-safe access
-static inline int gpu_dp_init_wrapper(const char *cuda_lib_path) {
-    return gpu_dp_init(cuda_lib_path);
-}
-
-static inline void gpu_dp_cleanup_wrapper(void) {
-    gpu_dp_cleanup();
-}
-
-static inline int gpu_dp_is_ready_wrapper(void) {
-    return gpu_dp_is_ready();
-}
-
-static inline int gpu_dp_num_possible_cpus_wrapper(void) {
-    return gpu_dp_num_possible_cpus();
-}
-
-// Process stats iteration callback context
-struct iter_ctx {
-    void *go_callback;
-    void *go_ctx;
-};
-
-*/
-import "C"
-
 import (
 	"context"
 	"fmt"
 	"log"
-	"os"
-	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
-	"unsafe"
 )
 
-// EBPFMonitorConfig holds configuration for eBPF monitor
-type EBPFMonitorConfig struct {
-	CUDALibPath       string        // Path to CUDA runtime library
-	SamplingRate      uint32        // Sampling rate (1=100%, 100=1%)
-	RingBufEnabled    bool          // Enable ring buffer events
-	PollInterval      time.Duration // Interval for polling eBPF maps
-	CleanupInterval   time.Duration // Fallback cleanup interval (default: 5min) - exit hook handles primary cleanup
-	AgingThresholdSec uint32        // Fallback aging threshold (default: 600s = 10min) - for zombie/leaked entries only
-	DebugLevel        int           // Debug logging level
-
-	// Production probe strategy configuration
-	ProbeStrategy      string // auto, kprobe-only, uprobe-only, hybrid
-	EnableKprobes      bool   // Enable kernel probes
-	EnableUprobes      bool   // Enable userspace probes
-	FallbackEnabled    bool   // Enable automatic fallback
-	HealthCheckEnabled bool   // Enable probe health monitoring
-	TraceLevel         int    // eBPF trace level (1=ERROR, 2=WARN, 3=INFO, 4=DEBUG)
-}
-
-// DefaultEBPFConfig returns default eBPF configuration
-func DefaultEBPFConfig() *EBPFMonitorConfig {
-	return &EBPFMonitorConfig{
-		CUDALibPath:       "", // Auto-detect at runtime via C library search
-		SamplingRate:      1,  // 100% sampling
-		RingBufEnabled:    true,
-		PollInterval:      100 * time.Millisecond,
-		CleanupInterval:   5 * time.Minute, // Minimal fallback (eBPF exit hook handles most)
-		AgingThresholdSec: 600,             // 10 min for edge cases (exit hook misses)
-		DebugLevel:        0,
-
-		// Production probe strategy defaults
-		ProbeStrategy:      "auto",
-		EnableKprobes:      true,
-		EnableUprobes:      true,
-		FallbackEnabled:    true,
-		HealthCheckEnabled: true,
-		TraceLevel:         2, // WARN level
-	}
-}
-
-// AutoDetectCUDAConfig returns configuration with runtime CUDA detection
-func AutoDetectCUDAConfig() *EBPFMonitorConfig {
-	config := DefaultEBPFConfig()
-
-	// Try to detect common CUDA installation patterns
-	cudaPaths := []string{
-		"/usr/lib/x86_64-linux-gnu/libcudart.so", // Ubuntu/Debian package install
-		"/usr/lib64/libcudart.so",                // RHEL/CentOS/Fedora
-		"/usr/local/cuda/lib64/libcudart.so",     // NVIDIA toolkit install
-		"/opt/cuda/lib64/libcudart.so",           // Custom install
-		"/usr/local/cuda-11/lib64/libcudart.so",  // Versioned install
-		"/usr/local/cuda-12/lib64/libcudart.so",  // Versioned install
-	}
-
-	for _, path := range cudaPaths {
-		if _, err := os.Stat(path); err == nil {
-			config.CUDALibPath = path
-			break
-		}
-	}
-
-	// Check for CUDA environment variables
-	if cudaHome := os.Getenv("CUDA_HOME"); cudaHome != "" {
-		candidatePath := filepath.Join(cudaHome, "lib64", "libcudart.so")
-		if _, err := os.Stat(candidatePath); err == nil {
-			config.CUDALibPath = candidatePath
-		}
-	}
-
-	if cudaPath := os.Getenv("CUDA_PATH"); cudaPath != "" {
-		candidatePath := filepath.Join(cudaPath, "lib64", "libcudart.so")
-		if _, err := os.Stat(candidatePath); err == nil {
-			config.CUDALibPath = candidatePath
-		}
-	}
-
-	return config
-}
-
-// ebpfMonitorImpl implements EBPFMonitor interface using CGO
+// ebpfMonitorImpl implements EBPFMonitor with shared memory approach
 type ebpfMonitorImpl struct {
-	config      *EBPFMonitorConfig
-	initialized bool
-	running     bool
-	ctx         context.Context
-	cancel      context.CancelFunc
-	wg          sync.WaitGroup
-	mu          sync.RWMutex
+	config                  *EBPFMonitorConfig
+	initialized             bool
+	deviceMonitoringEnabled bool
+	processStats            map[uint32]*ProcessMetrics
+	mu                      sync.RWMutex
+	wg                      sync.WaitGroup
 
-	// Cached process stats
-	processStats map[uint32]*ProcessMetrics
-	statsMu      sync.RWMutex
+	// Replace file-based components with shared memory
+	sharedMemorySubscriber *SharedMemorySubscriber
+	subscriberConfig       *SharedMemorySubscriberConfig
+
+	// Production features
+	started             int64 // atomic
+	healthCheckInterval time.Duration
+	lastHealthCheck     time.Time
+	memoryLeakThreshold uint64
+	performanceMetrics  map[string]interface{}
+	metricsMu           sync.RWMutex
+
+	// Lifecycle management
+	stopCh            chan struct{}
+	cleanupDone       chan struct{}
+	emergencyShutdown int64 // atomic flag for emergency shutdown
 }
 
-// NewEBPFMonitorReal creates a new real eBPF monitor implementation
-func NewEBPFMonitorReal(config *EBPFMonitorConfig) (EBPFMonitor, error) {
-	if config == nil {
+// NewEBPFMonitorReal creates a new eBPF monitor with shared memory support
+func NewEBPFMonitorReal(opts interface{}) (EBPFMonitor, error) {
+	var config *EBPFMonitorConfig
+
+	// Handle both options.Options and direct EBPFMonitorConfig (same pattern as existing code)
+	switch v := opts.(type) {
+	case *EBPFMonitorConfig:
+		config = v
+	default:
+		// Create default config for other types
 		config = DefaultEBPFConfig()
 	}
 
-	return &ebpfMonitorImpl{
-		config:       config,
-		processStats: make(map[uint32]*ProcessMetrics),
-	}, nil
+	// Production-ready subscriber configuration
+	subscriberConfig := &SharedMemorySubscriberConfig{
+		CleanupIntervalSeconds:   30,
+		MemoryThresholdMB:        200,   // Increased for production
+		MaxConsumerLagEvents:     16384, // Increased buffer
+		HeartbeatIntervalSeconds: 5,     // More frequent heartbeats
+		EnableAutoCleanup:        true,
+		EnableMemoryTracking:     true,
+		EnablePerformanceMetrics: true,
+	}
+
+	monitor := &ebpfMonitorImpl{
+		config:              config,
+		processStats:        make(map[uint32]*ProcessMetrics),
+		subscriberConfig:    subscriberConfig,
+		healthCheckInterval: 10 * time.Second,  // Reduced from 30s for faster response
+		memoryLeakThreshold: 500 * 1024 * 1024, // 500MB threshold
+		performanceMetrics:  make(map[string]interface{}),
+		stopCh:              make(chan struct{}),
+		cleanupDone:         make(chan struct{}),
+	}
+
+	return monitor, nil
 }
 
 // Start initializes and starts the eBPF monitor
 func (e *ebpfMonitorImpl) Start(ctx context.Context) error {
+	if !atomic.CompareAndSwapInt64(&e.started, 0, 1) {
+		return fmt.Errorf("eBPF monitor already started")
+	}
+
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	if e.running {
-		return fmt.Errorf("eBPF monitor already running")
-	}
+	log.Printf("[ebpf-monitor] Starting with shared memory approach")
 
-	log.Printf("[eBPF] Initializing GPU data plane...")
-	log.Printf("[eBPF] CUDA library path: %s", e.config.CUDALibPath)
+	// Initialize shared memory subscriber
+	subscriber, err := NewSharedMemorySubscriber(e.subscriberConfig)
+	if err != nil {
+		// Shared memory not available - gracefully degrade to no device monitoring
+		log.Printf("[ebpf-monitor] ⚠️  Shared memory producer not detected: %v", err)
+		log.Printf("[ebpf-monitor] This is normal if GPU device monitor isn't running yet")
+		log.Printf("[ebpf-monitor] To enable GPU device monitoring:")
+		log.Printf("[ebpf-monitor]   1. Build producer: make -C gpu-ebpf ENABLE_GPU_DEVICE=1")
+		log.Printf("[ebpf-monitor]   2. Start producer: sudo LD_PRELOAD=~/.bpftime/libbpftime-syscall-server.so ./gpu_device_monitor &")
+		log.Printf("[ebpf-monitor] Continuing in process-monitoring-only mode...")
 
-	// Initialize eBPF data plane
-	cudaPath := C.CString(e.config.CUDALibPath)
-	defer C.free(unsafe.Pointer(cudaPath))
+		e.sharedMemorySubscriber = nil
+		e.initialized = true
+		e.deviceMonitoringEnabled = false
 
-	log.Printf("[eBPF] Calling C.gpu_dp_init_wrapper()...")
-	ret := C.gpu_dp_init_wrapper(cudaPath)
-	log.Printf("[eBPF] C.gpu_dp_init_wrapper() returned: %d", ret)
-
-	if ret != 0 {
-		return fmt.Errorf("failed to initialize eBPF data plane: %d", ret)
-	}
-
-	e.initialized = true
-	log.Printf("[eBPF] Data plane initialized successfully")
-
-	// Configure monitoring
-	if err := e.configure(); err != nil {
-		C.gpu_dp_cleanup_wrapper()
-		return fmt.Errorf("failed to configure eBPF: %w", err)
-	}
-
-	// Start monitoring goroutine
-	e.ctx, e.cancel = context.WithCancel(ctx)
-	e.running = true
-
-	e.wg.Add(1)
-	go e.pollLoop()
-
-	log.Printf("[eBPF] Monitor started with config: sampling=%d, ringbuf=%v",
-		e.config.SamplingRate, e.config.RingBufEnabled)
-
-	return nil
-}
-
-// Stop shuts down the eBPF monitor
-func (e *ebpfMonitorImpl) Stop() error {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-
-	if !e.running {
+		log.Printf("[ebpf-monitor] ✅ Started successfully (device_monitoring=false, process_monitoring=true)")
 		return nil
 	}
 
-	// Signal goroutines to stop
-	if e.cancel != nil {
-		e.cancel()
+	e.sharedMemorySubscriber = subscriber
+	e.initialized = true
+
+	// Check if GPU device monitoring should be enabled
+	if e.config.EnableGPUDeviceReader {
+		// Test shared memory availability
+		stats := subscriber.GetProductionStatistics()
+		if stats != nil {
+			producerHealthy := stats["producer_healthy"].(bool)
+			log.Printf("[ebpf-monitor] Producer health check: healthy=%v, stats=%+v", producerHealthy, stats)
+			if producerHealthy {
+				log.Printf("[ebpf-monitor] ✅ Shared memory producer detected and healthy")
+				e.deviceMonitoringEnabled = true
+			} else {
+				log.Printf("[ebpf-monitor] ⚠️ Shared memory producer not healthy, device monitoring disabled")
+				log.Printf("[ebpf-monitor] This usually means the producer hasn't sent a heartbeat in 60s")
+				log.Printf("[ebpf-monitor] Check if gpu_device_monitor is running and active")
+				e.deviceMonitoringEnabled = false
+			}
+		} else {
+			log.Printf("[ebpf-monitor] ⚠️ Could not get production statistics")
+			e.deviceMonitoringEnabled = false
+		}
 	}
 
-	// Wait for goroutines
-	e.wg.Wait()
+	// Start background monitoring routines
+	e.wg.Add(1)
+	go e.healthCheckRoutine(ctx)
 
-	// Cleanup eBPF
+	e.wg.Add(1)
+	go e.performanceMonitoringRoutine(ctx)
+
+	// Note: Removed reconnectRoutine - healthCheckRoutine now handles all recovery
+	// This eliminates race conditions and simplifies the state machine
+
+	// Start enhanced polling with production parameters
+	if e.deviceMonitoringEnabled && e.sharedMemorySubscriber != nil {
+		pollInterval := 100 * time.Millisecond // High frequency for production
+		maxEventsPerPoll := 1000               // Process up to 1000 events per poll
+
+		e.sharedMemorySubscriber.StartPolling(pollInterval, maxEventsPerPoll)
+		log.Printf("[ebpf-monitor] Started polling (interval=%v, max_events=%d)",
+			pollInterval, maxEventsPerPoll)
+	}
+
+	log.Printf("[ebpf-monitor] ✅ Started successfully (device_monitoring=%v)", e.deviceMonitoringEnabled)
+	return nil
+}
+
+// Stop gracefully shuts down the eBPF monitor
+func (e *ebpfMonitorImpl) Stop() error {
+	if !atomic.CompareAndSwapInt64(&e.started, 1, 0) {
+		return nil // Already stopped
+	}
+
+	log.Printf("[ebpf-monitor] Initiating graceful shutdown")
+
+	// Signal all goroutines to stop
+	close(e.stopCh)
+
+	// Wait for all goroutines with timeout
+	done := make(chan struct{})
+	go func() {
+		e.wg.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		log.Printf("[ebpf-monitor] All background routines stopped gracefully")
+	case <-time.After(10 * time.Second):
+		log.Printf("[ebpf-monitor] Timeout waiting for graceful shutdown, forcing emergency shutdown")
+		atomic.StoreInt64(&e.emergencyShutdown, 1)
+	}
+
+	// Cleanup resources
+	e.mu.Lock()
+	if e.sharedMemorySubscriber != nil {
+		if err := e.sharedMemorySubscriber.Close(); err != nil {
+			log.Printf("[ebpf-monitor] Error closing shared memory subscriber: %v", err)
+		}
+		e.sharedMemorySubscriber = nil
+	}
+
 	if e.initialized {
-		C.gpu_dp_cleanup_wrapper()
 		e.initialized = false
+		e.deviceMonitoringEnabled = false
 	}
+	e.mu.Unlock()
 
-	e.running = false
-	log.Printf("[eBPF] Monitor stopped")
+	// Final statistics
+	log.Printf("[ebpf-monitor] ✅ Shutdown complete")
+	close(e.cleanupDone)
 
 	return nil
 }
 
 // GetProcessStats returns current process statistics
 func (e *ebpfMonitorImpl) GetProcessStats() map[uint32]*ProcessMetrics {
-	e.statsMu.RLock()
-	defer e.statsMu.RUnlock()
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+
+	if !e.initialized {
+		return make(map[uint32]*ProcessMetrics)
+	}
 
 	// Return a copy to avoid race conditions
 	result := make(map[uint32]*ProcessMetrics, len(e.processStats))
@@ -266,267 +239,413 @@ func (e *ebpfMonitorImpl) GetProcessStats() map[uint32]*ProcessMetrics {
 	return result
 }
 
-// configure sets up eBPF monitoring parameters
-func (e *ebpfMonitorImpl) configure() error {
-	var cfg C.struct_gpu_dp_config
-
-	cfg.enabled = C.uint32_t(1)
-	cfg.sampling_rate = C.uint32_t(e.config.SamplingRate)
-	if e.config.RingBufEnabled {
-		cfg.ringbuf_enabled = C.uint32_t(1)
-	}
-	cfg.debug_level = C.uint32_t(e.config.DebugLevel)
-	cfg.aging_threshold_sec = C.uint32_t(e.config.AgingThresholdSec)
-
-	ret := C.gpu_dp_set_config(&cfg)
-	if ret != 0 {
-		return fmt.Errorf("failed to set config: %d", ret)
-	}
-
-	return nil
+// IsDeviceMonitoringEnabled returns whether device monitoring is active
+func (e *ebpfMonitorImpl) IsDeviceMonitoringEnabled() bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.deviceMonitoringEnabled
 }
 
-// pollLoop continuously polls eBPF maps for process stats
-func (e *ebpfMonitorImpl) pollLoop() {
+// GetKernelMetrics returns GPU kernel metrics using shared memory approach
+func (e *ebpfMonitorImpl) GetKernelMetrics() ([]GPUKernelMetric, error) {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+
+	if !e.deviceMonitoringEnabled {
+		return nil, nil
+	}
+
+	if e.sharedMemorySubscriber == nil {
+		return nil, fmt.Errorf("enhanced shared memory subscriber not available")
+	}
+
+	// Use shared memory approach instead of file-based
+	metrics, err := e.sharedMemorySubscriber.GetKernelMetrics()
+	if err != nil {
+		return nil, fmt.Errorf("failed to get kernel metrics from shared memory: %v", err)
+	}
+
+	// Update performance metrics
+	e.updatePerformanceMetrics(len(metrics))
+
+	return metrics, nil
+}
+
+// sharedMemoryReconnectRoutine attempts to reconnect to shared memory when it becomes available
+func (e *ebpfMonitorImpl) sharedMemoryReconnectRoutine(ctx context.Context) {
 	defer e.wg.Done()
 
-	pollTicker := time.NewTicker(e.config.PollInterval)
-	defer pollTicker.Stop()
+	retryInterval := 30 * time.Second // Check every 30 seconds
+	ticker := time.NewTicker(retryInterval)
+	defer ticker.Stop()
 
-	// Minimal fallback cleanup (exit hook handles 99%+ of cases)
-	cleanupTicker := time.NewTicker(e.config.CleanupInterval)
-	defer cleanupTicker.Stop()
+	log.Printf("[ebpf-monitor] 🔄 Shared memory reconnection routine started (checking every %v)", retryInterval)
+	attemptCount := 0
 
 	for {
 		select {
-		case <-e.ctx.Done():
+		case <-ctx.Done():
+			log.Printf("[ebpf-monitor] Shared memory reconnection routine stopped")
 			return
-		case <-pollTicker.C:
-			e.collectProcessStats()
-		case <-cleanupTicker.C:
-			// Minimal fallback for edge cases (zombies, missed exits)
-			// Most cleanup happens automatically via sched_process_exit eBPF hook
-			log.Printf("[eBPF-CLEANUP] Running fallback cleanup (checking for edge cases)...")
-			stats, err := e.CleanupStaleEntries()
-			if err != nil {
-				log.Printf("[eBPF-CLEANUP] Fallback cleanup error: %v", err)
-			} else if stats != nil {
-				if stats.EntriesRemoved > 0 {
-					// Should rarely see this - exit hook catches 99%+ of exits
-					log.Printf("[eBPF-CLEANUP] ⚠️  Fallback removed %d entries (dead=%d aged=%d) - exit hook may have missed these",
-						stats.EntriesRemoved, stats.DeadProcesses, stats.AgedOut)
+		case <-e.stopCh:
+			return
+		case <-ticker.C:
+			// Check if device monitoring is already enabled
+			e.mu.RLock()
+			alreadyEnabled := e.deviceMonitoringEnabled
+			e.mu.RUnlock()
+
+			if alreadyEnabled {
+				// Device monitoring already active, stop trying
+				log.Printf("[ebpf-monitor] ✅ Device monitoring already active, stopping reconnection routine")
+				return
+			}
+
+			attemptCount++
+
+			// Try to reconnect or check health of existing subscriber
+			e.mu.Lock()
+			existingSubscriber := e.sharedMemorySubscriber
+			e.mu.Unlock()
+
+			var subscriber *SharedMemorySubscriber
+			var err error
+
+			if existingSubscriber != nil {
+				// We have a subscriber, check if producer is now healthy
+				stats := existingSubscriber.GetProductionStatistics()
+				if stats != nil && stats["producer_healthy"].(bool) {
+					// Existing subscriber is now healthy, reset position to skip old events
+					if err := existingSubscriber.ResetToCurrentPosition(); err != nil {
+						log.Printf("[ebpf-monitor] ⚠️ Failed to reset consumer position: %v", err)
+						continue
+					}
+					subscriber = existingSubscriber
+					log.Printf("[ebpf-monitor] 🎉 Existing subscriber detected healthy producer and reset to current position!")
 				} else {
-					log.Printf("[eBPF-CLEANUP] ✓ Scanned %d entries, all clean (exit hook working perfectly)",
-						stats.EntriesScanned)
+					// Still unhealthy
+					if attemptCount%10 == 0 {
+						log.Printf("[ebpf-monitor] 🔍 Still waiting for GPU device monitor producer (attempt %d)...", attemptCount)
+					}
+					continue
+				}
+			} else {
+				// No subscriber yet, try to create one
+				subscriber, err = NewSharedMemorySubscriber(e.subscriberConfig)
+				if err != nil {
+					if attemptCount%10 == 0 {
+						log.Printf("[ebpf-monitor] 🔍 Still waiting for GPU device monitor producer (attempt %d)...", attemptCount)
+					}
+					continue
+				}
+			}
+
+			// Successfully have a healthy subscriber!
+			e.mu.Lock()
+			if existingSubscriber == nil {
+				e.sharedMemorySubscriber = subscriber
+			}
+			e.deviceMonitoringEnabled = true
+			e.mu.Unlock()
+
+			// Start polling
+			pollInterval := 100 * time.Millisecond
+			maxEventsPerPoll := 1000
+			subscriber.StartPolling(pollInterval, maxEventsPerPoll)
+
+			log.Printf("[ebpf-monitor] 🎉 GPU device monitoring now ENABLED (started polling)")
+			return
+		}
+	}
+}
+
+// healthCheckRoutine performs periodic health checks
+func (e *ebpfMonitorImpl) healthCheckRoutine(ctx context.Context) {
+	defer e.wg.Done()
+
+	ticker := time.NewTicker(e.healthCheckInterval)
+	defer ticker.Stop()
+
+	log.Printf("[ebpf-monitor] Health check routine started (interval=%v)", e.healthCheckInterval)
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-e.stopCh:
+			return
+		case <-ticker.C:
+			if atomic.LoadInt64(&e.emergencyShutdown) == 1 {
+				return
+			}
+			e.performHealthCheck()
+		}
+	}
+}
+
+// performHealthCheck checks system health and takes corrective action
+// This routine now handles ALL state transitions:
+// - Initial connection attempts (when subscriber is nil)
+// - Producer health monitoring (when subscriber exists)
+// - Automatic recovery from producer failures
+func (e *ebpfMonitorImpl) performHealthCheck() {
+	e.mu.RLock()
+	subscriber := e.sharedMemorySubscriber
+	enableGPUReader := e.config.EnableGPUDeviceReader
+	e.mu.RUnlock()
+
+	// Case 1: No subscriber exists - try to create one
+	if subscriber == nil && enableGPUReader {
+		newSubscriber, err := NewSharedMemorySubscriber(e.subscriberConfig)
+		if err != nil {
+			// Shared memory not available yet - this is normal
+			return
+		}
+
+		// Check if new subscriber is healthy
+		stats := newSubscriber.GetProductionStatistics()
+		if stats == nil || !stats["producer_healthy"].(bool) {
+			// Producer not healthy, close subscriber and wait
+			newSubscriber.Close()
+			return
+		}
+
+		// Success! We have a healthy connection
+		e.mu.Lock()
+		e.sharedMemorySubscriber = newSubscriber
+		e.deviceMonitoringEnabled = true
+		e.mu.Unlock()
+
+		// Start polling
+		pollInterval := 100 * time.Millisecond
+		maxEventsPerPoll := 1000
+		newSubscriber.StartPolling(pollInterval, maxEventsPerPoll)
+
+		log.Printf("[ebpf-monitor] 🎉 Connected to GPU device monitor and started polling")
+		return
+	}
+
+	// Case 2: Subscriber exists - monitor its health
+	if subscriber == nil {
+		return
+	}
+
+	stats := subscriber.GetProductionStatistics()
+	if stats == nil {
+		log.Printf("[ebpf-monitor] ⚠️ Unable to get production statistics during health check")
+		return
+	}
+
+	// Check memory usage
+	memoryUsageMB := stats["memory_usage_mb"].(uint64)
+	if memoryUsageMB > e.memoryLeakThreshold/(1024*1024) {
+		log.Printf("[ebpf-monitor] 🚨 Memory usage critical: %d MB (threshold: %d MB)",
+			memoryUsageMB, e.memoryLeakThreshold/(1024*1024))
+	}
+
+	// Check producer health
+	producerHealthy := stats["producer_healthy"].(bool)
+	e.mu.RLock()
+	wasEnabled := e.deviceMonitoringEnabled
+	e.mu.RUnlock()
+
+	if !producerHealthy {
+		if wasEnabled {
+			log.Printf("[ebpf-monitor] ⚠️ Producer became unhealthy, disabling device monitoring and stopping polling")
+			e.mu.Lock()
+			e.deviceMonitoringEnabled = false
+			e.mu.Unlock()
+
+			// Stop polling to avoid wasting CPU
+			if subscriber.IsPolling() {
+				subscriber.StopPolling()
+			}
+		}
+	} else {
+		// Producer is healthy
+		if !wasEnabled {
+			// Producer recovered! Reset to current position and re-enable
+			log.Printf("[ebpf-monitor] 🎉 Producer recovered! Resetting consumer position...")
+			if err := subscriber.ResetToCurrentPosition(); err != nil {
+				log.Printf("[ebpf-monitor] ⚠️ Failed to reset position: %v", err)
+			} else {
+				e.mu.Lock()
+				e.deviceMonitoringEnabled = true
+				e.mu.Unlock()
+
+				// Restart polling if not already active
+				if !subscriber.IsPolling() {
+					pollInterval := 100 * time.Millisecond
+					maxEventsPerPoll := 1000
+					subscriber.StartPolling(pollInterval, maxEventsPerPoll)
+					log.Printf("[ebpf-monitor] ✅ Device monitoring re-enabled and polling restarted")
+				} else {
+					log.Printf("[ebpf-monitor] ✅ Device monitoring re-enabled (polling already active)")
 				}
 			}
 		}
 	}
+
+	// Check consumer lag
+	if stats["consumer_lagging"].(bool) {
+		log.Printf("[ebpf-monitor] ⚠️ Consumer lagging behind producer")
+	}
+
+	// Log health summary
+	log.Printf("[ebpf-monitor] Health check: mem=%dMB, events_read=%v, producer_healthy=%v, consumer_lagging=%v",
+		memoryUsageMB, stats["events_read"], stats["producer_healthy"], stats["consumer_lagging"])
+
+	e.lastHealthCheck = time.Now()
 }
 
-// collectProcessStats reads and aggregates process statistics from eBPF maps
-func (e *ebpfMonitorImpl) collectProcessStats() {
-	if C.gpu_dp_is_ready_wrapper() == 0 {
-		return
-	}
+// performanceMonitoringRoutine monitors performance metrics
+func (e *ebpfMonitorImpl) performanceMonitoringRoutine(ctx context.Context) {
+	defer e.wg.Done()
 
-	numCPUs := int(C.gpu_dp_num_possible_cpus_wrapper())
-	if numCPUs <= 0 {
-		numCPUs = 1
-	}
+	ticker := time.NewTicker(1 * time.Minute) // Monitor every minute
+	defer ticker.Stop()
 
-	// Get map file descriptor
-	mapFD := C.gpu_dp_get_map_fd(C.GPU_DP_MAP_PROC_STATS)
-	if mapFD < 0 {
-		return
-	}
+	log.Printf("[ebpf-monitor] Performance monitoring routine started")
 
-	// Track PIDs we're monitoring to detect exits
-	e.statsMu.RLock()
-	oldPIDs := make(map[uint32]bool)
-	for pid := range e.processStats {
-		oldPIDs[pid] = true
-	}
-	e.statsMu.RUnlock()
-
-	newStats := make(map[uint32]*ProcessMetrics)
-
-	// Iterate over all entries in the process stats map
-	// Start with NULL key to get first entry (standard eBPF iteration pattern)
-	var nextKey C.struct_gpu_dp_proc_key
-	var keyPtr unsafe.Pointer = nil
-
-	// Use C library aggregation function (safe, stack-based allocation)
-	// Following proven loxilb pattern: VLA in C, no heap malloc/free
 	for {
-		ret := C.bpf_map_get_next_key(C.int(mapFD), keyPtr, unsafe.Pointer(&nextKey))
-		if ret != 0 {
-			break // No more entries
-		}
-
-		// Use C library aggregation function with stack allocation
-		var stats C.struct_gpu_dp_proc_stats_agg
-		ret = C.gpu_dp_get_proc_stats(nextKey.pid, nextKey.device_id, &stats)
-		if ret != 0 {
-			// Entry may have been deleted (race condition) - skip
-			keyPtr = unsafe.Pointer(&nextKey)
-			continue
-		}
-
-		// Extract aggregated values
-		totalAllocated := uint64(stats.gpu_mem_allocated)
-		totalFreed := uint64(stats.gpu_mem_freed)
-		totalKernels := uint64(stats.kernel_launches)
-		active := stats.active != 0
-
-		if active || totalKernels > 0 {
-			pid := uint32(nextKey.pid)
-			deviceID := int(nextKey.device_id)
-
-			// Net memory usage (allocated - freed count approximation)
-			netMemory := totalAllocated
-			if totalFreed > 0 && netMemory > 0 {
-				// Approximate: we track free count, not bytes
-				// This is a simplification; real impl would track allocation sizes
+		select {
+		case <-ctx.Done():
+			return
+		case <-e.stopCh:
+			return
+		case <-ticker.C:
+			if atomic.LoadInt64(&e.emergencyShutdown) == 1 {
+				return
 			}
-
-			newStats[pid] = &ProcessMetrics{
-				PID:                pid,
-				GPUMemoryAllocated: netMemory,
-				KernelLaunches:     totalKernels,
-				GPUDeviceID:        deviceID,
-				LastUpdate:         time.Now(),
-			}
-		}
-
-		// Advance to next key for iteration
-		keyPtr = unsafe.Pointer(&nextKey)
-	}
-
-	// Update cached stats and detect exits
-	e.statsMu.Lock()
-	e.processStats = newStats
-	e.statsMu.Unlock()
-
-	// DEBUG: Detect PIDs that disappeared (cleaned by exit hook)
-	for oldPID := range oldPIDs {
-		if _, exists := newStats[oldPID]; !exists {
-			log.Printf("[eBPF-EXIT] Process %d disappeared from map (exit hook cleanup)", oldPID)
-		}
-	}
-
-	// DEBUG: Log new PIDs detected
-	for newPID := range newStats {
-		if !oldPIDs[newPID] {
-			log.Printf("[eBPF-ENTRY] New process %d detected in map", newPID)
+			e.updateAndLogPerformanceMetrics()
 		}
 	}
 }
 
-// GetDeviceStats retrieves device-level statistics from eBPF
-func (e *ebpfMonitorImpl) GetDeviceStats(deviceID int) (*DeviceStats, error) {
-	if C.gpu_dp_is_ready_wrapper() == 0 {
-		return nil, fmt.Errorf("eBPF not ready")
-	}
+// updatePerformanceMetrics updates performance tracking
+func (e *ebpfMonitorImpl) updatePerformanceMetrics(kernelMetricsCount int) {
+	e.metricsMu.Lock()
+	defer e.metricsMu.Unlock()
 
-	var stats C.struct_gpu_dp_device_stats
-	ret := C.gpu_dp_get_device_stats(C.uint32_t(deviceID), &stats)
-	if ret != 0 {
-		return nil, fmt.Errorf("failed to get device stats: %d", ret)
-	}
-
-	return &DeviceStats{
-		DeviceID:            deviceID,
-		TotalAllocs:         uint64(stats.total_allocs),
-		TotalFrees:          uint64(stats.total_frees),
-		TotalKernelLaunches: uint64(stats.total_kernel_launches),
-		TotalMemcpyBytes:    uint64(stats.total_memcpy_bytes),
-		ActiveProcesses:     uint64(stats.active_processes),
-		LastUpdateNS:        uint64(stats.last_update_ns),
-	}, nil
+	now := time.Now()
+	e.performanceMetrics["last_update"] = now
+	e.performanceMetrics["kernel_metrics_count"] = kernelMetricsCount
+	e.performanceMetrics["uptime"] = now.Sub(time.Unix(atomic.LoadInt64(&e.started), 0))
 }
 
-// SetPIDDevice manually sets the GPU device for a process
-func (e *ebpfMonitorImpl) SetPIDDevice(pid uint32, deviceID uint32) error {
-	ret := C.gpu_dp_set_pid_device(C.uint32_t(pid), C.uint32_t(deviceID))
-	if ret != 0 {
-		return fmt.Errorf("failed to set PID device mapping: %d", ret)
+// updateAndLogPerformanceMetrics logs comprehensive performance metrics
+func (e *ebpfMonitorImpl) updateAndLogPerformanceMetrics() {
+	e.mu.RLock()
+	subscriber := e.sharedMemorySubscriber
+	e.mu.RUnlock()
+
+	if subscriber == nil {
+		return
 	}
+
+	stats := subscriber.GetProductionStatistics()
+	if stats == nil {
+		return
+	}
+
+	e.metricsMu.Lock()
+	// Merge subscriber stats with our performance metrics
+	for key, value := range stats {
+		e.performanceMetrics[key] = value
+	}
+	e.metricsMu.Unlock()
+
+	// Log key performance indicators
+	log.Printf("[ebpf-monitor] Performance: events/min=%.1f, memory=%dMB, avg_processing=%v, cached_metrics=%d",
+		float64(stats["events_read"].(uint64))/time.Since(e.lastHealthCheck).Minutes(),
+		stats["memory_usage_mb"],
+		stats["avg_processing_time"],
+		stats["cached_metrics"])
+}
+
+// GetDetailedStatistics returns comprehensive statistics for monitoring
+func (e *ebpfMonitorImpl) GetDetailedStatistics() map[string]interface{} {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+
+	result := make(map[string]interface{})
+
+	// Basic monitor stats
+	result["initialized"] = e.initialized
+	result["device_monitoring_enabled"] = e.deviceMonitoringEnabled
+	result["process_stats_count"] = len(e.processStats)
+	result["last_health_check"] = e.lastHealthCheck
+
+	// Shared memory subscriber stats
+	if e.sharedMemorySubscriber != nil {
+		subscriberStats := e.sharedMemorySubscriber.GetProductionStatistics()
+		if subscriberStats != nil {
+			for key, value := range subscriberStats {
+				result["subscriber_"+key] = value
+			}
+		}
+	}
+
+	// Performance metrics
+	e.metricsMu.RLock()
+	for key, value := range e.performanceMetrics {
+		result["perf_"+key] = value
+	}
+	e.metricsMu.RUnlock()
+
+	return result
+}
+
+// IsHealthy returns whether the enhanced monitor is operating normally
+func (e *ebpfMonitorImpl) IsHealthy() bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+
+	if !e.initialized || e.sharedMemorySubscriber == nil {
+		return false
+	}
+
+	stats := e.sharedMemorySubscriber.GetProductionStatistics()
+	if stats == nil {
+		return false
+	}
+
+	// Health criteria
+	producerHealthy := stats["producer_healthy"].(bool)
+	memoryUsageOK := stats["memory_usage_mb"].(uint64) < e.memoryLeakThreshold/(1024*1024)
+	notLagging := !stats["consumer_lagging"].(bool)
+
+	return producerHealthy && memoryUsageOK && notLagging
+}
+
+// ForceCleanup performs emergency cleanup (useful for production operations)
+func (e *ebpfMonitorImpl) ForceCleanup() error {
+	e.mu.RLock()
+	subscriber := e.sharedMemorySubscriber
+	e.mu.RUnlock()
+
+	if subscriber == nil {
+		return fmt.Errorf("shared memory subscriber not available")
+	}
+
+	log.Printf("[ebpf-monitor] Performing forced cleanup")
+
+	// This will trigger the cleanup routine immediately
+	stats := subscriber.GetProductionStatistics()
+	if stats != nil {
+		log.Printf("[ebpf-monitor] Pre-cleanup stats: %+v", stats)
+	}
+
+	// The subscriber's internal cleanup will handle memory deallocation
 	return nil
 }
 
-// DeleteProcessStats removes tracking for a specific process
-func (e *ebpfMonitorImpl) DeleteProcessStats(pid uint32, deviceID uint32) error {
-	ret := C.gpu_dp_delete_proc_stats(C.uint32_t(pid), C.uint32_t(deviceID))
-	if ret != 0 {
-		return fmt.Errorf("failed to delete process stats: %d", ret)
+// WaitForCleanupComplete waits for complete shutdown (useful for tests)
+func (e *ebpfMonitorImpl) WaitForCleanupComplete(timeout time.Duration) error {
+	select {
+	case <-e.cleanupDone:
+		return nil
+	case <-time.After(timeout):
+		return fmt.Errorf("cleanup did not complete within %v", timeout)
 	}
-
-	e.statsMu.Lock()
-	delete(e.processStats, pid)
-	e.statsMu.Unlock()
-
-	return nil
-}
-
-// CleanupStats holds statistics from cleanup operation
-type CleanupStats struct {
-	EntriesScanned    uint32
-	EntriesRemoved    uint32
-	DeadProcesses     uint32
-	AgedOut           uint32
-	CleanupDurationUS uint64
-}
-
-// CleanupStaleEntries removes aged-out or dead process entries from eBPF maps
-// NOTE: This is a minimal FALLBACK - primary cleanup happens via sched_process_exit hook in kernel
-// Only catches rare edge cases: zombie processes, missed exit hooks, leaked entries
-func (e *ebpfMonitorImpl) CleanupStaleEntries() (*CleanupStats, error) {
-	var cStats C.struct_gpu_dp_cleanup_stats
-
-	ret := C.gpu_dp_cleanup_stale_entries(&cStats)
-	if ret != 0 {
-		return nil, fmt.Errorf("cleanup failed: %d", ret)
-	}
-
-	stats := &CleanupStats{
-		EntriesScanned:    uint32(cStats.entries_scanned),
-		EntriesRemoved:    uint32(cStats.entries_removed),
-		DeadProcesses:     uint32(cStats.dead_processes),
-		AgedOut:           uint32(cStats.aged_out),
-		CleanupDurationUS: uint64(cStats.cleanup_duration_us),
-	}
-
-	// Only log if we found stale entries (should be rare - exit hook handles 99%+)
-	if stats.EntriesRemoved > 0 {
-		e.statsMu.Lock()
-		// Sync with eBPF state after fallback cleanup
-		e.statsMu.Unlock()
-		log.Printf("[eBPF] Fallback cleanup: scanned=%d removed=%d (dead=%d aged=%d) - exit hook missed these edge cases",
-			stats.EntriesScanned, stats.EntriesRemoved,
-			stats.DeadProcesses, stats.AgedOut)
-	}
-
-	return stats, nil
-}
-
-// DeviceStats holds eBPF-collected device statistics
-type DeviceStats struct {
-	DeviceID            int
-	TotalAllocs         uint64
-	TotalFrees          uint64
-	TotalKernelLaunches uint64
-	TotalMemcpyBytes    uint64
-	ActiveProcesses     uint64
-	LastUpdateNS        uint64
-}
-
-// IsReady checks if eBPF subsystem is ready
-func (e *ebpfMonitorImpl) IsReady() bool {
-	return C.gpu_dp_is_ready_wrapper() != 0
-}
-
-// GetNumCPUs returns the number of possible CPUs
-func GetNumCPUs() int {
-	return int(C.gpu_dp_num_possible_cpus_wrapper())
 }

@@ -1,3 +1,6 @@
+//go:build !linux
+// +build !linux
+
 /*
  * Copyright (c) 2024-2025 loxilb-io
  *
@@ -13,9 +16,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
-//go:build !linux
-// +build !linux
 
 package gpumon
 
@@ -44,24 +44,24 @@ func NewNVMLMonitorReal(config *NVMLConfig) (NVMLMonitor, error) {
 	return nil, fmt.Errorf("NVML monitoring not supported on %s", runtime.GOOS)
 }
 
-// HealthScoreConfig holds configuration for health scoring (stub)
-type HealthScoreConfig struct {
-	TempWarning        int32
-	TempCritical       int32
-	MemoryWarning      float64
-	MemoryCritical     float64
-	UtilizationHigh    float64
-	ECCErrorThreshold  uint64
-	WeightTemperature  float64
-	WeightMemory       float64
-	WeightUtilization  float64
-	WeightThrottling   float64
-	WeightErrors       float64
+// SimpleHealthScoreConfig holds configuration for health scoring (stub)
+type SimpleHealthScoreConfig struct {
+	TempWarning       int32
+	TempCritical      int32
+	MemoryWarning     float64
+	MemoryCritical    float64
+	UtilizationHigh   float64
+	ECCErrorThreshold uint64
+	WeightTemperature float64
+	WeightMemory      float64
+	WeightUtilization float64
+	WeightThrottling  float64
+	WeightErrors      float64
 }
 
 // DefaultHealthScoreConfig returns default health scoring configuration
-func DefaultHealthScoreConfig() *HealthScoreConfig {
-	return &HealthScoreConfig{
+func DefaultHealthScoreConfig() *SimpleHealthScoreConfig {
+	return &SimpleHealthScoreConfig{
 		TempWarning:       75,
 		TempCritical:      85,
 		MemoryWarning:     0.85,
@@ -77,7 +77,7 @@ func DefaultHealthScoreConfig() *HealthScoreConfig {
 }
 
 // CalculateHealthScore computes health score (stub - returns mock score)
-func CalculateHealthScore(metrics *GPUMetrics, config *HealthScoreConfig) *HealthScore {
+func CalculateHealthScore(metrics *GPUMetrics, config *SimpleHealthScoreConfig) *HealthScore {
 	return &HealthScore{
 		Overall:        0.8,
 		GPU:            0.8,

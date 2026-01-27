@@ -84,6 +84,12 @@ type prometheusExporterImpl struct {
 	// Agent Metrics
 	agentCollectionDuration *prometheus.HistogramVec
 	agentCollectionErrors   *prometheus.CounterVec
+
+	// Phase 1 MVP: GPU Device-Internal Metrics (bpftime integration)
+	kernelThreadExitTime       *prometheus.GaugeVec
+	kernelThreadExecCount      *prometheus.GaugeVec
+	kernelExecutionTime        *prometheus.HistogramVec
+	gpuDeviceMonitoringEnabled prometheus.Gauge
 }
 
 // NewPrometheusExporter creates a Prometheus exporter - wrapper that handles both real and mock
@@ -311,6 +317,49 @@ func (e *prometheusExporterImpl) initMetrics() {
 		[]string{"collector"},
 	)
 
+	// Phase 1 MVP: GPU Device-Internal Metrics (GPU kernel instrumentation)
+	// These metrics come from eBPF programs running INSIDE GPU kernels
+
+	// Per-thread exit timestamp (for divergence detection)
+	e.kernelThreadExitTime = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: ns,
+			Name:      "kernel_thread_exit_time_ns",
+			Help:      "GPU kernel thread exit timestamp in nanoseconds (for divergence analysis)",
+		},
+		[]string{"kernel_name", "thread_id", "block_id"},
+	)
+
+	// Thread execution count (for workload balance)
+	e.kernelThreadExecCount = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: ns,
+			Name:      "kernel_thread_execution_count",
+			Help:      "Number of times each GPU thread executed (workload balance)",
+		},
+		[]string{"kernel_name", "thread_id"},
+	)
+
+	// Kernel execution time histogram
+	e.kernelExecutionTime = prometheus.NewHistogramVec(
+		prometheus.HistogramOpts{
+			Namespace: ns,
+			Name:      "kernel_execution_time_seconds",
+			Help:      "GPU kernel execution time measured from device",
+			Buckets:   []float64{.000001, .00001, .0001, .001, .01, .1, 1}, // 1μs to 1s
+		},
+		[]string{"kernel_name"},
+	)
+
+	// GPU device monitoring status
+	e.gpuDeviceMonitoringEnabled = prometheus.NewGauge(
+		prometheus.GaugeOpts{
+			Namespace: ns,
+			Name:      "device_monitoring_enabled",
+			Help:      "GPU device-side monitoring status (0=disabled, 1=enabled)",
+		},
+	)
+
 	// Register all metrics
 	prometheus.MustRegister(
 		e.gpuTemperature,
@@ -333,6 +382,11 @@ func (e *prometheusExporterImpl) initMetrics() {
 		e.processMemcpyBytes,
 		e.agentCollectionDuration,
 		e.agentCollectionErrors,
+		// Phase 1 MVP: GPU device-internal metrics
+		e.kernelThreadExitTime,
+		e.kernelThreadExecCount,
+		e.kernelExecutionTime,
+		e.gpuDeviceMonitoringEnabled,
 	)
 }
 
@@ -400,10 +454,11 @@ func (e *prometheusExporterImpl) Stop() error {
 }
 
 // UpdateMetrics updates all metrics with current data
-func (e *prometheusExporterImpl) UpdateMetrics(gpuMetrics map[int]*GPUMetrics, processMetrics map[uint32]*ProcessMetrics) {
+func (e *prometheusExporterImpl) UpdateMetrics(gpuMetrics map[int]*GPUMetrics, processMetrics map[uint32]*ProcessMetrics, kernelMetrics []GPUKernelMetric) {
 	start := time.Now()
 
-	log.Printf("[TRACE] Prometheus UpdateMetrics: gpuMetrics=%d, processMetrics=%d", len(gpuMetrics), len(processMetrics))
+	log.Printf("[TRACE] Prometheus UpdateMetrics: gpuMetrics=%d, processMetrics=%d, kernelMetrics=%d",
+		len(gpuMetrics), len(processMetrics), len(kernelMetrics))
 
 	// Update GPU device metrics
 	for _, metrics := range gpuMetrics {
@@ -495,6 +550,35 @@ func (e *prometheusExporterImpl) UpdateMetrics(gpuMetrics map[int]*GPUMetrics, p
 	e.activePIDs = currentPIDs
 	e.pidsMu.Unlock()
 
+	// Update GPU kernel metrics from bpftime (Phase 1)
+	if len(kernelMetrics) > 0 {
+		log.Printf("[GPU-DEVICE] Updating %d kernel metrics in Prometheus", len(kernelMetrics))
+		for _, kernel := range kernelMetrics {
+			pidStr := fmt.Sprintf("%d", kernel.PID)
+			kernelName := kernel.KernelName
+			if kernelName == "" {
+				kernelName = "unknown"
+			}
+
+			// Record total execution time as histogram
+			if kernel.TotalExecTimeNs > 0 {
+				execTimeSec := float64(kernel.TotalExecTimeNs) / 1e9
+				e.kernelExecutionTime.WithLabelValues(kernelName).Observe(execTimeSec)
+				log.Printf("[GPU-DEVICE] Kernel %s (PID %s): %d calls, %.3f ms total",
+					kernelName, pidStr, kernel.CallCount, execTimeSec*1000)
+			}
+
+			// Record call count per thread/kernel
+			if kernel.CallCount > 0 {
+				// Using thread_id label - for Phase 0 we don't have per-thread data yet
+				// so we use PID as a proxy
+				e.kernelThreadExecCount.WithLabelValues(kernelName, pidStr).Set(float64(kernel.CallCount))
+			}
+		}
+	} else {
+		log.Printf("[GPU-DEVICE] No kernel metrics available (bpftime may not be running)")
+	}
+
 	// Record collection duration
 	duration := time.Since(start).Seconds()
 	e.agentCollectionDuration.WithLabelValues("prometheus").Observe(duration)
@@ -523,4 +607,13 @@ func (e *prometheusExporterImpl) UpdateHealthScores(scores map[int]*HealthScore,
 // RecordError records a collection error
 func (e *prometheusExporterImpl) RecordError(collector string) {
 	e.agentCollectionErrors.WithLabelValues(collector).Inc()
+}
+
+// SetDeviceMonitoringEnabled updates the GPU device monitoring status metric (Phase 1 MVP)
+func (e *prometheusExporterImpl) SetDeviceMonitoringEnabled(enabled bool) {
+	if enabled {
+		e.gpuDeviceMonitoringEnabled.Set(1)
+	} else {
+		e.gpuDeviceMonitoringEnabled.Set(0)
+	}
 }

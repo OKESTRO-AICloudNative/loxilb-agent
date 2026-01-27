@@ -34,9 +34,9 @@ type GPUMonitor struct {
 	exporter PrometheusExporter
 	grpcAPI  GRPCServer
 
-	mu       sync.RWMutex
-	running  bool
-	stopCh   chan struct{}
+	mu      sync.RWMutex
+	running bool
+	stopCh  chan struct{}
 
 	// Cached metrics
 	lastGPUMetrics     map[int]*GPUMetrics
@@ -186,10 +186,10 @@ func (g *GPUMonitor) collectAndProcess() {
 		// Log individual GPU metrics for debugging
 		for id, m := range gpuMetrics {
 			logrus.WithFields(logrus.Fields{
-				"device_id":   id,
-				"device_name": m.DeviceName,
-				"temp_c":      m.Temperature,
-				"mem_used_mb": m.MemoryUsed / (1024 * 1024),
+				"device_id":    id,
+				"device_name":  m.DeviceName,
+				"temp_c":       m.Temperature,
+				"mem_used_mb":  m.MemoryUsed / (1024 * 1024),
 				"mem_total_mb": m.MemoryTotal / (1024 * 1024),
 				"gpu_util_pct": m.GPUUtilization,
 			}).Debug("[TRACE] GPU device metrics")
@@ -207,15 +207,36 @@ func (g *GPUMonitor) collectAndProcess() {
 		// Log individual process metrics for debugging
 		for pid, m := range processMetrics {
 			logrus.WithFields(logrus.Fields{
-				"pid":         pid,
-				"gpu_mem_mb":  m.GPUMemoryAllocated / (1024 * 1024),
-				"kernel_cnt":  m.KernelLaunches,
-				"device_id":   m.GPUDeviceID,
+				"pid":        pid,
+				"gpu_mem_mb": m.GPUMemoryAllocated / (1024 * 1024),
+				"kernel_cnt": m.KernelLaunches,
+				"device_id":  m.GPUDeviceID,
 			}).Debug("[TRACE] Process GPU metrics")
 		}
 	} else {
 		processMetrics = make(map[uint32]*ProcessMetrics)
 		logrus.Warn("[TRACE] ebpfMon is nil, using empty process metrics")
+	}
+
+	// Collect GPU kernel metrics from bpftime (Phase 1)
+	var kernelMetrics []GPUKernelMetric
+	if g.ebpfMon != nil && g.ebpfMon.IsDeviceMonitoringEnabled() {
+		metrics, err := g.ebpfMon.GetKernelMetrics()
+		if err != nil {
+			logrus.WithError(err).Warn("[GPU-DEVICE] Failed to read kernel metrics")
+		} else {
+			kernelMetrics = metrics
+			logrus.WithField("kernel_count", len(kernelMetrics)).Debug("[GPU-DEVICE] Read kernel metrics")
+			// Log individual kernel metrics
+			for _, km := range kernelMetrics {
+				logrus.WithFields(logrus.Fields{
+					"pid":          km.PID,
+					"kernel_name":  km.KernelName,
+					"call_count":   km.CallCount,
+					"exec_time_ms": km.TotalExecTimeNs / 1e6,
+				}).Debug("[GPU-DEVICE] Kernel metrics")
+			}
+		}
 	}
 
 	// Update cached metrics
@@ -230,8 +251,14 @@ func (g *GPUMonitor) collectAndProcess() {
 		logrus.WithFields(logrus.Fields{
 			"gpu_count":     len(gpuMetrics),
 			"process_count": len(processMetrics),
+			"kernel_count":  len(kernelMetrics),
 		}).Debug("[TRACE] Calling exporter.UpdateMetrics")
-		g.exporter.UpdateMetrics(gpuMetrics, processMetrics)
+		g.exporter.UpdateMetrics(gpuMetrics, processMetrics, kernelMetrics)
+
+		// Update GPU device monitoring status (Phase 1 MVP)
+		if promExporter, ok := g.exporter.(*prometheusExporterImpl); ok {
+			promExporter.SetDeviceMonitoringEnabled(g.ebpfMon.IsDeviceMonitoringEnabled())
+		}
 	} else {
 		logrus.Warn("[TRACE] exporter is nil, skipping UpdateMetrics")
 	}
@@ -239,15 +266,15 @@ func (g *GPUMonitor) collectAndProcess() {
 	duration := time.Since(start)
 	if duration > g.opts.MetricsInterval/2 {
 		logrus.WithFields(logrus.Fields{
-			"duration": duration,
+			"duration":    duration,
 			"gpu_devices": len(gpuMetrics),
-			"processes": len(processMetrics),
+			"processes":   len(processMetrics),
 		}).Warn("Monitoring cycle took longer than expected")
 	} else {
 		logrus.WithFields(logrus.Fields{
-			"duration": duration,
+			"duration":    duration,
 			"gpu_devices": len(gpuMetrics),
-			"processes": len(processMetrics),
+			"processes":   len(processMetrics),
 		}).Debug("GPU monitoring cycle completed")
 	}
 }

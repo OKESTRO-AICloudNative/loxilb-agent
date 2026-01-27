@@ -29,9 +29,15 @@ USER_TARGETS_LIB := libgpudp.a
 BPF_SRC = gpu_mon.c
 LIB_SRC = gpu_libdp.c
 
+# DEPRECATED: Old direct-integration approach (now removed)
+# - gpu_device_loader.c: Moved to standalone gpu_device_monitor
+# - bpftime_cuda_wrapper.cpp: Not needed (no direct linking)
+# See: dev-docs/BPFTIME_ARCHITECTURE.md for new architecture
+
 # Object files
 BPF_OBJ = $(BPF_SRC:.c=.o)
 LIB_OBJ = $(LIB_SRC:.c=.o)
+LIB_CXX_OBJ = # No C++ sources currently
 
 # Skeleton header (generated from BPF object)
 BPF_SKEL = gpu_mon.skel.h
@@ -52,18 +58,22 @@ CFLAGS = $(INCLUDES) -Wall -g -O2
 LDFLAGS = -L$(LIBBPF_DIR)
 LIBS = -lelf -lz
 
+# Note: ENABLE_GPU_DEVICE flag removed
+# GPU device monitoring now uses standalone gpu_device_monitor program
+
 BPF_CFLAGS = -target bpf \
 	-D__BPF_TRACING__ \
 	-D__TARGET_ARCH_$(ARCH) \
 	$(BPF_INCLUDES) \
 	$(CLANG_BPF_SYS_INCLUDES) \
+	$(BPF_CFLAGS_EXTRA) \
 	-Wall \
 	-Wno-unused-value \
 	-Wno-pointer-sign \
 	-Wno-compare-distinct-pointer-types \
 	-O2 -g
 
-# Default target
+# Default target (simplified - no ENABLE_GPU_DEVICE conditional)
 all: llvm-check $(OBJECT_LIBBPF) vmlinux.h $(BPF_OBJ) $(BPF_SKEL) $(USER_TARGETS_LIB)
 
 # Check for required tools
@@ -102,25 +112,47 @@ $(BPF_OBJ): $(BPF_SRC) gpu_kern_cdefs.h vmlinux.h
 	@echo "Compiling eBPF program: $<"
 	$(CLANG) $(BPF_CFLAGS) -c -o $@ $<
 
+# Compile GPU device eBPF program (if enabled)
+$(BPF_DEVICE_OBJ): $(BPF_DEVICE_SRC) gpu_kern_cdefs.h vmlinux.h
+	@echo "Compiling GPU device eBPF program: $<"
+	$(CLANG) $(BPF_CFLAGS) -c -o $@ $<
+
 # Generate BPF skeleton from object file
 $(BPF_SKEL): $(BPF_OBJ)
 	@echo "Generating BPF skeleton: $@"
 	$(BPFTOOL) gen skeleton $< > $@
 
 # Compile userspace library (depends on skeleton for struct definitions)
-$(LIB_OBJ): $(LIB_SRC) gpu_libdp.h $(BPF_SKEL) $(OBJECT_LIBBPF)
+$(LIB_OBJ): %.o: %.c gpu_libdp.h $(BPF_SKEL) $(OBJECT_LIBBPF)
 	@echo "Compiling userspace library: $<"
 	$(CC) $(CFLAGS) -c -o $@ $<
+
+# Compile C++ sources
+$(LIB_CXX_OBJ): %.o: %.cpp gpu_libdp.h $(BPF_SKEL) $(OBJECT_LIBBPF)
+	@echo "Compiling C++ userspace library: $<"
+	$(CXX) $(CXXFLAGS) -c -o $@ $<
 
 # Create static library with libbpf functions included
 $(USER_TARGETS_LIB): $(LIB_OBJ) $(OBJECT_LIBBPF)
 	@echo "Creating static library: $@"
-	# Extract libbpf objects and combine with our objects
-	mkdir -p temp_extract
-	cd temp_extract && $(AR) x ../$(OBJECT_LIBBPF)
-	$(AR) rcs $@ $< temp_extract/*.o
-	ranlib $@
+	@echo "Checking libbpf.a exists: $(OBJECT_LIBBPF)"
+	@ls -la $(OBJECT_LIBBPF) || (echo "ERROR: libbpf.a not found at $(OBJECT_LIBBPF)" && exit 1)
+	@echo "Extracting libbpf objects and combining with our objects..."
+	# Clean any previous temp directory
 	rm -rf temp_extract
+	mkdir -p temp_extract
+	# Extract libbpf objects
+	cd temp_extract && $(AR) x ../$(OBJECT_LIBBPF) 2>/dev/null || (echo "ERROR: Failed to extract libbpf.a" && exit 1)
+	# Verify extraction worked
+	@echo "Extracted objects:" && ls -la temp_extract/ | head -10
+	# Create combined static library
+	$(AR) rcs $@ $(LIB_OBJ) temp_extract/*.o
+	ranlib $@
+	# Cleanup
+	rm -rf temp_extract
+	@echo "Successfully created $@ with embedded libbpf"
+	@echo "Verifying static library contains bpf_object__load:"
+	@nm $@ 2>/dev/null | grep bpf_object__load | head -3 || echo "WARNING: bpf_object__load not found in static library"
 
 # Install targets
 install: $(USER_TARGETS_LIB) $(BPF_OBJ)
@@ -132,7 +164,7 @@ install: $(USER_TARGETS_LIB) $(BPF_OBJ)
 
 # Clean build artifacts
 clean:
-	rm -f $(BPF_OBJ) $(LIB_OBJ) $(USER_TARGETS_LIB) $(BPF_SKEL)
+	rm -f $(BPF_OBJ) $(BPF_DEVICE_OBJ) $(LIB_OBJ) $(LIB_CXX_OBJ) $(USER_TARGETS_LIB) $(BPF_SKEL)
 	rm -f vmlinux.h
 	rm -f *.ll *~
 
