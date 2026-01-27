@@ -57,13 +57,13 @@ The agent implements a **three-layer monitoring architecture**, each providing d
 ```
 ┌─────────────────────────────────────────────────────────┐
 │           GPU-Accelerated Application (vLLM)            │
-│                                                          │
+│                                                         │
 │  ┌────────────────────────────────────────────────┐     │
 │  │           CUDA Runtime (libcudart.so)          │     │
 │  │  ┌───────────────────────────────────────────┐ │     │
-│  │  │ cudaMalloc() ←─── eBPF uprobe            │ │     │
-│  │  │ cudaFree()   ←─── eBPF uprobe            │ │     │
-│  │  │ cudaLaunchKernel() ←─── eBPF uprobe      │ │     │
+│  │  │ cudaMalloc() ←─── eBPF uprobe             │ │     │
+│  │  │ cudaFree()   ←─── eBPF uprobe             │ │     │
+│  │  │ cudaLaunchKernel() ←─── eBPF uprobe       │ │     │
 │  │  └───────────────────────────────────────────┘ │     │
 │  └────────────────────────────────────────────────┘     │
 └─────────────────────────────────────────────────────────┘
@@ -74,9 +74,9 @@ The agent implements a **three-layer monitoring architecture**, each providing d
 │           eBPF Programs (Kernel Space)                  │
 │  ┌────────────────────────────────────────────────┐     │
 │  │  BPF Maps (Per-CPU Hash Maps)                  │     │
-│  │  • process_gpu_stats[PID] → GPUMetrics        │     │
-│  │  • memory_allocations[PID][Addr] → Size       │     │
-│  │  • kernel_executions[PID] → Count             │     │
+│  │  • process_gpu_stats[PID] → GPUMetrics         │     │
+│  │  • memory_allocations[PID][Addr] → Size        │     │
+│  │  • kernel_executions[PID] → Count              │     │
 │  └────────────────────────────────────────────────┘     │
 └─────────────────────────────────────────────────────────┘
                         │
@@ -109,7 +109,7 @@ The agent implements a **three-layer monitoring architecture**, each providing d
 **Implementation:**
 ```
 ┌─────────────────────────────────────────────────────────┐
-│              NVIDIA GPU Hardware                         │
+│              NVIDIA GPU Hardware                        │
 │  ┌────────────────────────────────────────────────┐     │
 │  │  GPU 0: RTX 4090                               │     │
 │  │  • Temperature: 65°C                           │     │
@@ -130,11 +130,11 @@ The agent implements a **three-layer monitoring architecture**, each providing d
 ┌─────────────────────────────────────────────────────────┐
 │          loxilb-ebpf-agent (User Space - Go)            │
 │  ┌────────────────────────────────────────────────┐     │
-│  │  NVML Monitor (pkg/gpumon/nvml_linux.go)      │     │
-│  │  • nvmlDeviceGetUtilizationRates()            │     │
-│  │  • nvmlDeviceGetMemoryInfo()                  │     │
-│  │  • nvmlDeviceGetTemperature()                 │     │
-│  │  • nvmlDeviceGetComputeRunningProcesses()     │     │
+│  │  NVML Monitor (pkg/gpumon/nvml_linux.go)       │     │
+│  │  • nvmlDeviceGetUtilizationRates()             │     │
+│  │  • nvmlDeviceGetMemoryInfo()                   │     │
+│  │  • nvmlDeviceGetTemperature()                  │     │
+│  │  • nvmlDeviceGetComputeRunningProcesses()      │     │
 │  └────────────────────────────────────────────────┘     │
 └─────────────────────────────────────────────────────────┘
 ```
@@ -221,40 +221,40 @@ The agent implements a **three-layer monitoring architecture**, each providing d
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                  loxilb-ebpf-agent (main.go)                     │
-│                                                                  │
+│                  loxilb-ebpf-agent (main.go)                    │
+│                                                                 │
 │  ┌────────────────────────────────────────────────────────┐     │
 │  │              Configuration Layer                       │     │
 │  │  • CLI flags (Cobra)                                   │     │
-│  │  • YAML config file (options/options.go)              │     │
-│  │  • Environment variables                              │     │
+│  │  • YAML config file (options/options.go)               │     │
+│  │  • Environment variables                               │     │
 │  └────────────────────────────────────────────────────────┘     │
-│                           │                                      │
-│                           ↓                                      │
+│                           │                                     │
+│                           ↓                                     │
 │  ┌────────────────────────────────────────────────────────┐     │
 │  │         GPU Monitor (pkg/gpumon/monitor.go)            │     │
-│  │                                                         │     │
-│  │  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐ │     │
-│  │  │ eBPF Monitor │  │ NVML Monitor │  │  SharedMem   │ │     │
-│  │  │  (Layer 1)   │  │  (Layer 2)   │  │  Subscriber  │ │     │
-│  │  │              │  │              │  │  (Layer 3)   │ │     │
-│  │  └──────┬───────┘  └──────┬───────┘  └──────┬───────┘ │     │
+│  │                                                        │     │
+│  │  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐  │     │
+│  │  │ eBPF Monitor │  │ NVML Monitor │  │  SharedMem   │  │     │
+│  │  │  (Layer 1)   │  │  (Layer 2)   │  │  Subscriber  │  │     │
+│  │  │              │  │              │  │  (Layer 3)   │  │     │
+│  │  └──────┬───────┘  └──────┬───────┘  └──────┬───────┘  │     │
 │  │         │                 │                 │          │     │
 │  │         └─────────────────┴─────────────────┘          │     │
-│  │                           │                             │     │
-│  │                  ┌────────▼────────┐                    │     │
-│  │                  │ Metrics Fusion  │                    │     │
-│  │                  │  & Correlation  │                    │     │
-│  │                  └────────┬────────┘                    │     │
-│  └───────────────────────────┼─────────────────────────────┘     │
-│                               │                                  │
-│         ┌─────────────────────┴──────────────────────┐           │
-│         │                                             │           │
-│  ┌──────▼───────┐  ┌──────────────┐  ┌─────────────▼──────┐    │
-│  │ Prometheus   │  │ gRPC API     │  │ Health Score       │    │
-│  │ Exporter     │  │ Server       │  │ Calculator         │    │
-│  │ (:9090)      │  │ (:50051)     │  │ (for loxilb)       │    │
-│  └──────────────┘  └──────────────┘  └────────────────────┘    │
+│  │                           │                            │     │
+│  │                  ┌────────▼────────┐                   │     │
+│  │                  │ Metrics Fusion  │                   │     │
+│  │                  │  & Correlation  │                   │     │
+│  │                  └────────┬────────┘                   │     │
+│  └───────────────────────────┼────────────────────────────┘     │
+│                              │                                  │
+│         ┌────────────────────┴──────────────────────┐           │
+│         │                                           │           │
+│  ┌──────▼───────┐  ┌──────────────┐  ┌─────────────▼──────┐     │
+│  │ Prometheus   │  │ gRPC API     │  │ Health Score       │     │
+│  │ Exporter     │  │ Server       │  │ Calculator         │     │
+│  │ (:9090)      │  │ (:50051)     │  │ (for loxilb)       │     │
+│  └──────────────┘  └──────────────┘  └────────────────────┘     │
 └─────────────────────────────────────────────────────────────────┘
            │                  │                       │
            ↓                  ↓                       ↓
@@ -266,17 +266,17 @@ The agent implements a **three-layer monitoring architecture**, each providing d
 
 ### Component Responsibilities
 
-| Component | Responsibility | Technology | Status |
-|-----------|---------------|------------|--------|
-| **main.go** | Entry point, CLI, lifecycle management | Go, Cobra | ✅ Production |
-| **options.go** | Configuration parsing, validation | Go, YAML | ✅ Production |
-| **monitor.go** | Main monitoring loop, metrics fusion | Go | ✅ Production |
-| **gpuebpf_linux.go** | eBPF program loading, map reading | Go, libbpf-go | ✅ Production |
-| **nvml_linux.go** | NVML API integration | Go, CGO | ✅ Production |
-| **shared_memory_subscriber.go** | Layer 3 event consumption | Go, CGO | ⚠️ Experimental |
-| **prometheus.go** | Metrics export | Go, Prometheus client | ✅ Production |
-| **grpc.go** | API server | Go, gRPC | ✅ Production |
-| **health_score.go** | Health calculation for loxilb | Go | ✅ Production |
+| Component                       | Responsibility                         | Technology            | Status          |
+| ------------------------------- | -------------------------------------- | --------------------- | --------------- |
+| **main.go**                     | Entry point, CLI, lifecycle management | Go, Cobra             | ✅ Production    |
+| **options.go**                  | Configuration parsing, validation      | Go, YAML              | ✅ Production    |
+| **monitor.go**                  | Main monitoring loop, metrics fusion   | Go                    | ✅ Production    |
+| **gpuebpf_linux.go**            | eBPF program loading, map reading      | Go, libbpf-go         | ✅ Production    |
+| **nvml_linux.go**               | NVML API integration                   | Go, CGO               | ✅ Production    |
+| **shared_memory_subscriber.go** | Layer 3 event consumption              | Go, CGO               | ⚠️ Experimental |
+| **prometheus.go**               | Metrics export                         | Go, Prometheus client | ✅ Production    |
+| **grpc.go**                     | API server                             | Go, gRPC              | ✅ Production    |
+| **health_score.go**             | Health calculation for loxilb          | Go                    | ✅ Production    |
 
 ---
 
@@ -325,8 +325,8 @@ The agent implements a **three-layer monitoring architecture**, each providing d
              │                  │                    │
              ↓                  ↓                    ↓
    ┌─────────────────┐  ┌──────────────┐  ┌─────────────────┐
-   │ Prometheus       │  │ gRPC API     │  │ loxilb          │
-   │ /metrics         │  │ GetGPUStats()│  │ Health Update   │
+   │ Prometheus      │  │ gRPC API     │  │ loxilb          │
+   │ /metrics        │  │ GetGPUStats()│  │ Health Update   │
    └─────────────────┘  └──────────────┘  └─────────────────┘
 ```
 
@@ -551,12 +551,13 @@ services:
 
 ### Scalability Limits
 
-| Dimension | Limit | Mitigation |
-|-----------|-------|------------|
-| **# of GPUs per node** | 16 | Tested with 8x A100 |
-| **# of processes** | 1000 | BPF map size: configurable |
-| **Events per second** | 100K | Ringbuffer size: 4MB default |
-| **Metric cardinality** | 10K series | Prometheus federation |
+| Dimension              | Limit      | Mitigation                   |
+| ---------------------- | ---------- | ---------------------------- |
+| **# of GPUs per node** | 16         | Tested with 8x A100          |
+| **# of processes**     | 1000       | BPF map size: configurable   |
+| **Events per second**  | 100K       | Ringbuffer size: 4MB default |
+| **Metric cardinality** | 10K series | Prometheus federation        |
+|                        |            |                              |
 
 ---
 

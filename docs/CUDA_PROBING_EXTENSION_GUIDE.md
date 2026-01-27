@@ -74,13 +74,13 @@ int kp_gpu__cuda() { ... }
 ```
 ┌────────────────────────────────────────────────────────────┐
 │         CUDA Application (vLLM, PyTorch, etc.)             │
-│                                                             │
+│                                                            │
 │  Kernel Discovery Phase:                                   │
 │  1. Application loads .cubin files                         │
 │  2. CUDA runtime registers kernels                         │
 │  3. bpftime/agent enumerates registered kernels            │
 │  4. Attach probes dynamically                              │
-│                                                             │
+│                                                            │
 │  ┌──────────────────────────────────────────────────┐      │
 │  │  Kernel Registry (in CUDA driver)                │      │
 │  │  • flash_fwd_kernel_v2                           │      │
@@ -94,10 +94,10 @@ int kp_gpu__cuda() { ... }
                             ↓
 ┌────────────────────────────────────────────────────────────┐
 │         bpftime Runtime + BPF Program                      │
-│                                                             │
+│                                                            │
 │  ┌──────────────────────────────────────────────────┐      │
 │  │  Wildcard Attachment: SEC("kprobe/*")            │      │
-│  │                                                   │      │
+│  │                                                  │      │
 │  │  For each discovered kernel:                     │      │
 │  │  • Attach kprobe at entry                        │      │
 │  │  • Attach kretprobe at exit                      │      │
@@ -647,23 +647,23 @@ See [dev-docs/VLLM_HYBRID_INSTRUMENTATION_DETAILS.md](../dev-docs/VLLM_HYBRID_IN
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│                    vLLM Process                              │
-│                                                              │
-│  Python Layer:                                               │
+│                    vLLM Process                             │
+│                                                             │
+│  Python Layer:                                              │
 │  ┌─────────────────────────────────────────────────┐        │
 │  │  Lightweight Instrumentation (opt-in)           │        │
 │  │  • Write request events to shared memory        │        │
 │  │  • Minimal overhead (~0.1% CPU)                 │        │
 │  └─────────────┬───────────────────────────────────┘        │
 │                │ Shared Memory (/tmp/vllm_events_XXX)       │
-│                ↓                                             │
-│  Native Layer:                                               │
+│                ↓                                            │
+│  Native Layer:                                              │
 │  ┌─────────────────────────────────────────────────┐        │
 │  │  CUDA Runtime (monitored by eBPF)               │        │
 │  │  • cudaMalloc()   ← Layer 1 uprobe              │        │
 │  │  • cudaLaunchKernel() ← Layer 1 uprobe          │        │
 │  └─────────────┬───────────────────────────────────┘        │
-└────────────────┴─────────────────────────────────────────────┘
+└────────────────┴────────────────────────────────────────────┘
                  │
                  ↓
     ┌─────────────────────────────────┐

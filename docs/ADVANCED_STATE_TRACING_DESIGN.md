@@ -68,14 +68,14 @@
 ```
 ┌────────────────────────────────────────────────────────────┐
 │          GPU Workload (e.g., vLLM Inference)               │
-│                                                             │
+│                                                            │
 │  Execution Timeline:                                       │
-│  ┌──────┐    ┌──────┐    ┌──────┐    ┌──────┐            │
-│  │ K1   │───▶│ K2   │───▶│ K3   │───▶│ K4   │            │
-│  │Attn  │    │GEMM  │    │Act   │    │Softmax│           │
-│  └──┬───┘    └──┬───┘    └──┬───┘    └──┬───┘            │
-│     │           │           │           │                 │
-│     └───────────┴───────────┴───────────┘                 │
+│  ┌──────┐    ┌──────┐    ┌──────┐    ┌──────┐              │
+│  │ K1   │───▶│ K2   │───▶│ K3   │───▶│ K4   │              │
+│  │Attn  │    │GEMM  │    │Act   │    │Softmax│             │
+│  └──┬───┘    └──┬───┘    └──┬───┘    └──┬───┘              │
+│     │           │           │           │                  │
+│     └───────────┴───────────┴───────────┘                  │
 │          Data Dependencies (via memory)                    │
 └────────────────────────────────────────────────────────────┘
                         │
@@ -83,19 +83,19 @@
                         ↓
 ┌────────────────────────────────────────────────────────────┐
 │               Execution Graph Builder                      │
-│                                                             │
+│                                                            │
 │  Graph Structure:                                          │
-│  Node: {kernel_id, start_time, end_time, device_id}       │
-│  Edge: {dependency_type: DATA | CONTROL | STREAM}         │
-│                                                             │
+│  Node: {kernel_id, start_time, end_time, device_id}        │
+│  Edge: {dependency_type: DATA | CONTROL | STREAM}          │
+│                                                            │
 │  Example DAG:                                              │
 │      K1 (Attention)                                        │
 │       │                                                    │
-│       ├─(DATA)─▶ K2 (GEMM)                                │
+│       ├─(DATA)─▶ K2 (GEMM)                                 │
 │       │            │                                       │
-│       │            └─(DATA)─▶ K3 (Activation)             │
+│       │            └─(DATA)─▶ K3 (Activation)              │
 │       │                         │                          │
-│       └─(STREAM)─────────────▶ K4 (Softmax)               │
+│       └─(STREAM)─────────────▶ K4 (Softmax)                │
 └────────────────────────────────────────────────────────────┘
 ```
 
@@ -304,7 +304,7 @@ func (a *MemoryFragmentationAnalyzer) PredictAllocationFailure(requestedSize uin
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │                  8x GPU Node (e.g., DGX A100)               │
-│                                                              │
+│                                                             │
 │  NUMA Node 0             NUMA Node 1                        │
 │  ┌─────────────┐        ┌─────────────┐                     │
 │  │ CPU 0-31    │        │ CPU 32-63   │                     │
@@ -314,13 +314,13 @@ func (a *MemoryFragmentationAnalyzer) PredictAllocationFailure(requestedSize uin
 │  │ GPU 0, 1    │◀──────▶│ GPU 2, 3    │                     │
 │  │ GPU 4, 5    │◀──────▶│ GPU 6, 7    │                     │
 │  └─────────────┘        └─────────────┘                     │
-│                                                              │
+│                                                             │
 │  Transfer Patterns (monitored):                             │
 │  • GPU 0 → GPU 2: High bandwidth (NVLink)                   │
 │  • GPU 0 → GPU 7: Low bandwidth (PCIe)                      │
 │  • CPU 0 → GPU 4: Optimal (NUMA-local)                      │
 │  • CPU 32 → GPU 0: Suboptimal (cross-NUMA)                  │
-└──────────────────────────────────────────────────────────────┘
+└─────────────────────────────────────────────────────────────┘
 ```
 
 #### Implementation
@@ -400,30 +400,30 @@ func (a *NUMAAffinityAnalyzer) RecommendOptimalPlacement() PlacementRecommendati
 #### Architecture
 
 ```
-┌────────────────────────────────────────────────────────────┐
+┌─────────────────────────────────────────────────────────────┐
 │                      Node 0 (Rank 0-7)                      │
 │  ┌──────────────────────────────────────────────────┐       │
 │  │  NCCL AllReduce (gradient sync)                  │       │
-│  │  Start: T0                                        │       │
-│  │  ┌─────┐ ┌─────┐ ┌─────┐ ┌─────┐                │       │
-│  │  │ GPU0│ │ GPU1│ │ GPU2│ │ GPU3│                │       │
-│  │  └──┬──┘ └──┬──┘ └──┬──┘ └──┬──┘                │       │
+│  │  Start: T0                                       │       │
+│  │  ┌─────┐ ┌─────┐ ┌─────┐ ┌─────┐                 │       │
+│  │  │ GPU0│ │ GPU1│ │ GPU2│ │ GPU3│                 │       │
+│  │  └──┬──┘ └──┬──┘ └──┬──┘ └──┬──┘                 │       │
 │  │     └───────┴───────┴───────┘                    │       │
 │  │          Local Reduce                            │       │
 │  └───────────────────┬──────────────────────────────┘       │
-│                      │                                       │
+│                      │                                      │
 │                      │ Network (InfiniBand)                 │
-└──────────────────────┼───────────────────────────────────────┘
+└──────────────────────┼──────────────────────────────────────┘
                        │
-┌──────────────────────┼───────────────────────────────────────┐
-│                      │      Node 1 (Rank 8-15)               │
+┌──────────────────────┼──────────────────────────────────────┐
+│                      │      Node 1 (Rank 8-15)              │
 │  ┌───────────────────▼──────────────────────────────┐       │
 │  │  NCCL AllReduce (gradient sync)                  │       │
 │  │  Start: T0 + 5ms (STRAGGLER!)                    │       │
-│  │  ┌─────┐ ┌─────┐ ┌─────┐ ┌─────┐                │       │
-│  │  │ GPU8│ │ GPU9│ │GPU10│ │GPU11│                │       │
+│  │  ┌─────┐ ┌─────┐ ┌─────┐ ┌─────┐                 │       │
+│  │  │ GPU8│ │ GPU9│ │GPU10│ │GPU11│                 │       │
 │  └──────────────────────────────────────────────────┘       │
-└────────────────────────────────────────────────────────────┘
+└─────────────────────────────────────────────────────────────┘
 
 Agent on each node publishes NCCL events to central collector
 → Correlation engine detects straggler (Node 1 delayed by 5ms)
