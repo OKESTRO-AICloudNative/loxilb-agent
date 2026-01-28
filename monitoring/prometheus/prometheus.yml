@@ -1,0 +1,132 @@
+# loxilb-ebpf-agent Prometheus Configuration
+# Production-ready configuration for GPU monitoring in AI infrastructure
+#
+# Targets:
+#   - GPU Agent metrics (:9090/metrics)
+#   - Node exporter for host metrics (optional)
+#   - Kubernetes service discovery (when deployed in K8s)
+
+global:
+  scrape_interval: 15s          # Default scrape interval
+  evaluation_interval: 15s      # Rule evaluation interval
+  scrape_timeout: 10s           # Timeout for scrape requests
+
+  external_labels:
+    cluster: 'gpu-cluster'
+    environment: 'production'
+    monitor: 'loxilb-gpu-agent'
+
+# Alertmanager configuration
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets:
+            - alertmanager:9093
+      timeout: 10s
+
+# Load rules once and periodically evaluate them
+rule_files:
+  - /etc/prometheus/recording-rules.yml
+  - /etc/prometheus/alerts/*.yml
+
+# Scrape configurations
+scrape_configs:
+  # ============================================================================
+  # GPU Agent - Primary metrics source
+  # ============================================================================
+  - job_name: 'gpu-agent'
+    scrape_interval: 5s           # More frequent for GPU metrics
+    scrape_timeout: 5s
+    metrics_path: '/metrics'
+
+    static_configs:
+      - targets:
+          - '172.31.43.237:9090'           # Docker Linux (bridge network)
+          # - 'host.docker.internal:9090'  # Docker for Mac/Windows
+          # - '172.17.0.1:9090'           # Docker Linux (bridge network)
+          # - 'gpu-agent:9090'            # In Kubernetes
+        labels:
+          instance: 'gpu-agent-local'
+          region: 'local'
+          datacenter: 'development'
+
+    # Relabel configurations for production
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      # - target_label: __address__
+      #   replacement: 'host.docker.internal:9090'
+      - target_label: __address__
+        replacement: '172.31.43.237:9090'
+
+    # Metric relabeling (filter/modify metrics)
+    # Note: GPU agent already exports metrics with 'gpu_agent_' prefix
+    # Add custom relabeling rules here if needed, e.g.:
+    # metric_relabel_configs:
+    #   # Drop high-cardinality metrics if needed
+    #   - source_labels: [__name__]
+    #     regex: 'gpu_agent_kernel_thread_.*'
+    #     action: drop
+
+  # ============================================================================
+  # Prometheus self-monitoring
+  # ============================================================================
+  - job_name: 'prometheus'
+    scrape_interval: 30s
+    static_configs:
+      - targets:
+          - 'localhost:9090'
+        labels:
+          service: 'prometheus'
+
+  # ============================================================================
+  # Node Exporter - Host system metrics (optional)
+  # ============================================================================
+  - job_name: 'node-exporter'
+    scrape_interval: 30s
+    static_configs:
+      - targets:
+          - '172.31.43.237:9100'
+        labels:
+          service: 'node-exporter'
+
+  # ============================================================================
+  # Kubernetes Service Discovery (for K8s deployments)
+  # Uncomment when deploying in Kubernetes
+  # ============================================================================
+  # - job_name: 'kubernetes-gpu-agents'
+  #   kubernetes_sd_configs:
+  #     - role: pod
+  #       namespaces:
+  #         names:
+  #           - kube-system
+  #           - monitoring
+  #   relabel_configs:
+  #     # Only scrape pods with gpu-agent label
+  #     - source_labels: [__meta_kubernetes_pod_label_app]
+  #       action: keep
+  #       regex: loxilb-ebpf-agent
+  #     # Use pod IP
+  #     - source_labels: [__meta_kubernetes_pod_ip]
+  #       action: replace
+  #       target_label: __address__
+  #       regex: (.+)
+  #       replacement: ${1}:9090
+  #     # Add Kubernetes metadata
+  #     - source_labels: [__meta_kubernetes_namespace]
+  #       target_label: kubernetes_namespace
+  #     - source_labels: [__meta_kubernetes_pod_name]
+  #       target_label: kubernetes_pod_name
+  #     - source_labels: [__meta_kubernetes_pod_node_name]
+  #       target_label: kubernetes_node
+
+  # ============================================================================
+  # Multi-GPU Node Discovery (for clusters)
+  # ============================================================================
+  # - job_name: 'gpu-agents-cluster'
+  #   file_sd_configs:
+  #     - files:
+  #         - '/etc/prometheus/targets/gpu-agents.yml'
+  #       refresh_interval: 30s

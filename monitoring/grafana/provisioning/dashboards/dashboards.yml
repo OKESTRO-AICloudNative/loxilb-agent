@@ -1,0 +1,17 @@
+# Grafana Dashboard Provisioning
+# Auto-load GPU monitoring dashboards
+
+apiVersion: 1
+
+providers:
+  - name: 'GPU Agent Dashboards'
+    orgId: 1
+    folder: 'GPU Monitoring'
+    folderUid: 'gpu-monitoring'
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 30
+    allowUiUpdates: true
+    options:
+      path: /var/lib/grafana/dashboards
+      foldersFromFilesStructure: false

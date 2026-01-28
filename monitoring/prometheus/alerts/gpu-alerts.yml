@@ -1,0 +1,346 @@
+# loxilb-ebpf-agent GPU Alert Rules
+# Production-ready alerts for AI infrastructure operators
+#
+# Severity Levels:
+#   - critical: Immediate action required, potential service impact
+#   - warning: Action needed soon, degraded performance
+#   - info: Informational, no immediate action needed
+
+groups:
+  # ============================================================================
+  # GPU Health Alerts
+  # ============================================================================
+  - name: gpu_health_alerts
+    rules:
+      # Critical: GPU health score dropped below threshold
+      - alert: GPUHealthCritical
+        expr: gpu_agent_gpu_health_score_overall < 0.4
+        for: 2m
+        labels:
+          severity: critical
+          team: ai-infra
+        annotations:
+          summary: "GPU {{ $labels.device_id }} health is critical"
+          description: |
+            GPU {{ $labels.device_id }} ({{ $labels.device_name }}) on {{ $labels.instance }}
+            has a health score of {{ $value | printf "%.2f" }} (threshold: 0.4).
+            Recommendation: {{ $labels.recommendation }}
+
+            Immediate investigation required - workload may be impacted.
+          runbook_url: "https://docs.loxilb.io/runbooks/gpu-health-critical"
+          dashboard: "http://localhost:3000/d/gpu-overview"
+
+      # Warning: GPU health degraded
+      - alert: GPUHealthDegraded
+        expr: gpu_agent_gpu_health_score_overall < 0.7 and gpu_agent_gpu_health_score_overall >= 0.4
+        for: 5m
+        labels:
+          severity: warning
+          team: ai-infra
+        annotations:
+          summary: "GPU {{ $labels.device_id }} health is degraded"
+          description: |
+            GPU {{ $labels.device_id }} ({{ $labels.device_name }}) on {{ $labels.instance }}
+            has a degraded health score of {{ $value | printf "%.2f" }}.
+
+            Consider reducing workload or investigating root cause.
+          runbook_url: "https://docs.loxilb.io/runbooks/gpu-health-degraded"
+
+  # ============================================================================
+  # GPU Temperature Alerts
+  # ============================================================================
+  - name: gpu_temperature_alerts
+    rules:
+      # Critical: GPU temperature exceeds shutdown threshold
+      - alert: GPUTemperatureCritical
+        expr: gpu_agent_gpu_temperature_celsius > 90
+        for: 1m
+        labels:
+          severity: critical
+          team: ai-infra
+        annotations:
+          summary: "GPU {{ $labels.device_id }} temperature critical: {{ $value }}C"
+          description: |
+            GPU {{ $labels.device_id }} ({{ $labels.device_name }}) on {{ $labels.instance }}
+            temperature is {{ $value | printf "%.0f" }}C, exceeding critical threshold (90C).
+
+            IMMEDIATE ACTION REQUIRED:
+            - GPU may auto-shutdown to prevent damage
+            - Check cooling system, airflow, and ambient temperature
+            - Consider emergency workload migration
+          runbook_url: "https://docs.loxilb.io/runbooks/gpu-temperature-critical"
+
+      # Warning: GPU temperature high
+      - alert: GPUTemperatureHigh
+        expr: gpu_agent_gpu_temperature_celsius > 80 and gpu_agent_gpu_temperature_celsius <= 90
+        for: 5m
+        labels:
+          severity: warning
+          team: ai-infra
+        annotations:
+          summary: "GPU {{ $labels.device_id }} temperature high: {{ $value }}C"
+          description: |
+            GPU {{ $labels.device_id }} ({{ $labels.device_name }}) on {{ $labels.instance }}
+            temperature is {{ $value | printf "%.0f" }}C, above warning threshold (80C).
+
+            Actions:
+            - Monitor temperature trend
+            - Check cooling and airflow
+            - Consider reducing workload if temperature continues rising
+          runbook_url: "https://docs.loxilb.io/runbooks/gpu-temperature-high"
+
+  # ============================================================================
+  # GPU Memory Alerts
+  # ============================================================================
+  - name: gpu_memory_alerts
+    rules:
+      # Critical: GPU memory exhausted
+      - alert: GPUMemoryExhausted
+        expr: (gpu_agent_gpu_memory_free_bytes / gpu_agent_gpu_memory_total_bytes) < 0.05
+        for: 1m
+        labels:
+          severity: critical
+          team: ai-infra
+        annotations:
+          summary: "GPU {{ $labels.device_id }} memory exhausted (<5% free)"
+          description: |
+            GPU {{ $labels.device_id }} ({{ $labels.device_name }}) on {{ $labels.instance }}
+            has less than 5% memory free.
+
+            Used: {{ with printf "gpu_agent_gpu_memory_used_bytes{device_id='%s'}" $labels.device_id | query }}{{ . | first | value | humanize1024 }}B{{ end }}
+            Total: {{ with printf "gpu_agent_gpu_memory_total_bytes{device_id='%s'}" $labels.device_id | query }}{{ . | first | value | humanize1024 }}B{{ end }}
+
+            Risk of OOM errors for running workloads.
+          runbook_url: "https://docs.loxilb.io/runbooks/gpu-memory-exhausted"
+
+      # Warning: GPU memory high usage
+      - alert: GPUMemoryHigh
+        expr: (gpu_agent_gpu_memory_used_bytes / gpu_agent_gpu_memory_total_bytes) > 0.85
+        for: 5m
+        labels:
+          severity: warning
+          team: ai-infra
+        annotations:
+          summary: "GPU {{ $labels.device_id }} memory usage high (>85%)"
+          description: |
+            GPU {{ $labels.device_id }} ({{ $labels.device_name }}) on {{ $labels.instance }}
+            memory usage exceeds 85%.
+
+            Current utilization: {{ $value | printf "%.1f" }}%
+
+            Consider:
+            - Scaling out to additional GPUs
+            - Optimizing batch sizes
+            - Checking for memory leaks
+          runbook_url: "https://docs.loxilb.io/runbooks/gpu-memory-high"
+
+  # ============================================================================
+  # GPU Throttling Alerts
+  # ============================================================================
+  - name: gpu_throttling_alerts
+    rules:
+      # Warning: GPU is throttling
+      - alert: GPUThrottling
+        expr: gpu_agent_gpu_throttling == 1
+        for: 2m
+        labels:
+          severity: warning
+          team: ai-infra
+        annotations:
+          summary: "GPU {{ $labels.device_id }} is throttling"
+          description: |
+            GPU {{ $labels.device_id }} ({{ $labels.device_name }}) on {{ $labels.instance }}
+            is experiencing thermal or power throttling.
+
+            Current temperature: {{ with printf "gpu_agent_gpu_temperature_celsius{device_id='%s'}" $labels.device_id | query }}{{ . | first | value | printf "%.0f" }}C{{ end }}
+
+            Performance is degraded. Check:
+            - Cooling system
+            - Power supply
+            - Ambient temperature
+          runbook_url: "https://docs.loxilb.io/runbooks/gpu-throttling"
+
+      # Critical: Multiple GPUs throttling
+      - alert: MultipleGPUsThrottling
+        expr: count(gpu_agent_gpu_throttling == 1) by (instance) > 1
+        for: 2m
+        labels:
+          severity: critical
+          team: ai-infra
+        annotations:
+          summary: "Multiple GPUs throttling on {{ $labels.instance }}"
+          description: |
+            {{ $value }} GPUs are throttling on {{ $labels.instance }}.
+
+            This indicates a systemic cooling or power issue.
+            Immediate investigation of data center conditions required.
+          runbook_url: "https://docs.loxilb.io/runbooks/multi-gpu-throttling"
+
+  # ============================================================================
+  # GPU Utilization Alerts
+  # ============================================================================
+  - name: gpu_utilization_alerts
+    rules:
+      # Info: GPU underutilized (cost optimization)
+      - alert: GPUUnderutilized
+        expr: avg_over_time(gpu_agent_gpu_utilization_percent[1h]) < 20
+        for: 30m
+        labels:
+          severity: info
+          team: ai-infra
+        annotations:
+          summary: "GPU {{ $labels.device_id }} underutilized (<20% avg)"
+          description: |
+            GPU {{ $labels.device_id }} ({{ $labels.device_name }}) on {{ $labels.instance }}
+            has average utilization below 20% for the past hour.
+
+            Consider:
+            - Consolidating workloads
+            - Right-sizing GPU allocation
+            - Cost optimization opportunities
+          runbook_url: "https://docs.loxilb.io/runbooks/gpu-underutilized"
+
+  # ============================================================================
+  # ECC Error Alerts
+  # ============================================================================
+  - name: gpu_ecc_alerts
+    rules:
+      # Warning: ECC errors detected
+      - alert: GPUECCErrors
+        expr: increase(gpu_agent_gpu_ecc_errors_total[1h]) > 0
+        for: 0m
+        labels:
+          severity: warning
+          team: ai-infra
+        annotations:
+          summary: "GPU {{ $labels.device_id }} has ECC errors"
+          description: |
+            GPU {{ $labels.device_id }} ({{ $labels.device_name }}) on {{ $labels.instance }}
+            has experienced ECC memory errors in the past hour.
+
+            Error count: {{ $value | printf "%.0f" }}
+
+            This may indicate:
+            - GPU memory degradation
+            - Need for replacement
+
+            Monitor closely and schedule replacement if errors persist.
+          runbook_url: "https://docs.loxilb.io/runbooks/gpu-ecc-errors"
+
+      # Critical: High ECC error rate
+      - alert: GPUECCErrorsHigh
+        expr: increase(gpu_agent_gpu_ecc_errors_total[1h]) > 100
+        for: 0m
+        labels:
+          severity: critical
+          team: ai-infra
+        annotations:
+          summary: "GPU {{ $labels.device_id }} has high ECC error rate"
+          description: |
+            GPU {{ $labels.device_id }} ({{ $labels.device_name }}) on {{ $labels.instance }}
+            has experienced {{ $value | printf "%.0f" }} ECC errors in the past hour.
+
+            IMMEDIATE ACTION:
+            - GPU may be failing
+            - Migrate workloads to other GPUs
+            - Schedule hardware replacement
+          runbook_url: "https://docs.loxilb.io/runbooks/gpu-ecc-errors-high"
+
+  # ============================================================================
+  # Agent Health Alerts
+  # ============================================================================
+  - name: agent_health_alerts
+    rules:
+      # Critical: GPU agent is down
+      - alert: GPUAgentDown
+        expr: up{job="gpu-agent"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: ai-infra
+        annotations:
+          summary: "GPU Agent is down on {{ $labels.instance }}"
+          description: |
+            The loxilb-ebpf-agent on {{ $labels.instance }} is not responding.
+
+            GPU monitoring and routing intelligence is unavailable.
+
+            Check:
+            - Agent process status
+            - System logs
+            - eBPF program loading
+          runbook_url: "https://docs.loxilb.io/runbooks/gpu-agent-down"
+
+      # Warning: Agent collection errors
+      - alert: GPUAgentCollectionErrors
+        expr: rate(gpu_agent_collection_errors_total[5m]) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+          team: ai-infra
+        annotations:
+          summary: "GPU Agent experiencing collection errors"
+          description: |
+            GPU Agent on {{ $labels.instance }} is experiencing errors collecting {{ $labels.collector }} metrics.
+
+            Error rate: {{ $value | printf "%.2f" }}/s
+
+            Check agent logs for details.
+          runbook_url: "https://docs.loxilb.io/runbooks/gpu-agent-errors"
+
+      # Warning: Agent collection slow
+      - alert: GPUAgentCollectionSlow
+        expr: gpu_agent:collection_duration_seconds:p95 > 1
+        for: 5m
+        labels:
+          severity: warning
+          team: ai-infra
+        annotations:
+          summary: "GPU Agent collection is slow"
+          description: |
+            GPU Agent on {{ $labels.instance }} is taking {{ $value | printf "%.2f" }}s (p95)
+            to collect metrics.
+
+            This may impact monitoring accuracy. Check:
+            - System load
+            - eBPF overhead
+            - NVML responsiveness
+          runbook_url: "https://docs.loxilb.io/runbooks/gpu-agent-slow"
+
+  # ============================================================================
+  # SLO Alerts
+  # ============================================================================
+  - name: gpu_slo_alerts
+    rules:
+      # Critical: GPU availability SLO breach
+      - alert: GPUAvailabilitySLOBreach
+        expr: gpu_agent:sli_gpu_availability < 0.95
+        for: 5m
+        labels:
+          severity: critical
+          team: ai-infra
+        annotations:
+          summary: "GPU availability below 95% SLO"
+          description: |
+            GPU availability on {{ $labels.instance }} is {{ $value | printf "%.1f" }}%,
+            below the 95% SLO target.
+
+            Healthy GPUs / Total GPUs is below threshold.
+            Immediate action required to restore GPU health.
+          runbook_url: "https://docs.loxilb.io/runbooks/gpu-slo-breach"
+
+      # Warning: Thermal headroom SLO at risk
+      - alert: ThermalHeadroomSLOAtRisk
+        expr: gpu_agent:sli_thermal_headroom < 0.15
+        for: 5m
+        labels:
+          severity: warning
+          team: ai-infra
+        annotations:
+          summary: "Thermal headroom below 15%"
+          description: |
+            Thermal headroom on {{ $labels.instance }} is {{ $value | printf "%.1f" }}%.
+
+            GPUs are running close to thermal limits.
+            Risk of throttling or shutdown if temperature increases.
+          runbook_url: "https://docs.loxilb.io/runbooks/thermal-headroom-low"

@@ -1,0 +1,187 @@
+# loxilb-ebpf-agent Alertmanager Configuration
+# Production-ready alert routing for AI infrastructure teams
+#
+# Channels:
+#   - Slack: Primary notification channel
+#   - PagerDuty: Critical alerts (on-call)
+#   - Email: Summary and audit trail
+#   - Webhook: Integration with ticketing systems
+
+global:
+  # Default SMTP settings
+  smtp_smarthost: 'smtp.example.com:587'
+  smtp_from: 'gpu-alerts@example.com'
+  smtp_auth_username: 'alertmanager'
+  smtp_auth_password: ''  # Set via environment variable
+  smtp_require_tls: true
+
+  # Slack API URL (set via environment variable in production)
+  slack_api_url: 'https://hooks.slack.com/services/YOUR/SLACK/WEBHOOK'
+
+  # PagerDuty integration key (set via environment variable)
+  # pagerduty_url: 'https://events.pagerduty.com/v2/enqueue'
+
+  # Default resolve timeout
+  resolve_timeout: 5m
+
+# Templates for notifications
+templates:
+  - '/etc/alertmanager/templates/*.tmpl'
+
+# Inhibition rules - prevent alert storms
+inhibit_rules:
+  # If GPU agent is down, inhibit all GPU-specific alerts
+  - source_matchers:
+      - alertname = "GPUAgentDown"
+    target_matchers:
+      - alertname =~ "GPU.*"
+    equal:
+      - instance
+
+  # If GPU health is critical, inhibit warning-level alerts
+  - source_matchers:
+      - alertname = "GPUHealthCritical"
+      - severity = "critical"
+    target_matchers:
+      - alertname = "GPUHealthDegraded"
+      - severity = "warning"
+    equal:
+      - device_id
+      - instance
+
+  # Temperature critical inhibits temperature high
+  - source_matchers:
+      - alertname = "GPUTemperatureCritical"
+    target_matchers:
+      - alertname = "GPUTemperatureHigh"
+    equal:
+      - device_id
+      - instance
+
+  # Memory exhausted inhibits memory high
+  - source_matchers:
+      - alertname = "GPUMemoryExhausted"
+    target_matchers:
+      - alertname = "GPUMemoryHigh"
+    equal:
+      - device_id
+      - instance
+
+# Alert routing tree
+route:
+  # Default receiver
+  receiver: 'ai-infra-slack'
+
+  # Group alerts by these labels
+  group_by: ['alertname', 'instance', 'device_id']
+
+  # Wait before sending first notification
+  group_wait: 30s
+
+  # Wait before sending updated notifications
+  group_interval: 5m
+
+  # Wait before resending notifications
+  repeat_interval: 4h
+
+  # Child routes
+  routes:
+    # Critical alerts - immediate notification + PagerDuty
+    - matchers:
+        - severity = "critical"
+      receiver: 'ai-infra-critical'
+      group_wait: 10s
+      group_interval: 1m
+      repeat_interval: 1h
+      continue: true  # Also send to default
+
+    # Warning alerts - Slack only
+    - matchers:
+        - severity = "warning"
+      receiver: 'ai-infra-slack'
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 4h
+
+    # Info alerts - batch and send less frequently
+    - matchers:
+        - severity = "info"
+      receiver: 'ai-infra-info'
+      group_wait: 5m
+      group_interval: 30m
+      repeat_interval: 24h
+
+    # SLO breaches - high priority
+    - matchers:
+        - alertname =~ ".*SLO.*"
+      receiver: 'slo-team'
+      group_wait: 10s
+      repeat_interval: 2h
+
+# Notification receivers
+receivers:
+  # Default Slack channel for AI infrastructure team
+  - name: 'ai-infra-slack'
+    slack_configs:
+      - channel: '#ai-infra-alerts'
+        send_resolved: true
+        title: '{{ template "slack.title" . }}'
+        text: '{{ template "slack.text" . }}'
+        color: '{{ if eq .Status "firing" }}{{ if eq .CommonLabels.severity "critical" }}danger{{ else if eq .CommonLabels.severity "warning" }}warning{{ else }}good{{ end }}{{ else }}good{{ end }}'
+        actions:
+          - type: button
+            text: 'View in Grafana'
+            url: 'http://localhost:3000/d/gpu-overview?orgId=1&var-instance={{ .CommonLabels.instance }}'
+          - type: button
+            text: 'Runbook'
+            url: '{{ (index .Alerts 0).Annotations.runbook_url }}'
+
+  # Critical alerts - Slack + PagerDuty
+  - name: 'ai-infra-critical'
+    slack_configs:
+      - channel: '#ai-infra-critical'
+        send_resolved: true
+        title: ':rotating_light: CRITICAL: {{ .CommonLabels.alertname }}'
+        text: '{{ template "slack.text" . }}'
+        color: 'danger'
+    # Uncomment for PagerDuty integration
+    # pagerduty_configs:
+    #   - service_key: 'YOUR_PAGERDUTY_KEY'
+    #     severity: '{{ if eq .CommonLabels.severity "critical" }}critical{{ else }}error{{ end }}'
+    #     description: '{{ .CommonLabels.alertname }}: {{ .CommonAnnotations.summary }}'
+    #     details:
+    #       instance: '{{ .CommonLabels.instance }}'
+    #       device_id: '{{ .CommonLabels.device_id }}'
+
+  # Info alerts - low priority channel
+  - name: 'ai-infra-info'
+    slack_configs:
+      - channel: '#ai-infra-info'
+        send_resolved: false
+        title: ':information_source: {{ .CommonLabels.alertname }}'
+        text: '{{ template "slack.text" . }}'
+        color: '#439FE0'
+
+  # SLO team notifications
+  - name: 'slo-team'
+    slack_configs:
+      - channel: '#slo-alerts'
+        send_resolved: true
+        title: ':chart_with_downwards_trend: SLO Alert: {{ .CommonLabels.alertname }}'
+        text: '{{ template "slack.text" . }}'
+        color: 'danger'
+
+  # Email receiver (for audit trail)
+  - name: 'email-audit'
+    email_configs:
+      - to: 'ai-infra-team@example.com'
+        send_resolved: true
+        headers:
+          Subject: '[GPU Alert] {{ .Status | toUpper }}: {{ .CommonLabels.alertname }}'
+
+  # Webhook receiver (for ticketing systems)
+  - name: 'webhook-tickets'
+    webhook_configs:
+      - url: 'http://ticket-system/api/alerts'
+        send_resolved: true
+        max_alerts: 10

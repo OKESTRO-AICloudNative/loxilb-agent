@@ -1,0 +1,173 @@
+# loxilb-ebpf-agent GPU Monitoring Stack
+# Production-ready Prometheus + Grafana for AI Infrastructure Operators
+#
+# Usage:
+#   docker-compose up -d
+#
+# Access:
+#   Grafana:    http://localhost:3000 (admin/admin)
+#   Prometheus: http://localhost:9091/targets
+#   Alertmanager: http://localhost:9093
+
+version: '3.8'
+
+services:
+  # ============================================================================
+  # Prometheus - Time Series Database & Scraping
+  # ============================================================================
+  prometheus:
+    image: prom/prometheus:v2.48.0
+    container_name: gpu-prometheus
+    hostname: prometheus
+    user: root
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/alerts/:/etc/prometheus/alerts/:ro
+      - ./prometheus/recording-rules.yml:/etc/prometheus/recording-rules.yml:ro
+      - prometheus-data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=30d'
+      - '--storage.tsdb.retention.size=10GB'
+      - '--web.console.libraries=/usr/share/prometheus/console_libraries'
+      - '--web.console.templates=/usr/share/prometheus/consoles'
+      - '--web.enable-lifecycle'
+      - '--web.enable-admin-api'
+      - '--log.level=info'
+    ports:
+      - "9091:9090"
+    networks:
+      - gpu-monitoring
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:9090/-/healthy"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    labels:
+      - "com.loxilb.service=prometheus"
+      - "com.loxilb.component=monitoring"
+
+  # ============================================================================
+  # Alertmanager - Alert Routing & Notifications
+  # ============================================================================
+  alertmanager:
+    image: prom/alertmanager:v0.26.0
+    container_name: gpu-alertmanager
+    hostname: alertmanager
+    volumes:
+      - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager-data:/alertmanager
+    command:
+      - '--config.file=/etc/alertmanager/alertmanager.yml'
+      - '--storage.path=/alertmanager'
+      - '--web.external-url=http://localhost:9093'
+      - '--cluster.listen-address='
+    ports:
+      - "9093:9093"
+    networks:
+      - gpu-monitoring
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:9093/-/healthy"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    labels:
+      - "com.loxilb.service=alertmanager"
+      - "com.loxilb.component=monitoring"
+
+  # ============================================================================
+  # Grafana - Visualization & Dashboards
+  # ============================================================================
+  grafana:
+    image: grafana/grafana:10.2.2
+    container_name: gpu-grafana
+    hostname: grafana
+    user: root
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    environment:
+      # Security
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_USERS_ALLOW_ORG_CREATE=false
+      # Server
+      - GF_SERVER_ROOT_URL=http://localhost:3000
+      - GF_SERVER_SERVE_FROM_SUB_PATH=false
+      # Logging
+      - GF_LOG_MODE=console
+      - GF_LOG_LEVEL=info
+      # Analytics (disable for production)
+      - GF_ANALYTICS_REPORTING_ENABLED=false
+      - GF_ANALYTICS_CHECK_FOR_UPDATES=false
+      # Features
+      - GF_FEATURE_TOGGLES_ENABLE=publicDashboards
+      # Alerting
+      - GF_UNIFIED_ALERTING_ENABLED=true
+      - GF_ALERTING_ENABLED=false
+      # Auth
+      - GF_AUTH_ANONYMOUS_ENABLED=false
+      # Plugins
+      - GF_INSTALL_PLUGINS=grafana-clock-panel,grafana-piechart-panel
+    ports:
+      - "3000:3000"
+    networks:
+      - gpu-monitoring
+    restart: unless-stopped
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:3000/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    labels:
+      - "com.loxilb.service=grafana"
+      - "com.loxilb.component=monitoring"
+
+  # ============================================================================
+  # Node Exporter - Host System Metrics (Optional)
+  # ============================================================================
+  node-exporter:
+    image: prom/node-exporter:v1.7.0
+    container_name: gpu-node-exporter
+    hostname: node-exporter
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    command:
+      - '--path.procfs=/host/proc'
+      - '--path.sysfs=/host/sys'
+      - '--path.rootfs=/rootfs'
+      - '--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)'
+    ports:
+      - "9100:9100"
+    networks:
+      - gpu-monitoring
+    restart: unless-stopped
+    profiles:
+      - full
+    labels:
+      - "com.loxilb.service=node-exporter"
+      - "com.loxilb.component=monitoring"
+
+networks:
+  gpu-monitoring:
+    driver: bridge
+    name: gpu-monitoring-network
+
+volumes:
+  prometheus-data:
+    name: gpu-prometheus-data
+  grafana-data:
+    name: gpu-grafana-data
+  alertmanager-data:
+    name: gpu-alertmanager-data

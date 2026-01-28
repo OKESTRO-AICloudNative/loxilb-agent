@@ -1,0 +1,191 @@
+# loxilb-ebpf-agent Recording Rules
+# Pre-compute expensive queries for faster dashboard loading
+# Production-ready rules for AI infrastructure monitoring
+
+groups:
+  # ============================================================================
+  # GPU Health Score Aggregations
+  # ============================================================================
+  - name: gpu_health_scores
+    interval: 15s
+    rules:
+      # Average health score across all GPUs
+      - record: gpu_agent:health_score_overall:avg
+        expr: avg(gpu_agent_gpu_health_score_overall) by (instance)
+
+      # Minimum health score (worst GPU)
+      - record: gpu_agent:health_score_overall:min
+        expr: min(gpu_agent_gpu_health_score_overall) by (instance)
+
+      # Count of healthy GPUs (score > 0.7)
+      - record: gpu_agent:gpus_healthy:count
+        expr: count(gpu_agent_gpu_health_score_overall > 0.7) by (instance)
+
+      # Count of degraded GPUs (0.4 < score <= 0.7)
+      - record: gpu_agent:gpus_degraded:count
+        expr: count(gpu_agent_gpu_health_score_overall > 0.4 and gpu_agent_gpu_health_score_overall <= 0.7) by (instance)
+
+      # Count of critical GPUs (score <= 0.4)
+      - record: gpu_agent:gpus_critical:count
+        expr: count(gpu_agent_gpu_health_score_overall <= 0.4) by (instance)
+
+  # ============================================================================
+  # GPU Memory Utilization
+  # ============================================================================
+  - name: gpu_memory
+    interval: 15s
+    rules:
+      # Memory utilization percentage per GPU
+      - record: gpu_agent:memory_utilization_percent:gauge
+        expr: |
+          (gpu_agent_gpu_memory_used_bytes / gpu_agent_gpu_memory_total_bytes) * 100
+
+      # Average memory utilization across all GPUs
+      - record: gpu_agent:memory_utilization_percent:avg
+        expr: avg(gpu_agent:memory_utilization_percent:gauge) by (instance)
+
+      # Maximum memory utilization (most loaded GPU)
+      - record: gpu_agent:memory_utilization_percent:max
+        expr: max(gpu_agent:memory_utilization_percent:gauge) by (instance)
+
+      # Total memory available across all GPUs
+      - record: gpu_agent:memory_total_bytes:sum
+        expr: sum(gpu_agent_gpu_memory_total_bytes) by (instance)
+
+      # Total memory used across all GPUs
+      - record: gpu_agent:memory_used_bytes:sum
+        expr: sum(gpu_agent_gpu_memory_used_bytes) by (instance)
+
+      # Total free memory across all GPUs
+      - record: gpu_agent:memory_free_bytes:sum
+        expr: sum(gpu_agent_gpu_memory_free_bytes) by (instance)
+
+  # ============================================================================
+  # GPU Utilization
+  # ============================================================================
+  - name: gpu_utilization
+    interval: 15s
+    rules:
+      # Average GPU utilization across all GPUs
+      - record: gpu_agent:gpu_utilization_percent:avg
+        expr: avg(gpu_agent_gpu_utilization_percent) by (instance)
+
+      # Maximum GPU utilization
+      - record: gpu_agent:gpu_utilization_percent:max
+        expr: max(gpu_agent_gpu_utilization_percent) by (instance)
+
+      # GPU utilization rate of change (5m)
+      - record: gpu_agent:gpu_utilization_percent:rate5m
+        expr: deriv(gpu_agent_gpu_utilization_percent[5m])
+
+  # ============================================================================
+  # GPU Temperature
+  # ============================================================================
+  - name: gpu_temperature
+    interval: 15s
+    rules:
+      # Average temperature across all GPUs
+      - record: gpu_agent:temperature_celsius:avg
+        expr: avg(gpu_agent_gpu_temperature_celsius) by (instance)
+
+      # Maximum temperature (hottest GPU)
+      - record: gpu_agent:temperature_celsius:max
+        expr: max(gpu_agent_gpu_temperature_celsius) by (instance)
+
+      # GPUs above warning threshold (70C)
+      - record: gpu_agent:gpus_temp_warning:count
+        expr: count(gpu_agent_gpu_temperature_celsius > 70) by (instance)
+
+      # GPUs above critical threshold (85C)
+      - record: gpu_agent:gpus_temp_critical:count
+        expr: count(gpu_agent_gpu_temperature_celsius > 85) by (instance)
+
+  # ============================================================================
+  # GPU Power
+  # ============================================================================
+  - name: gpu_power
+    interval: 15s
+    rules:
+      # Total power consumption across all GPUs (Watts)
+      - record: gpu_agent:power_usage_watts:sum
+        expr: sum(gpu_agent_gpu_power_usage_milliwatts / 1000) by (instance)
+
+      # Average power per GPU (Watts)
+      - record: gpu_agent:power_usage_watts:avg
+        expr: avg(gpu_agent_gpu_power_usage_milliwatts / 1000) by (instance)
+
+  # ============================================================================
+  # GPU Throttling
+  # ============================================================================
+  - name: gpu_throttling
+    interval: 15s
+    rules:
+      # Count of throttling GPUs
+      - record: gpu_agent:gpus_throttling:count
+        expr: count(gpu_agent_gpu_throttling == 1) by (instance)
+
+      # Percentage of GPUs throttling
+      - record: gpu_agent:gpus_throttling:percent
+        expr: |
+          (count(gpu_agent_gpu_throttling == 1) by (instance) /
+           count(gpu_agent_gpu_throttling) by (instance)) * 100
+
+  # ============================================================================
+  # Process Metrics (eBPF-collected)
+  # ============================================================================
+  - name: gpu_processes
+    interval: 15s
+    rules:
+      # Total GPU memory used by all processes
+      - record: gpu_agent:process_gpu_memory_bytes:sum
+        expr: sum(gpu_agent_process_gpu_memory_bytes) by (instance, device_id)
+
+      # Total kernel launches across all processes
+      - record: gpu_agent:kernel_launches:sum
+        expr: sum(gpu_agent_ebpf_kernel_launches) by (instance, device_id)
+
+      # Count of active GPU processes
+      - record: gpu_agent:active_processes:count
+        expr: count(gpu_agent_process_gpu_memory_bytes > 0) by (instance, device_id)
+
+      # Process count per namespace (Kubernetes)
+      - record: gpu_agent:processes_per_namespace:count
+        expr: count(gpu_agent_process_gpu_memory_bytes) by (instance, namespace)
+
+  # ============================================================================
+  # Agent Health
+  # ============================================================================
+  - name: agent_health
+    interval: 30s
+    rules:
+      # Collection error rate (per minute)
+      - record: gpu_agent:collection_errors:rate1m
+        expr: rate(gpu_agent_collection_errors_total[1m])
+
+      # Collection duration 95th percentile
+      - record: gpu_agent:collection_duration_seconds:p95
+        expr: histogram_quantile(0.95, rate(gpu_agent_collection_duration_seconds_bucket[5m]))
+
+      # Device monitoring status
+      - record: gpu_agent:device_monitoring:status
+        expr: gpu_agent_device_monitoring_enabled
+
+  # ============================================================================
+  # SLO/SLI Metrics for AI Workloads
+  # ============================================================================
+  - name: gpu_slo
+    interval: 30s
+    rules:
+      # GPU availability (healthy GPUs / total GPUs)
+      - record: gpu_agent:sli_gpu_availability
+        expr: avg(gpu_agent_gpu_health_score_overall > bool 0.5) by (instance)
+
+      # Memory availability (free memory / total memory)
+      - record: gpu_agent:sli_memory_availability
+        expr: |
+          sum(gpu_agent_gpu_memory_free_bytes) by (instance) /
+          sum(gpu_agent_gpu_memory_total_bytes) by (instance)
+
+      # Thermal headroom (1 - max_temp/100)
+      - record: gpu_agent:sli_thermal_headroom
+        expr: 1 - (max(gpu_agent_gpu_temperature_celsius) by (instance) / 100)
