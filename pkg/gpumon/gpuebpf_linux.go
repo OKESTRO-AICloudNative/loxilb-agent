@@ -41,6 +41,11 @@ type ebpfMonitorImpl struct {
 	sharedMemorySubscriber *SharedMemorySubscriber
 	subscriberConfig       *SharedMemorySubscriberConfig
 
+	// CUDA Uprobe Monitor (kernel uprobes with ring buffer - Phase 2)
+	cudaUprobeMonitor        *CUDAUprobeMonitor
+	cudaUprobeEnabled        bool
+	cudaUprobeMonitoringMode string // "kernel-uprobe", "bpftime-shm", "hybrid"
+
 	// Production features
 	started             int64 // atomic
 	healthCheckInterval time.Duration
@@ -102,7 +107,17 @@ func (e *ebpfMonitorImpl) Start(ctx context.Context) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	log.Printf("[ebpf-monitor] Starting with shared memory approach")
+	log.Printf("[ebpf-monitor] Starting with dual-mode monitoring (uprobe + shared memory)")
+
+	// Phase 2: Initialize CUDA Uprobe Monitor (kernel uprobes with ring buffer)
+	if e.config.EnableCUDAUprobe && e.config.CUDAUprobeMode != "bpftime-only" {
+		if err := e.initCUDAUprobeMonitor(ctx); err != nil {
+			log.Printf("[ebpf-monitor] ⚠️  CUDA uprobe monitor initialization failed: %v", err)
+			log.Printf("[ebpf-monitor] Falling back to bpftime shared memory mode")
+		} else {
+			log.Printf("[ebpf-monitor] ✅ CUDA uprobe monitor initialized (kernel ring buffer mode)")
+		}
+	}
 
 	// Initialize shared memory subscriber
 	subscriber, err := NewSharedMemorySubscriber(e.subscriberConfig)
@@ -168,7 +183,8 @@ func (e *ebpfMonitorImpl) Start(ctx context.Context) error {
 			pollInterval, maxEventsPerPoll)
 	}
 
-	log.Printf("[ebpf-monitor] ✅ Started successfully (device_monitoring=%v)", e.deviceMonitoringEnabled)
+	log.Printf("[ebpf-monitor] ✅ Started successfully (device_monitoring=%v, cuda_uprobe=%v, mode=%s)",
+		e.deviceMonitoringEnabled, e.cudaUprobeEnabled, e.cudaUprobeMonitoringMode)
 	return nil
 }
 
@@ -200,6 +216,16 @@ func (e *ebpfMonitorImpl) Stop() error {
 
 	// Cleanup resources
 	e.mu.Lock()
+
+	// Stop CUDA uprobe monitor (Phase 2)
+	if e.cudaUprobeMonitor != nil {
+		log.Printf("[ebpf-monitor] Stopping CUDA uprobe monitor")
+		e.cudaUprobeMonitor.Stop()
+		e.cudaUprobeMonitor = nil
+		e.cudaUprobeEnabled = false
+	}
+
+	// Stop shared memory subscriber (Phase 1 - bpftime)
 	if e.sharedMemorySubscriber != nil {
 		if err := e.sharedMemorySubscriber.Close(); err != nil {
 			log.Printf("[ebpf-monitor] Error closing shared memory subscriber: %v", err)
@@ -220,7 +246,11 @@ func (e *ebpfMonitorImpl) Stop() error {
 	return nil
 }
 
-// GetProcessStats returns current process statistics
+// GetProcessStats returns current process statistics from all sources
+// Merges data from:
+// 1. CUDA uprobe monitor (kernel ring buffer - Phase 2)
+// 2. Shared memory subscriber (bpftime - Phase 1)
+// 3. Internal process stats cache
 func (e *ebpfMonitorImpl) GetProcessStats() map[uint32]*ProcessMetrics {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
@@ -229,11 +259,30 @@ func (e *ebpfMonitorImpl) GetProcessStats() map[uint32]*ProcessMetrics {
 		return make(map[uint32]*ProcessMetrics)
 	}
 
-	// Return a copy to avoid race conditions
+	// Start with internal cache
 	result := make(map[uint32]*ProcessMetrics, len(e.processStats))
 	for pid, stats := range e.processStats {
 		statsCopy := *stats
 		result[pid] = &statsCopy
+	}
+
+	// Merge CUDA uprobe stats (Phase 2 - kernel ring buffer)
+	if e.cudaUprobeEnabled && e.cudaUprobeMonitor != nil {
+		uprobeStats := e.cudaUprobeMonitor.GetProcessStats()
+		for pid, stats := range uprobeStats {
+			if existing, ok := result[pid]; ok {
+				// Merge: prefer uprobe data as it's more accurate
+				existing.GPUMemoryAllocated = stats.GPUMemoryAllocated
+				existing.KernelLaunches = stats.KernelLaunches
+				if stats.LastUpdate.After(existing.LastUpdate) {
+					existing.LastUpdate = stats.LastUpdate
+				}
+			} else {
+				// New process from uprobe monitor
+				statsCopy := *stats
+				result[pid] = &statsCopy
+			}
+		}
 	}
 
 	return result
@@ -575,8 +624,17 @@ func (e *ebpfMonitorImpl) GetDetailedStatistics() map[string]interface{} {
 	result["device_monitoring_enabled"] = e.deviceMonitoringEnabled
 	result["process_stats_count"] = len(e.processStats)
 	result["last_health_check"] = e.lastHealthCheck
+	result["monitoring_mode"] = e.cudaUprobeMonitoringMode
 
-	// Shared memory subscriber stats
+	// CUDA uprobe stats (Phase 2)
+	result["cuda_uprobe_enabled"] = e.cudaUprobeEnabled
+	if e.cudaUprobeMonitor != nil {
+		result["cuda_uprobe_events"] = e.cudaUprobeMonitor.GetEventCount()
+		result["cuda_uprobe_initialized"] = e.cudaUprobeMonitor.IsInitialized()
+		result["cuda_uprobe_active_allocs"] = len(e.cudaUprobeMonitor.GetActiveAllocations())
+	}
+
+	// Shared memory subscriber stats (Phase 1 - bpftime)
 	if e.sharedMemorySubscriber != nil {
 		subscriberStats := e.sharedMemorySubscriber.GetProductionStatistics()
 		if subscriberStats != nil {
@@ -648,4 +706,82 @@ func (e *ebpfMonitorImpl) WaitForCleanupComplete(timeout time.Duration) error {
 	case <-time.After(timeout):
 		return fmt.Errorf("cleanup did not complete within %v", timeout)
 	}
+}
+
+// ============================================================================
+// CUDA Uprobe Monitor Integration (Phase 2)
+// Uses kernel uprobes with ring buffer - NO shared memory IPC
+// ============================================================================
+
+// initCUDAUprobeMonitor initializes the CUDA uprobe monitor for kernel-level tracing
+func (e *ebpfMonitorImpl) initCUDAUprobeMonitor(ctx context.Context) error {
+	config := &CUDAUprobeConfig{
+		BPFObjectPath: e.config.CUDAUprobeBPFPath,
+		CUDARTPath:    e.config.CUDALibPath,
+		RingBufSize:   256 * 1024, // 256KB ring buffer
+		EventChanSize: 4096,
+		PollInterval:  10 * time.Millisecond,
+	}
+
+	monitor, err := NewCUDAUprobeMonitor(config)
+	if err != nil {
+		return fmt.Errorf("failed to create CUDA uprobe monitor: %v", err)
+	}
+
+	// Start the monitor
+	if err := monitor.Start(ctx); err != nil {
+		return fmt.Errorf("failed to start CUDA uprobe monitor: %v", err)
+	}
+
+	e.cudaUprobeMonitor = monitor
+	e.cudaUprobeEnabled = true
+
+	// Determine monitoring mode
+	if e.config.CUDAUprobeMode == "kernel-only" {
+		e.cudaUprobeMonitoringMode = "kernel-uprobe"
+	} else {
+		e.cudaUprobeMonitoringMode = "hybrid" // Both kernel uprobe and bpftime
+	}
+
+	log.Printf("[ebpf-monitor] CUDA uprobe monitor started (mode=%s, bpf=%s)",
+		e.cudaUprobeMonitoringMode, e.config.CUDAUprobeBPFPath)
+	return nil
+}
+
+// GetCUDAUprobeStats returns detailed CUDA uprobe statistics
+func (e *ebpfMonitorImpl) GetCUDAUprobeStats() map[uint32]*CUDAProcessStats {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+
+	if e.cudaUprobeMonitor == nil || !e.cudaUprobeEnabled {
+		return nil
+	}
+
+	return e.cudaUprobeMonitor.GetCUDAProcessStats()
+}
+
+// GetActiveAllocations returns current GPU memory allocations from uprobe monitor
+func (e *ebpfMonitorImpl) GetActiveAllocations() map[uint64]*MemAllocInfo {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+
+	if e.cudaUprobeMonitor == nil || !e.cudaUprobeEnabled {
+		return nil
+	}
+
+	return e.cudaUprobeMonitor.GetActiveAllocations()
+}
+
+// IsCUDAUprobeEnabled returns whether CUDA uprobe monitoring is active
+func (e *ebpfMonitorImpl) IsCUDAUprobeEnabled() bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.cudaUprobeEnabled
+}
+
+// GetMonitoringMode returns the current monitoring mode
+func (e *ebpfMonitorImpl) GetMonitoringMode() string {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.cudaUprobeMonitoringMode
 }

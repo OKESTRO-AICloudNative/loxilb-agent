@@ -1,0 +1,887 @@
+//go:build linux
+// +build linux
+
+//go:generate go run github.com/cilium/ebpf/cmd/bpf2go -target amd64 cudaTrace ../../gpu-ebpf/programs/cuda_runtime_trace.bpf.c -- -I../../gpu-ebpf/programs -I../../gpu-ebpf/headers -I../../gpu-ebpf/libbpf/src/build/usr/include
+
+/*
+ * Copyright (c) 2024-2025 loxilb-io
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/*
+ * CUDA Uprobe Monitor: Direct Go Integration with Kernel Ring Buffer
+ *
+ * This file implements direct consumption of CUDA Runtime API events from
+ * kernel uprobes WITHOUT shared memory IPC. Uses cilium/ebpf for:
+ * - Loading cuda_runtime_trace.bpf.o
+ * - Attaching uprobes to libcudart.so functions
+ * - Reading events from kernel ring buffer
+ *
+ * Key differences from SharedMemorySubscriber:
+ * - Kernel uprobes (not bpftime userspace)
+ * - Ring buffer (not HASH maps + shared memory)
+ * - Direct Go integration (no C IPC layer)
+ *
+ * Critical Implementation Lessons (from cuda_runtime_monitor.c):
+ * 1. func_name specification: Always specify function name explicitly
+ * 2. PID -1 for system-wide: Use -1, not 0, for system-wide tracing
+ * 3. Symlink resolution: Always resolve symlinks before attaching
+ * 4. CUDA version detection: Scan /proc/PID/maps for active CUDA
+ * 5. Macro expansion: bpf2go approach avoids C macro issues
+ */
+
+package gpumon
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/link"
+	"github.com/cilium/ebpf/ringbuf"
+	"github.com/sirupsen/logrus"
+)
+
+// min returns the minimum of two integers
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+// findProgramByName searches for a program in cudaTracePrograms by name using reflection
+func findProgramByName(progs *cudaTracePrograms, name string) *ebpf.Program {
+	// Use reflection to iterate over program fields
+	// This is needed because bpf2go generates a struct with fields, not a map
+	// bpf2go converts SEC("uprobe/cudaMalloc") to field "TraceCudaMallocEntry"
+	// bpf2go converts SEC("uretprobe/cudaMalloc") to field "TraceCudaMallocExit"
+	progValue := reflect.ValueOf(*progs)
+	progType := progValue.Type()
+
+	// Parse the search name
+	var funcName, suffix string
+	if strings.HasPrefix(name, "uretprobe/") {
+		funcName = strings.TrimPrefix(name, "uretprobe/")
+		suffix = "Exit"
+	} else if strings.HasPrefix(name, "uprobe/") {
+		funcName = strings.TrimPrefix(name, "uprobe/")
+		suffix = "Entry"
+	} else {
+		return nil
+	}
+
+	// Build expected field name pattern: Trace + FuncName + Entry/Exit
+	// Example: cudaMalloc -> TraceCudaMallocEntry
+	// Example: cudaDeviceSynchronize -> TraceCudaDeviceSyncEntry (note: bpf2go abbreviates!)
+	searchPattern := strings.ToLower("trace" + funcName + suffix)
+
+	// Debug logging for sync functions
+	isSync := strings.Contains(funcName, "Synchronize")
+
+	for i := 0; i < progValue.NumField(); i++ {
+		field := progValue.Field(i)
+		fieldName := progType.Field(i).Name
+
+		// Debug: log potential matches for sync functions
+		if isSync && strings.Contains(strings.ToLower(fieldName), "sync") {
+			logrus.WithFields(logrus.Fields{
+				"search_pattern": searchPattern,
+				"field_name":     fieldName,
+				"field_lower":    strings.ToLower(fieldName),
+				"matches":        strings.ToLower(fieldName) == searchPattern,
+			}).Debug("[CUDA-UPROBE] Checking sync program field")
+		}
+
+		// Match by comparing lowercase versions
+		if strings.ToLower(fieldName) == searchPattern {
+			if prog, ok := field.Interface().(*ebpf.Program); ok {
+				return prog
+			}
+		}
+	}
+
+	// If not found and it's a sync function, try abbreviated version
+	if isSync {
+		// bpf2go might abbreviate: cudaDeviceSynchronize -> TraceCudaDeviceSyncEntry
+		abbreviated := strings.Replace(funcName, "Synchronize", "Sync", 1)
+		abbrevPattern := strings.ToLower("trace" + abbreviated + suffix)
+
+		logrus.WithFields(logrus.Fields{
+			"original_pattern": searchPattern,
+			"abbrev_pattern":   abbrevPattern,
+		}).Debug("[CUDA-UPROBE] Trying abbreviated sync pattern")
+
+		for i := 0; i < progValue.NumField(); i++ {
+			field := progValue.Field(i)
+			fieldName := progType.Field(i).Name
+
+			if strings.ToLower(fieldName) == abbrevPattern {
+				if prog, ok := field.Interface().(*ebpf.Program); ok {
+					logrus.WithField("field", fieldName).Info("[CUDA-UPROBE] Found sync program with abbreviated name")
+					return prog
+				}
+			}
+		}
+	}
+
+	return nil
+}
+
+// CUDAUprobeMonitor monitors CUDA Runtime API using kernel uprobes
+// This provides direct ring buffer access without shared memory
+type CUDAUprobeMonitor struct {
+	bpfPath    string // Path to cuda_runtime_trace.bpf.o (not used with embedded bytecode)
+	cudartPath string // Path to libcudart.so (resolved)
+
+	// eBPF resources (generated by bpf2go)
+	objs       *cudaTraceObjects // Generated eBPF objects
+	links      []link.Link
+	ringReader *ringbuf.Reader
+
+	// Event processing
+	events     chan *CUDATraceEvent
+	eventCount uint64 // atomic counter
+
+	// Aggregated metrics
+	processStats map[uint32]*CUDAProcessStats
+	allocations  map[uint64]*MemAllocInfo // ptr -> alloc info
+	mu           sync.RWMutex
+
+	// Lifecycle
+	running int64 // atomic
+	stopCh  chan struct{}
+	wg      sync.WaitGroup
+
+	// Configuration
+	ringBufSize  int
+	pollInterval time.Duration
+
+	// Status
+	initialized bool
+	lastError   error
+}
+
+// CUDAUprobeConfig configuration for uprobe monitor
+type CUDAUprobeConfig struct {
+	BPFObjectPath string        // Path to cuda_runtime_trace.bpf.o
+	CUDARTPath    string        // Optional: explicit libcudart.so path
+	RingBufSize   int           // Ring buffer size (default: 256KB)
+	EventChanSize int           // Event channel buffer size
+	PollInterval  time.Duration // Ring buffer poll interval
+}
+
+// DefaultCUDAUprobeConfig returns default configuration
+func DefaultCUDAUprobeConfig() *CUDAUprobeConfig {
+	return &CUDAUprobeConfig{
+		BPFObjectPath: "/opt/loxilb/cuda_runtime_trace.bpf.o",
+		RingBufSize:   256 * 1024,
+		EventChanSize: 4096,
+		PollInterval:  10 * time.Millisecond,
+	}
+}
+
+// CUDA function names to attach uprobes to
+var cudaFunctions = []struct {
+	name      string
+	hasReturn bool // Whether to attach return probe
+}{
+	// Memory allocation
+	{"cudaMalloc", true},
+	{"cudaFree", true},
+	{"cudaMallocAsync", true},
+	{"cudaFreeAsync", true},
+	{"cudaMallocHost", true},
+	{"cudaFreeHost", true},
+	{"cudaMallocManaged", true},
+	// Memory operations
+	{"cudaMemcpy", true},
+	{"cudaMemcpyAsync", true},
+	{"cudaMemset", true},
+	{"cudaMemsetAsync", true},
+	{"cudaMemGetInfo", true},
+	// Kernel launch
+	{"cudaLaunchKernel", true},
+	// Synchronization
+	{"cudaDeviceSynchronize", true},
+	{"cudaStreamSynchronize", true},
+	{"cudaEventSynchronize", true},
+	// Device management
+	{"cudaSetDevice", true},
+	{"cudaGetDevice", true},
+}
+
+// NewCUDAUprobeMonitor creates a new uprobe-based CUDA monitor
+func NewCUDAUprobeMonitor(config *CUDAUprobeConfig) (*CUDAUprobeMonitor, error) {
+	if config == nil {
+		config = DefaultCUDAUprobeConfig()
+	}
+
+	// Find CUDA runtime library (Critical Lesson #4)
+	cudartPath := config.CUDARTPath
+	if cudartPath == "" {
+		var err error
+		cudartPath, err = findCUDARuntimeLibrary()
+		if err != nil {
+			return nil, fmt.Errorf("CUDA runtime not found: %v", err)
+		}
+	}
+
+	// Resolve symlinks (Critical Lesson #3)
+	realPath, err := filepath.EvalSymlinks(cudartPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to resolve symlink %s: %v", cudartPath, err)
+	}
+
+	logrus.WithFields(logrus.Fields{
+		"cudart_path": cudartPath,
+		"resolved":    realPath,
+		"bpf_path":    config.BPFObjectPath,
+	}).Info("[CUDA-UPROBE] Initializing uprobe monitor")
+
+	mon := &CUDAUprobeMonitor{
+		bpfPath:      config.BPFObjectPath,
+		cudartPath:   realPath,
+		events:       make(chan *CUDATraceEvent, config.EventChanSize),
+		processStats: make(map[uint32]*CUDAProcessStats),
+		allocations:  make(map[uint64]*MemAllocInfo),
+		stopCh:       make(chan struct{}),
+		ringBufSize:  config.RingBufSize,
+		pollInterval: config.PollInterval,
+		links:        make([]link.Link, 0),
+	}
+
+	return mon, nil
+}
+
+// Start begins monitoring CUDA operations
+func (m *CUDAUprobeMonitor) Start(ctx context.Context) error {
+	if !atomic.CompareAndSwapInt64(&m.running, 0, 1) {
+		return fmt.Errorf("CUDA uprobe monitor already running")
+	}
+
+	logrus.WithField("cudart", m.cudartPath).Info("[CUDA-UPROBE] Starting monitor")
+
+	// Load eBPF collection from compiled object file
+	if err := m.loadEBPF(); err != nil {
+		atomic.StoreInt64(&m.running, 0)
+		return fmt.Errorf("failed to load eBPF program: %v", err)
+	}
+
+	// Attach uprobes to CUDA functions
+	if err := m.attachUprobes(); err != nil {
+		m.cleanup()
+		atomic.StoreInt64(&m.running, 0)
+		return fmt.Errorf("failed to attach uprobes: %v", err)
+	}
+
+	// Create ring buffer reader
+	if err := m.createRingBufferReader(); err != nil {
+		m.cleanup()
+		atomic.StoreInt64(&m.running, 0)
+		return fmt.Errorf("failed to create ring buffer reader: %v", err)
+	}
+
+	m.initialized = true
+
+	// Start ring buffer polling loop
+	m.wg.Add(1)
+	go m.ringBufferPollLoop(ctx)
+
+	// Start event processing loop
+	m.wg.Add(1)
+	go m.eventProcessingLoop(ctx)
+
+	logrus.WithField("functions", len(m.links)).Info("[CUDA-UPROBE] Monitor started successfully")
+	return nil
+}
+
+// loadEBPF loads the eBPF collection using generated bpf2go code
+func (m *CUDAUprobeMonitor) loadEBPF() error {
+	// Load collection spec from embedded bytecode (generated by bpf2go)
+	spec, err := loadCudaTrace()
+	if err != nil {
+		return fmt.Errorf("failed to load eBPF spec: %v", err)
+	}
+
+	// Load and assign to generated objects struct
+	var objs cudaTraceObjects
+	if err := loadCudaTraceObjects(&objs, nil); err != nil {
+		return fmt.Errorf("failed to load eBPF objects: %v", err)
+	}
+
+	m.objs = &objs
+
+	// Log available program names for debugging
+	programNames := []string{}
+	val := reflect.ValueOf(m.objs.cudaTracePrograms)
+	typ := val.Type()
+	for i := 0; i < val.NumField(); i++ {
+		field := typ.Field(i)
+		if prog := val.Field(i).Interface().(*ebpf.Program); prog != nil {
+			programNames = append(programNames, field.Name)
+		}
+	}
+	logrus.WithFields(logrus.Fields{
+		"programs":       len(spec.Programs),
+		"program_names":  programNames[:min(10, len(programNames))], // First 10 for brevity
+		"total_programs": len(programNames),
+	}).Debug("[CUDA-UPROBE] eBPF collection loaded")
+	return nil
+}
+
+// attachUprobes attaches uprobes to CUDA runtime functions
+func (m *CUDAUprobeMonitor) attachUprobes() error {
+	// Open executable for uprobe attachment
+	ex, err := link.OpenExecutable(m.cudartPath)
+	if err != nil {
+		return fmt.Errorf("failed to open executable %s: %v", m.cudartPath, err)
+	}
+
+	attachedCount := 0
+	failedFunctions := []string{}
+	syncFailed := false
+
+	logrus.WithField("cudart_path", m.cudartPath).Debug("[CUDA-UPROBE] Starting uprobe attachment")
+
+	for _, fn := range cudaFunctions {
+		functionFailed := false
+
+		// Attach entry probe
+		entryProgName := fmt.Sprintf("uprobe/%s", fn.name)
+		if prog := findProgramByName(&m.objs.cudaTracePrograms, entryProgName); prog != nil {
+			l, err := ex.Uprobe(fn.name, prog, nil)
+			if err != nil {
+				logrus.WithFields(logrus.Fields{
+					"function": fn.name,
+					"error":    err,
+				}).Error("[CUDA-UPROBE] ❌ Failed to attach entry uprobe")
+				functionFailed = true
+
+				// Track if sync functions failed
+				if strings.Contains(fn.name, "Synchronize") {
+					syncFailed = true
+				}
+				continue
+			}
+			m.links = append(m.links, l)
+			attachedCount++
+			logrus.WithField("function", fn.name).Info("[CUDA-UPROBE] ✅ Attached entry uprobe")
+		} else {
+			logrus.WithField("program", entryProgName).Warn("[CUDA-UPROBE] Entry program not found in eBPF object")
+		}
+
+		// Attach return probe if needed
+		if fn.hasReturn {
+			retProgName := fmt.Sprintf("uretprobe/%s", fn.name)
+			if prog := findProgramByName(&m.objs.cudaTracePrograms, retProgName); prog != nil {
+				l, err := ex.Uretprobe(fn.name, prog, nil)
+				if err != nil {
+					logrus.WithFields(logrus.Fields{
+						"function": fn.name,
+						"error":    err,
+					}).Error("[CUDA-UPROBE] ❌ Failed to attach return uprobe")
+					functionFailed = true
+					continue
+				}
+				m.links = append(m.links, l)
+				attachedCount++
+				logrus.WithField("function", fn.name).Info("[CUDA-UPROBE] ✅ Attached return uprobe")
+			}
+		}
+
+		if functionFailed {
+			failedFunctions = append(failedFunctions, fn.name)
+		}
+	}
+
+	if attachedCount == 0 {
+		return fmt.Errorf("no uprobes attached - check BPF program names")
+	}
+
+	if syncFailed {
+		logrus.WithFields(logrus.Fields{
+			"failed_functions": failedFunctions,
+		}).Error("[CUDA-UPROBE] ⚠️  SYNC UPROBES FAILED TO ATTACH - synchronization metrics will be unavailable")
+	}
+
+	logrus.WithFields(logrus.Fields{
+		"attached": attachedCount,
+		"failed":   len(failedFunctions),
+	}).Info("[CUDA-UPROBE] Uprobes attached")
+	return nil
+}
+
+// createRingBufferReader creates a reader for the ring buffer map
+func (m *CUDAUprobeMonitor) createRingBufferReader() error {
+	// Get the events ring buffer map from generated objects
+	eventsMap := m.objs.cudaTraceMaps.Events
+	if eventsMap == nil {
+		return fmt.Errorf("events ring buffer map not found in generated objects")
+	}
+
+	reader, err := ringbuf.NewReader(eventsMap)
+	if err != nil {
+		return fmt.Errorf("failed to create ring buffer reader: %v", err)
+	}
+
+	m.ringReader = reader
+	logrus.Debug("[CUDA-UPROBE] Ring buffer reader created")
+	return nil
+}
+
+// ringBufferPollLoop continuously reads events from the ring buffer
+func (m *CUDAUprobeMonitor) ringBufferPollLoop(ctx context.Context) {
+	defer m.wg.Done()
+
+	logrus.Info("[CUDA-UPROBE] Ring buffer poll loop started")
+
+	for {
+		select {
+		case <-ctx.Done():
+			logrus.Info("[CUDA-UPROBE] Context cancelled, stopping ring buffer poll")
+			return
+		case <-m.stopCh:
+			logrus.Info("[CUDA-UPROBE] Stop signal received, stopping ring buffer poll")
+			return
+		default:
+			// Read from ring buffer with timeout
+			record, err := m.ringReader.Read()
+			if err != nil {
+				if errors.Is(err, ringbuf.ErrClosed) {
+					logrus.Info("[CUDA-UPROBE] Ring buffer closed")
+					return
+				}
+				// Transient error, continue
+				continue
+			}
+
+			logrus.WithField("size", len(record.RawSample)).Trace("[CUDA-UPROBE] Received ring buffer event")
+
+			// Parse the event
+			event, err := parseEventFromBytes(record.RawSample)
+			if err != nil {
+				logrus.WithError(err).Warn("[CUDA-UPROBE] Failed to parse event")
+				continue
+			}
+
+			// Log raw event type for debugging sync issues
+			logFields := logrus.Fields{
+				"type":     event.Header.EventType,
+				"type_int": uint32(event.Header.EventType),
+				"pid":      event.Header.PID,
+				"tid":      event.Header.TID,
+			}
+
+			// Highlight sync events
+			if uint32(event.Header.EventType) >= 30 && uint32(event.Header.EventType) <= 32 {
+				logFields["is_sync"] = true
+				logrus.WithFields(logFields).Warn("[CUDA-UPROBE] 🔔 Sync event from ring buffer")
+			} else {
+				logrus.WithFields(logFields).Debug("[CUDA-UPROBE] Parsed CUDA event")
+			}
+
+			// Send to processing channel
+			select {
+			case m.events <- event:
+				// Event queued successfully
+			default:
+				// Channel full, drop event
+				logrus.Warn("[CUDA-UPROBE] Event channel full, dropping event")
+			}
+		}
+	}
+}
+
+// eventProcessingLoop processes incoming events
+func (m *CUDAUprobeMonitor) eventProcessingLoop(ctx context.Context) {
+	defer m.wg.Done()
+
+	logrus.Info("[CUDA-UPROBE] Event processing loop started")
+
+	for {
+		select {
+		case <-ctx.Done():
+			logrus.Info("[CUDA-UPROBE] Context cancelled, stopping event processing")
+			return
+		case <-m.stopCh:
+			logrus.Info("[CUDA-UPROBE] Stop signal received, stopping event processing")
+			return
+		case event, ok := <-m.events:
+			if !ok {
+				return
+			}
+			m.processEvent(event)
+		}
+	}
+}
+
+// processEvent handles a single GPU trace event
+func (m *CUDAUprobeMonitor) processEvent(event *CUDATraceEvent) {
+	atomic.AddUint64(&m.eventCount, 1)
+
+	// Log ALL events at debug level for debugging
+	logFields := logrus.Fields{
+		"event_type":     event.Header.EventType,
+		"event_type_int": uint32(event.Header.EventType),
+		"pid":            event.Header.PID,
+		"tid":            event.Header.TID,
+		"total":          atomic.LoadUint64(&m.eventCount),
+	}
+
+	// Add extra info for sync events
+	if event.Header.EventType == CUDAEventDeviceSync ||
+		event.Header.EventType == CUDAEventStreamSync ||
+		event.Header.EventType == CUDAEventEventSync {
+		logFields["duration_ns"] = event.Sync.DurationNs
+		logFields["stream"] = event.Sync.Stream
+		logrus.WithFields(logFields).Warn("[CUDA-UPROBE] ⚠️  SYNC EVENT DETECTED")
+	} else {
+		logrus.WithFields(logFields).Debug("[CUDA-UPROBE] Processing event")
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	// Get or create process stats
+	stats, ok := m.processStats[event.Header.PID]
+	if !ok {
+		stats = &CUDAProcessStats{
+			PID:      event.Header.PID,
+			DeviceID: event.Header.DeviceID,
+		}
+		m.processStats[event.Header.PID] = stats
+	}
+	stats.LastUpdateNs = event.Header.TimestampNs
+
+	// Process by event type
+	switch event.Header.EventType {
+	case CUDAEventMalloc, CUDAEventMallocAsync, CUDAEventMallocHost:
+		stats.AllocCount++
+		stats.TotalAllocBytes += event.Memory.Size
+		stats.ActiveAllocBytes += event.Memory.Size
+
+		// Track allocation for leak detection
+		if event.Memory.Ptr != 0 {
+			m.allocations[event.Memory.Ptr] = &MemAllocInfo{
+				Size:      event.Memory.Size,
+				Timestamp: event.Header.TimestampNs,
+				PID:       event.Header.PID,
+				TID:       event.Header.TID,
+				DeviceID:  event.Header.DeviceID,
+			}
+		}
+
+	case CUDAEventFree, CUDAEventFreeAsync, CUDAEventFreeHost:
+		stats.FreeCount++
+		if info, exists := m.allocations[event.Memory.Ptr]; exists {
+			stats.TotalFreeBytes += info.Size
+			if stats.ActiveAllocBytes >= info.Size {
+				stats.ActiveAllocBytes -= info.Size
+			}
+			delete(m.allocations, event.Memory.Ptr)
+		}
+
+	case CUDAEventMemcpy, CUDAEventMemcpyAsync:
+		switch CUDAMemcpyKind(event.Memcpy.Kind) {
+		case CUDAMemcpyHostToDevice:
+			stats.MemcpyH2DBytes += event.Memcpy.Count
+		case CUDAMemcpyDeviceToHost:
+			stats.MemcpyD2HBytes += event.Memcpy.Count
+		case CUDAMemcpyDeviceToDevice:
+			stats.MemcpyD2DBytes += event.Memcpy.Count
+		}
+
+	case CUDAEventKernelLaunch:
+		stats.KernelLaunchCount++
+
+	case CUDAEventDeviceSync, CUDAEventStreamSync, CUDAEventEventSync:
+		stats.SyncCount++
+		stats.TotalSyncDurationNs += event.Sync.DurationNs
+	}
+}
+
+// GetProcessStats returns aggregated process statistics
+func (m *CUDAUprobeMonitor) GetProcessStats() map[uint32]*ProcessMetrics {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	result := make(map[uint32]*ProcessMetrics, len(m.processStats))
+	for pid, stats := range m.processStats {
+		result[pid] = &ProcessMetrics{
+			PID:                pid,
+			GPUMemoryAllocated: stats.ActiveAllocBytes,
+			KernelLaunches:     stats.KernelLaunchCount,
+			GPUDeviceID:        int(stats.DeviceID),
+			LastUpdate:         time.Unix(0, int64(stats.LastUpdateNs)),
+		}
+	}
+	return result
+}
+
+// GetCUDAProcessStats returns detailed CUDA process statistics
+func (m *CUDAUprobeMonitor) GetCUDAProcessStats() map[uint32]*CUDAProcessStats {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	result := make(map[uint32]*CUDAProcessStats, len(m.processStats))
+	for pid, stats := range m.processStats {
+		statsCopy := *stats
+		result[pid] = &statsCopy
+	}
+	return result
+}
+
+// GetActiveAllocations returns current memory allocations
+func (m *CUDAUprobeMonitor) GetActiveAllocations() map[uint64]*MemAllocInfo {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	result := make(map[uint64]*MemAllocInfo, len(m.allocations))
+	for ptr, info := range m.allocations {
+		infoCopy := *info
+		result[ptr] = &infoCopy
+	}
+	return result
+}
+
+// GetEventCount returns total events processed
+func (m *CUDAUprobeMonitor) GetEventCount() uint64 {
+	return atomic.LoadUint64(&m.eventCount)
+}
+
+// IsInitialized returns whether the monitor is fully initialized
+func (m *CUDAUprobeMonitor) IsInitialized() bool {
+	return m.initialized
+}
+
+// Stop halts the monitor
+func (m *CUDAUprobeMonitor) Stop() {
+	if !atomic.CompareAndSwapInt64(&m.running, 1, 0) {
+		return
+	}
+
+	logrus.Info("[CUDA-UPROBE] Stopping monitor")
+	close(m.stopCh)
+	m.wg.Wait()
+	m.cleanup()
+}
+
+// cleanup releases all eBPF resources
+func (m *CUDAUprobeMonitor) cleanup() {
+	// Close ring buffer reader first
+	if m.ringReader != nil {
+		m.ringReader.Close()
+		m.ringReader = nil
+	}
+
+	// Detach all uprobe links
+	for _, l := range m.links {
+		if l != nil {
+			l.Close()
+		}
+	}
+	m.links = nil
+
+	// Close eBPF collection
+	if m.objs != nil {
+		m.objs.Close()
+		m.objs = nil
+	}
+
+	m.initialized = false
+	logrus.Info("[CUDA-UPROBE] Cleanup complete")
+}
+
+// Close releases all resources
+func (m *CUDAUprobeMonitor) Close() error {
+	m.Stop()
+	return nil
+}
+
+// findCUDARuntimeLibrary locates libcudart.so
+func findCUDARuntimeLibrary() (string, error) {
+	// Check CUDA toolkit paths first (prioritize newer versions)
+	// Use version-specific paths BEFORE generic /usr/local/cuda to avoid wrong symlinks
+	standardPaths := []string{
+		"/usr/local/cuda-12.6/lib64/libcudart.so", // CUDA 12.6 primary
+		"/usr/local/cuda-12.6/lib64/libcudart.so.12",
+		"/usr/local/cuda-12/lib64/libcudart.so", // CUDA 12.x generic
+		"/usr/local/cuda-12/lib64/libcudart.so.12",
+		"/usr/local/cuda-11/lib64/libcudart.so",  // CUDA 11.x
+		"/usr/local/cuda/lib64/libcudart.so",     // Generic symlink (may point to old version)
+		"/usr/lib/x86_64-linux-gnu/libcudart.so", // System library
+		"/usr/lib64/libcudart.so",
+	}
+
+	for _, path := range standardPaths {
+		if _, err := os.Stat(path); err == nil {
+			logrus.WithField("path", path).Info("[CUDA-UPROBE] Found CUDA runtime at standard path")
+			return path, nil
+		}
+	}
+
+	// Scan running CUDA processes (Critical Lesson #4)
+	cudartPath, err := scanProcMapsForCUDART()
+	if err == nil && cudartPath != "" {
+		logrus.WithField("path", cudartPath).Debug("[CUDA-UPROBE] Found CUDA runtime from running process")
+		return cudartPath, nil
+	}
+
+	return "", fmt.Errorf("libcudart.so not found in standard paths or running processes")
+}
+
+// scanProcMapsForCUDART scans /proc/<pid>/maps for loaded libcudart.so
+func scanProcMapsForCUDART() (string, error) {
+	procDir, err := os.Open("/proc")
+	if err != nil {
+		return "", err
+	}
+	defer procDir.Close()
+
+	entries, err := procDir.Readdirnames(-1)
+	if err != nil {
+		return "", err
+	}
+
+	// Pattern to match libcudart.so paths
+	cudartPattern := regexp.MustCompile(`libcudart\.so[.\d]*`)
+
+	for _, entry := range entries {
+		// Check if this is a PID directory
+		if !isPIDDir(entry) {
+			continue
+		}
+
+		mapsPath := filepath.Join("/proc", entry, "maps")
+		cudartPath, err := scanMapsFile(mapsPath, cudartPattern)
+		if err == nil && cudartPath != "" {
+			return cudartPath, nil
+		}
+	}
+
+	return "", fmt.Errorf("no CUDA process found")
+}
+
+// isPIDDir checks if directory name is a PID (all digits)
+func isPIDDir(name string) bool {
+	for _, c := range name {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return len(name) > 0
+}
+
+// scanMapsFile scans a /proc/<pid>/maps file for libcudart.so
+func scanMapsFile(path string, pattern *regexp.Regexp) (string, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		line := scanner.Text()
+		if pattern.MatchString(line) {
+			// Extract path from maps line
+			// Format: address perms offset dev inode pathname
+			fields := strings.Fields(line)
+			if len(fields) >= 6 {
+				pathname := fields[len(fields)-1]
+				if strings.Contains(pathname, "libcudart") {
+					return pathname, nil
+				}
+			}
+		}
+	}
+
+	return "", nil
+}
+
+// parseEventFromBytes parses a raw ring buffer record into CUDATraceEvent
+func parseEventFromBytes(data []byte) (*CUDATraceEvent, error) {
+	if len(data) < 40 { // Minimum header size
+		return nil, fmt.Errorf("data too short: %d bytes", len(data))
+	}
+
+	event := &CUDATraceEvent{}
+	buf := bytes.NewReader(data)
+
+	// Parse header
+	if err := binary.Read(buf, binary.LittleEndian, &event.Header.TimestampNs); err != nil {
+		return nil, err
+	}
+	if err := binary.Read(buf, binary.LittleEndian, &event.Header.EventType); err != nil {
+		return nil, err
+	}
+	if err := binary.Read(buf, binary.LittleEndian, &event.Header.PID); err != nil {
+		return nil, err
+	}
+	if err := binary.Read(buf, binary.LittleEndian, &event.Header.TID); err != nil {
+		return nil, err
+	}
+	if err := binary.Read(buf, binary.LittleEndian, &event.Header.DeviceID); err != nil {
+		return nil, err
+	}
+	if err := binary.Read(buf, binary.LittleEndian, &event.Header.ErrorCode); err != nil {
+		return nil, err
+	}
+	if err := binary.Read(buf, binary.LittleEndian, &event.Header.Flags); err != nil {
+		return nil, err
+	}
+	if err := binary.Read(buf, binary.LittleEndian, &event.Header.CorrelationID); err != nil {
+		return nil, err
+	}
+
+	// Parse payload based on event type
+	switch event.Header.EventType {
+	case CUDAEventMalloc, CUDAEventFree, CUDAEventMallocAsync, CUDAEventFreeAsync,
+		CUDAEventMallocHost, CUDAEventFreeHost:
+		binary.Read(buf, binary.LittleEndian, &event.Memory)
+
+	case CUDAEventMemcpy, CUDAEventMemcpyAsync:
+		binary.Read(buf, binary.LittleEndian, &event.Memcpy)
+
+	case CUDAEventMemset, CUDAEventMemsetAsync:
+		binary.Read(buf, binary.LittleEndian, &event.Memset)
+
+	case CUDAEventKernelLaunch:
+		binary.Read(buf, binary.LittleEndian, &event.Kernel)
+
+	case CUDAEventDeviceSync, CUDAEventStreamSync, CUDAEventEventSync:
+		binary.Read(buf, binary.LittleEndian, &event.Sync)
+
+	case CUDAEventSetDevice, CUDAEventMemInfo:
+		binary.Read(buf, binary.LittleEndian, &event.Device)
+
+	case CUDAEventLeakDetected:
+		binary.Read(buf, binary.LittleEndian, &event.Leak)
+	}
+
+	return event, nil
+}

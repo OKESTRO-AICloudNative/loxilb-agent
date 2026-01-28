@@ -239,6 +239,30 @@ func (g *GPUMonitor) collectAndProcess() {
 		}
 	}
 
+	// Collect detailed CUDA statistics from uprobe monitor
+	var cudaStats map[uint32]*CUDAProcessStats
+	if g.ebpfMon != nil {
+		cudaStats = g.ebpfMon.GetCUDAUprobeStats()
+		logrus.WithField("cuda_stats_count", len(cudaStats)).Debug("[TRACE] CUDA uprobe stats retrieved")
+		// Log individual CUDA stats for debugging
+		for pid, stats := range cudaStats {
+			logrus.WithFields(logrus.Fields{
+				"pid":              pid,
+				"active_alloc_mb":  stats.ActiveAllocBytes / (1024 * 1024),
+				"total_alloc_mb":   stats.TotalAllocBytes / (1024 * 1024),
+				"alloc_count":      stats.AllocCount,
+				"free_count":       stats.FreeCount,
+				"memcpy_h2d_mb":    stats.MemcpyH2DBytes / (1024 * 1024),
+				"memcpy_d2h_mb":    stats.MemcpyD2HBytes / (1024 * 1024),
+				"sync_count":       stats.SyncCount,
+				"sync_duration_ms": stats.TotalSyncDurationNs / 1e6,
+			}).Debug("[TRACE] CUDA process stats")
+		}
+	} else {
+		cudaStats = make(map[uint32]*CUDAProcessStats)
+		logrus.Warn("[TRACE] ebpfMon is nil, using empty CUDA stats")
+	}
+
 	// Update cached metrics
 	g.mu.Lock()
 	g.lastGPUMetrics = gpuMetrics
@@ -252,8 +276,9 @@ func (g *GPUMonitor) collectAndProcess() {
 			"gpu_count":     len(gpuMetrics),
 			"process_count": len(processMetrics),
 			"kernel_count":  len(kernelMetrics),
+			"cuda_count":    len(cudaStats),
 		}).Debug("[TRACE] Calling exporter.UpdateMetrics")
-		g.exporter.UpdateMetrics(gpuMetrics, processMetrics, kernelMetrics)
+		g.exporter.UpdateMetrics(gpuMetrics, processMetrics, kernelMetrics, cudaStats)
 
 		// Update GPU device monitoring status (Phase 1 MVP)
 		if promExporter, ok := g.exporter.(*prometheusExporterImpl); ok {
