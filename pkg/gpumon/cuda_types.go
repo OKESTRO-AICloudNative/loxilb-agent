@@ -153,7 +153,7 @@ type CUDATraceEventHeader struct {
 	PID           uint32
 	TID           uint32
 	DeviceID      uint32
-	ErrorCode     int32  // cudaError_t return value (-1 for N/A)
+	ErrorCode     int32 // cudaError_t return value (-1 for N/A)
 	Flags         uint32
 	CorrelationID uint64 // Links API call → kernel execution
 }
@@ -189,12 +189,12 @@ type MemsetEventData struct {
 
 // KernelLaunchEventData for kernel launch operations
 type KernelLaunchEventData struct {
-	FuncPtr            uint64 // Kernel function pointer
-	GridX, GridY, GridZ uint32 // Grid dimensions
+	FuncPtr                uint64 // Kernel function pointer
+	GridX, GridY, GridZ    uint32 // Grid dimensions
 	BlockX, BlockY, BlockZ uint32 // Block dimensions
-	SharedMem          uint32 // Shared memory size
-	Reserved           uint32
-	Stream             uint64 // CUDA stream
+	SharedMem              uint32 // Shared memory size
+	Reserved               uint32
+	Stream                 uint64 // CUDA stream
 }
 
 // SyncEventData for synchronization operations
@@ -226,13 +226,13 @@ type CUDATraceEvent struct {
 	Header CUDATraceEventHeader
 
 	// Payload - only one of these is valid based on EventType
-	Memory   MemoryEventData
-	Memcpy   MemcpyEventData
-	Memset   MemsetEventData
-	Kernel   KernelLaunchEventData
-	Sync     SyncEventData
-	Device   DeviceEventData
-	Leak     LeakEventData
+	Memory MemoryEventData
+	Memcpy MemcpyEventData
+	Memset MemsetEventData
+	Kernel KernelLaunchEventData
+	Sync   SyncEventData
+	Device DeviceEventData
+	Leak   LeakEventData
 }
 
 // Ring buffer and map size constants (from gpu_trace_events.h)
@@ -262,12 +262,12 @@ type MemAllocInfo struct {
 
 // KernelLaunchInfo links cudaLaunchKernel to GPU kernel execution
 type KernelLaunchInfo struct {
-	FuncPtr     uint64
-	TimestampNs uint64
-	PID         uint32
-	TID         uint32
-	GridX, GridY, GridZ     uint32
-	BlockX, BlockY, BlockZ  uint32
-	SharedMem   uint32
-	Stream      uint64
+	FuncPtr                uint64
+	TimestampNs            uint64
+	PID                    uint32
+	TID                    uint32
+	GridX, GridY, GridZ    uint32
+	BlockX, BlockY, BlockZ uint32
+	SharedMem              uint32
+	Stream                 uint64
 }

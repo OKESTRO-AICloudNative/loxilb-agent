@@ -100,7 +100,7 @@ func findProgramByName(progs *cudaTracePrograms, name string) *ebpf.Program {
 			}
 		}
 		searchPattern := strings.ToLower("trace" + funcName)
-		
+
 		for i := 0; i < progValue.NumField(); i++ {
 			field := progValue.Field(i)
 			fieldName := progType.Field(i).Name
