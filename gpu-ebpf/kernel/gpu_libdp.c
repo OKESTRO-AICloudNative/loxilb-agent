@@ -39,10 +39,12 @@ static const char *cuda_lib_paths[] = {
     "/opt/cuda/lib64/libcudart.so",                  /* Custom install location */
     "/usr/local/cuda-11/lib64/libcudart.so",        /* Version-specific install */
     "/usr/local/cuda-12/lib64/libcudart.so",        /* Version-specific install */
+    "/usr/local/cuda-16/lib64/libcudart.so",        /* Version-specific install */
+    "/usr/local/cuda-12.6/targets/x86_64-linux/lib/libcudart.so",        /* Version-specific install */
 
     /* Container and alternative locations */
     "/usr/local/lib/libcudart.so",                  /* Container installs */
-    "/opt/nvidia/cuda/lib64/libcudart.so",          /* NVIDIA driver bundle */
+    "/opt/nvidia/cuda/lib64/libcudart.so",          /* NVIDIA driver bundle */    
 
     NULL
 };

@@ -117,6 +117,14 @@ subsys:
 	@echo "Using bpftime from: $(BPFTIME_DIR)"
 	cd gpu-ebpf && $(MAKE) ENABLE_GPU_DEVICE=$(ENABLE_GPU_DEVICE)
 
+# Generate eBPF Go bindings using bpf2go
+.PHONY: generate-ebpf
+generate-ebpf: subsys
+	@echo "Generating vmlinux.h for eBPF compilation..."
+	cd gpu-ebpf/programs && $(MAKE) vmlinux.h
+	@echo "Generating eBPF Go bindings with bpf2go..."
+	cd pkg/gpumon && go generate ./cuda_uprobe.go
+
 subsys-clean:
 	cd gpu-ebpf && $(MAKE) clean
 

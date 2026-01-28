@@ -26,7 +26,6 @@ LIBBPF_DIR ?= ../libbpf/src
 USER_TARGETS_LIB := libgpudp.a
 
 # Source files
-BPF_SRC = gpu_mon.c
 LIB_SRC = gpu_libdp.c
 
 # DEPRECATED: Old direct-integration approach (now removed)
@@ -38,9 +37,6 @@ LIB_SRC = gpu_libdp.c
 BPF_OBJ = $(BPF_SRC:.c=.o)
 LIB_OBJ = $(LIB_SRC:.c=.o)
 LIB_CXX_OBJ = # No C++ sources currently
-
-# Skeleton header (generated from BPF object)
-BPF_SKEL = gpu_mon.skel.h
 
 # libbpf library
 OBJECT_LIBBPF = $(LIBBPF_DIR)/libbpf.a
@@ -73,8 +69,8 @@ BPF_CFLAGS = -target bpf \
 	-Wno-compare-distinct-pointer-types \
 	-O2 -g
 
-# Default target (simplified - no ENABLE_GPU_DEVICE conditional)
-all: llvm-check $(OBJECT_LIBBPF) vmlinux.h $(BPF_OBJ) $(BPF_SKEL) $(USER_TARGETS_LIB)
+# Default target - only build userspace library
+all: llvm-check $(OBJECT_LIBBPF) $(USER_TARGETS_LIB)
 
 # Check for required tools
 llvm-check:
@@ -97,40 +93,10 @@ $(OBJECT_LIBBPF):
 	cd $(LIBBPF_DIR) && mkdir -p build && DESTDIR=build $(MAKE) install_headers
 	cd $(LIBBPF_DIR) && DESTDIR=build $(MAKE) install
 
-# Generate vmlinux.h from BTF
-vmlinux.h:
-	@echo "Generating vmlinux.h from BTF..."
-	@if [ -f /sys/kernel/btf/vmlinux ]; then \
-		$(BPFTOOL) btf dump file /sys/kernel/btf/vmlinux format c > $@; \
-	else \
-		echo "Warning: /sys/kernel/btf/vmlinux not found, creating empty vmlinux.h"; \
-		touch $@; \
-	fi
-
-# Compile eBPF program
-$(BPF_OBJ): $(BPF_SRC) gpu_kern_cdefs.h vmlinux.h
-	@echo "Compiling eBPF program: $<"
-	$(CLANG) $(BPF_CFLAGS) -c -o $@ $<
-
-# Compile GPU device eBPF program (if enabled)
-$(BPF_DEVICE_OBJ): $(BPF_DEVICE_SRC) gpu_kern_cdefs.h vmlinux.h
-	@echo "Compiling GPU device eBPF program: $<"
-	$(CLANG) $(BPF_CFLAGS) -c -o $@ $<
-
-# Generate BPF skeleton from object file
-$(BPF_SKEL): $(BPF_OBJ)
-	@echo "Generating BPF skeleton: $@"
-	$(BPFTOOL) gen skeleton $< > $@
-
-# Compile userspace library (depends on skeleton for struct definitions)
-$(LIB_OBJ): %.o: %.c gpu_libdp.h $(BPF_SKEL) $(OBJECT_LIBBPF)
+# Compile userspace library
+$(LIB_OBJ): %.o: %.c gpu_libdp.h $(OBJECT_LIBBPF)
 	@echo "Compiling userspace library: $<"
 	$(CC) $(CFLAGS) -c -o $@ $<
-
-# Compile C++ sources
-$(LIB_CXX_OBJ): %.o: %.cpp gpu_libdp.h $(BPF_SKEL) $(OBJECT_LIBBPF)
-	@echo "Compiling C++ userspace library: $<"
-	$(CXX) $(CXXFLAGS) -c -o $@ $<
 
 # Create static library with libbpf functions included
 $(USER_TARGETS_LIB): $(LIB_OBJ) $(OBJECT_LIBBPF)
@@ -158,14 +124,11 @@ $(USER_TARGETS_LIB): $(LIB_OBJ) $(OBJECT_LIBBPF)
 install: $(USER_TARGETS_LIB) $(BPF_OBJ)
 	@mkdir -p /opt/loxilb/gpu
 	cp $(USER_TARGETS_LIB) /opt/loxilb/gpu/
-	cp $(BPF_OBJ) /opt/loxilb/gpu/
-	cp gpu_kern_cdefs.h /opt/loxilb/gpu/
 	cp gpu_libdp.h /opt/loxilb/gpu/
 
 # Clean build artifacts
 clean:
-	rm -f $(BPF_OBJ) $(BPF_DEVICE_OBJ) $(LIB_OBJ) $(LIB_CXX_OBJ) $(USER_TARGETS_LIB) $(BPF_SKEL)
-	rm -f vmlinux.h
+	rm -f $(LIB_OBJ) $(USER_TARGETS_LIB)
 	rm -f *.ll *~
 
 # Deep clean including libbpf

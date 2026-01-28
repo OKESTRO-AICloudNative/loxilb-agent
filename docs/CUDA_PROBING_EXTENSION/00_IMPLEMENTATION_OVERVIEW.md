@@ -145,12 +145,14 @@ Transform **loxilb-gpu-monitor** from a Phase 0 prototype (single hardcoded kern
 
 ### New Files Required
 
-| File | Purpose | Phase |
-|------|---------|-------|
-| `cuda_runtime_trace.bpf.c` | CPU-side CUDA API uprobes | Phase 1 |
-| `gpu_correlation.c` | API↔Kernel correlation engine | Phase 1 |
-| `gpu_metrics_exporter.c` | Prometheus metrics HTTP server | Phase 2 |
-| `gpu_health_scorer.c` | loxilb health score calculator | Phase 2 |
+| File | Purpose | Phase | Status |
+|------|---------|-------|--------|
+| `cuda_runtime_trace.bpf.c` | CPU-side CUDA API uprobes | Phase 1 | ✅ Created |
+| `cuda_runtime_monitor.c` | Userspace event processor | Phase 1 | ✅ Created |
+| `gpu_trace_events.h` | Unified event structures | Phase 1 | ✅ Created |
+| `gpu_correlation.c` | API↔Kernel correlation engine | Phase 2 | Pending |
+| `gpu_metrics_exporter.c` | Prometheus metrics HTTP server | Phase 3 | Pending |
+| `gpu_health_scorer.c` | loxilb health score calculator | Phase 3 | Pending |
 
 ---
 

@@ -20,8 +20,8 @@
 package gpumon
 
 /*
-#cgo LDFLAGS: -lelf -lz
-// NOTE: Do not add -lbpf here! libbpf.a is statically linked via gpu-ebpf/kernel/libgpu_libdp.a
+#cgo LDFLAGS: ${SRCDIR}/../../gpu-ebpf/kernel/libgpudp.a -lelf -lz
+// libgpudp.a contains embedded libbpf with all BPF functions
 
 #include <stdlib.h>
 #include <stdint.h>

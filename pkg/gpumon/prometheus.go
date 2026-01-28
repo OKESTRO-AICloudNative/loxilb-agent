@@ -81,6 +81,19 @@ type prometheusExporterImpl struct {
 	processKernelCount *prometheus.GaugeVec // Changed to Gauge - we report cumulative values from eBPF
 	processMemcpyBytes *prometheus.GaugeVec // Changed to Gauge - we report cumulative values from eBPF
 
+	// CUDA Uprobe Metrics (detailed CUDA runtime tracing)
+	cudaTotalAllocBytes   *prometheus.GaugeVec
+	cudaTotalFreeBytes    *prometheus.GaugeVec
+	cudaActiveAllocBytes  *prometheus.GaugeVec
+	cudaAllocCount        *prometheus.GaugeVec
+	cudaFreeCount         *prometheus.GaugeVec
+	cudaMemcpyH2DBytes    *prometheus.GaugeVec
+	cudaMemcpyD2HBytes    *prometheus.GaugeVec
+	cudaMemcpyD2DBytes    *prometheus.GaugeVec
+	cudaSyncCount         *prometheus.GaugeVec
+	cudaSyncDurationTotal *prometheus.GaugeVec
+	cudaActiveAllocs      *prometheus.GaugeVec
+
 	// Agent Metrics
 	agentCollectionDuration *prometheus.HistogramVec
 	agentCollectionErrors   *prometheus.CounterVec
@@ -297,6 +310,106 @@ func (e *prometheusExporterImpl) initMetrics() {
 		[]string{"pid", "device_id", "pod_name", "namespace"},
 	)
 
+	// CUDA Uprobe Metrics - detailed runtime API tracing
+	e.cudaTotalAllocBytes = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: ns,
+			Name:      "cuda_total_alloc_bytes",
+			Help:      "Cumulative CUDA memory allocated by process (bytes)",
+		},
+		[]string{"pid", "device_id", "pod_name", "namespace"},
+	)
+
+	e.cudaTotalFreeBytes = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: ns,
+			Name:      "cuda_total_free_bytes",
+			Help:      "Cumulative CUDA memory freed by process (bytes)",
+		},
+		[]string{"pid", "device_id", "pod_name", "namespace"},
+	)
+
+	e.cudaActiveAllocBytes = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: ns,
+			Name:      "cuda_active_alloc_bytes",
+			Help:      "Currently allocated CUDA memory by process (bytes)",
+		},
+		[]string{"pid", "device_id", "pod_name", "namespace"},
+	)
+
+	e.cudaAllocCount = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: ns,
+			Name:      "cuda_alloc_count",
+			Help:      "Number of CUDA memory allocation calls by process",
+		},
+		[]string{"pid", "device_id", "pod_name", "namespace"},
+	)
+
+	e.cudaFreeCount = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: ns,
+			Name:      "cuda_free_count",
+			Help:      "Number of CUDA memory free calls by process",
+		},
+		[]string{"pid", "device_id", "pod_name", "namespace"},
+	)
+
+	e.cudaMemcpyH2DBytes = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: ns,
+			Name:      "cuda_memcpy_h2d_bytes",
+			Help:      "Cumulative bytes copied Host-to-Device by process",
+		},
+		[]string{"pid", "device_id", "pod_name", "namespace"},
+	)
+
+	e.cudaMemcpyD2HBytes = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: ns,
+			Name:      "cuda_memcpy_d2h_bytes",
+			Help:      "Cumulative bytes copied Device-to-Host by process",
+		},
+		[]string{"pid", "device_id", "pod_name", "namespace"},
+	)
+
+	e.cudaMemcpyD2DBytes = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: ns,
+			Name:      "cuda_memcpy_d2d_bytes",
+			Help:      "Cumulative bytes copied Device-to-Device by process",
+		},
+		[]string{"pid", "device_id", "pod_name", "namespace"},
+	)
+
+	e.cudaSyncCount = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: ns,
+			Name:      "cuda_sync_count",
+			Help:      "Number of CUDA synchronization calls by process",
+		},
+		[]string{"pid", "device_id", "pod_name", "namespace"},
+	)
+
+	e.cudaSyncDurationTotal = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: ns,
+			Name:      "cuda_sync_duration_total_ns",
+			Help:      "Total CUDA synchronization duration in nanoseconds by process",
+		},
+		[]string{"pid", "device_id", "pod_name", "namespace"},
+	)
+
+	e.cudaActiveAllocs = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: ns,
+			Name:      "cuda_active_allocations",
+			Help:      "Number of active (not yet freed) CUDA memory allocations by process",
+		},
+		[]string{"pid", "device_id", "pod_name", "namespace"},
+	)
+
 	// Agent Metrics
 	e.agentCollectionDuration = prometheus.NewHistogramVec(
 		prometheus.HistogramOpts{
@@ -380,6 +493,18 @@ func (e *prometheusExporterImpl) initMetrics() {
 		e.processGPUMemory,
 		e.processKernelCount,
 		e.processMemcpyBytes,
+		// CUDA Uprobe metrics
+		e.cudaTotalAllocBytes,
+		e.cudaTotalFreeBytes,
+		e.cudaActiveAllocBytes,
+		e.cudaAllocCount,
+		e.cudaFreeCount,
+		e.cudaMemcpyH2DBytes,
+		e.cudaMemcpyD2HBytes,
+		e.cudaMemcpyD2DBytes,
+		e.cudaSyncCount,
+		e.cudaSyncDurationTotal,
+		e.cudaActiveAllocs,
 		e.agentCollectionDuration,
 		e.agentCollectionErrors,
 		// Phase 1 MVP: GPU device-internal metrics
@@ -454,11 +579,11 @@ func (e *prometheusExporterImpl) Stop() error {
 }
 
 // UpdateMetrics updates all metrics with current data
-func (e *prometheusExporterImpl) UpdateMetrics(gpuMetrics map[int]*GPUMetrics, processMetrics map[uint32]*ProcessMetrics, kernelMetrics []GPUKernelMetric) {
+func (e *prometheusExporterImpl) UpdateMetrics(gpuMetrics map[int]*GPUMetrics, processMetrics map[uint32]*ProcessMetrics, kernelMetrics []GPUKernelMetric, cudaStats map[uint32]*CUDAProcessStats) {
 	start := time.Now()
 
-	log.Printf("[TRACE] Prometheus UpdateMetrics: gpuMetrics=%d, processMetrics=%d, kernelMetrics=%d",
-		len(gpuMetrics), len(processMetrics), len(kernelMetrics))
+	log.Printf("[TRACE] Prometheus UpdateMetrics: gpuMetrics=%d, processMetrics=%d, kernelMetrics=%d, cudaStats=%d",
+		len(gpuMetrics), len(processMetrics), len(kernelMetrics), len(cudaStats))
 
 	// Update GPU device metrics
 	for _, metrics := range gpuMetrics {
@@ -527,6 +652,51 @@ func (e *prometheusExporterImpl) UpdateMetrics(gpuMetrics map[int]*GPUMetrics, p
 		// e.processMemcpyBytes.WithLabelValues(pid, deviceID, podName, namespace).Set(float64(metrics.MemcpyBytes))
 	}
 
+	// Update CUDA uprobe metrics (detailed CUDA runtime tracing)
+	for pid, cudaStat := range cudaStats {
+		pidStr := fmt.Sprintf("%d", pid)
+		deviceID := fmt.Sprintf("%d", cudaStat.DeviceID)
+
+		// Try to get pod/namespace from processMetrics if available
+		podName := "unknown"
+		namespace := "unknown"
+		if pm, exists := processMetrics[pid]; exists {
+			if pm.PodName != "" {
+				podName = pm.PodName
+			}
+			if pm.Namespace != "" {
+				namespace = pm.Namespace
+			}
+		}
+
+		// Track this PID as active
+		pidKey := fmt.Sprintf("%s_%s", pidStr, deviceID)
+		currentPIDs[pidKey] = true
+
+		log.Printf("[TRACE] Prometheus: Setting CUDA metrics PID=%s, device=%s, active=%dMB, allocs=%d, frees=%d, sync=%d",
+			pidStr, deviceID, cudaStat.ActiveAllocBytes/(1024*1024), cudaStat.AllocCount, cudaStat.FreeCount, cudaStat.SyncCount)
+
+		// Set all CUDA-specific metrics
+		e.cudaTotalAllocBytes.WithLabelValues(pidStr, deviceID, podName, namespace).Set(float64(cudaStat.TotalAllocBytes))
+		e.cudaTotalFreeBytes.WithLabelValues(pidStr, deviceID, podName, namespace).Set(float64(cudaStat.TotalFreeBytes))
+		e.cudaActiveAllocBytes.WithLabelValues(pidStr, deviceID, podName, namespace).Set(float64(cudaStat.ActiveAllocBytes))
+		e.cudaAllocCount.WithLabelValues(pidStr, deviceID, podName, namespace).Set(float64(cudaStat.AllocCount))
+		e.cudaFreeCount.WithLabelValues(pidStr, deviceID, podName, namespace).Set(float64(cudaStat.FreeCount))
+		e.cudaMemcpyH2DBytes.WithLabelValues(pidStr, deviceID, podName, namespace).Set(float64(cudaStat.MemcpyH2DBytes))
+		e.cudaMemcpyD2HBytes.WithLabelValues(pidStr, deviceID, podName, namespace).Set(float64(cudaStat.MemcpyD2HBytes))
+		e.cudaMemcpyD2DBytes.WithLabelValues(pidStr, deviceID, podName, namespace).Set(float64(cudaStat.MemcpyD2DBytes))
+		e.cudaSyncCount.WithLabelValues(pidStr, deviceID, podName, namespace).Set(float64(cudaStat.SyncCount))
+		e.cudaSyncDurationTotal.WithLabelValues(pidStr, deviceID, podName, namespace).Set(float64(cudaStat.TotalSyncDurationNs))
+
+		// Count active allocations (we'll need to get this from the monitor)
+		// For now, we can estimate: allocCount - freeCount
+		activeAllocCount := int64(cudaStat.AllocCount) - int64(cudaStat.FreeCount)
+		if activeAllocCount < 0 {
+			activeAllocCount = 0
+		}
+		e.cudaActiveAllocs.WithLabelValues(pidStr, deviceID, podName, namespace).Set(float64(activeAllocCount))
+	}
+
 	// CRITICAL: Delete metrics for PIDs that are no longer active (instant cleanup)
 	e.pidsMu.Lock()
 	for oldPidKey := range e.activePIDs {
@@ -544,6 +714,19 @@ func (e *prometheusExporterImpl) UpdateMetrics(gpuMetrics map[int]*GPUMetrics, p
 				// Try common pod/namespace combinations in case they were set
 				e.processGPUMemory.DeleteLabelValues(pid, deviceID, "", "")
 				e.processKernelCount.DeleteLabelValues(pid, deviceID, "", "")
+
+				// Delete CUDA uprobe metrics
+				e.cudaTotalAllocBytes.DeleteLabelValues(pid, deviceID, "unknown", "unknown")
+				e.cudaTotalFreeBytes.DeleteLabelValues(pid, deviceID, "unknown", "unknown")
+				e.cudaActiveAllocBytes.DeleteLabelValues(pid, deviceID, "unknown", "unknown")
+				e.cudaAllocCount.DeleteLabelValues(pid, deviceID, "unknown", "unknown")
+				e.cudaFreeCount.DeleteLabelValues(pid, deviceID, "unknown", "unknown")
+				e.cudaMemcpyH2DBytes.DeleteLabelValues(pid, deviceID, "unknown", "unknown")
+				e.cudaMemcpyD2HBytes.DeleteLabelValues(pid, deviceID, "unknown", "unknown")
+				e.cudaMemcpyD2DBytes.DeleteLabelValues(pid, deviceID, "unknown", "unknown")
+				e.cudaSyncCount.DeleteLabelValues(pid, deviceID, "unknown", "unknown")
+				e.cudaSyncDurationTotal.DeleteLabelValues(pid, deviceID, "unknown", "unknown")
+				e.cudaActiveAllocs.DeleteLabelValues(pid, deviceID, "unknown", "unknown")
 			}
 		}
 	}

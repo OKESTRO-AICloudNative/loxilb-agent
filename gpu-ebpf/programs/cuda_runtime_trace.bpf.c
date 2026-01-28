@@ -1,0 +1,1185 @@
+/*
+ * cuda_runtime_trace.bpf.c: CPU-Side CUDA Runtime API Tracing
+ * Copyright (c) 2024-2025 LoxiLB Authors
+ *
+ * SPDX-License-Identifier: (GPL-2.0 OR BSD-2-Clause)
+ *
+ * Phase 1: Production-grade CUDA Runtime API monitoring
+ *
+ * This eBPF program uses uprobes on libcudart.so to trace:
+ * - Memory operations: cudaMalloc, cudaFree, cudaMallocAsync, etc.
+ * - Transfer operations: cudaMemcpy, cudaMemcpyAsync, cudaMemset, etc.
+ * - Kernel launches: cudaLaunchKernel
+ * - Synchronization: cudaDeviceSynchronize, cudaStreamSynchronize, etc.
+ */
+
+#include "vmlinux.h"
+#include <bpf/bpf_helpers.h>
+#include <bpf/bpf_tracing.h>
+#include <bpf/bpf_core_read.h>
+
+#include "gpu_trace_events.h"
+
+/* ============================================================
+ * Compilation Configuration
+ * ============================================================ */
+/* Minimum allocation size to track (bytes) */
+const volatile u64 min_alloc_size = 0;
+
+/* ============================================================
+ * BPF Maps
+ * ============================================================ */
+
+/* Ring buffer for streaming events to userspace */
+struct {
+    __uint(type, BPF_MAP_TYPE_RINGBUF);
+    __uint(max_entries, GPU_TRACE_RINGBUF_SIZE);
+} events SEC(".maps");
+
+/* Active memory allocations (for leak detection)
+ * Key: ptr address, Value: mem_alloc_info */
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __uint(max_entries, GPU_TRACE_MAX_ALLOCS);
+    __type(key, u64);
+    __type(value, struct mem_alloc_info);
+} mem_alloc_map SEC(".maps");
+
+/* Pending malloc operations (entry → exit correlation)
+ * Key: tid, Value: malloc context */
+struct malloc_pending_ctx {
+    u64 size;
+    u64 timestamp_ns;
+    u32 pid;
+    u32 tid;
+    u8  is_async;
+    u8  is_host;
+    u8  reserved[2];
+    u64 stream;
+};
+
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __uint(max_entries, GPU_TRACE_MAX_PENDING);
+    __type(key, u64);
+    __type(value, struct malloc_pending_ctx);
+} malloc_pending SEC(".maps");
+
+/* Pending memcpy operations */
+struct memcpy_pending_ctx {
+    u64 dst;
+    u64 src;
+    u64 count;
+    u32 kind;
+    u32 reserved;
+    u64 stream;
+    u64 timestamp_ns;
+    u32 pid;
+    u32 tid;
+    u8  is_async;
+    u8  reserved2[3];
+};
+
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __uint(max_entries, GPU_TRACE_MAX_PENDING);
+    __type(key, u64);
+    __type(value, struct memcpy_pending_ctx);
+} memcpy_pending SEC(".maps");
+
+/* Pending memset operations */
+struct memset_pending_ctx {
+    u64 devPtr;
+    u32 value;
+    u32 reserved;
+    u64 count;
+    u64 stream;
+    u64 timestamp_ns;
+    u32 pid;
+    u32 tid;
+    u8  is_async;
+    u8  reserved2[3];
+};
+
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __uint(max_entries, GPU_TRACE_MAX_PENDING);
+    __type(key, u64);
+    __type(value, struct memset_pending_ctx);
+} memset_pending SEC(".maps");
+
+/* Pending sync operations */
+struct sync_pending_ctx {
+    u64 timestamp_ns;
+    u64 stream;
+    u64 event;
+    u32 pid;
+    u32 tid;
+};
+
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __uint(max_entries, GPU_TRACE_MAX_PENDING);
+    __type(key, u64);
+    __type(value, struct sync_pending_ctx);
+} sync_pending SEC(".maps");
+
+/* Kernel launch correlation (for Phase 2 GPU-side linking)
+ * Key: correlation_id, Value: kernel_launch_info */
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __uint(max_entries, GPU_TRACE_MAX_CORRELATIONS);
+    __type(key, u64);
+    __type(value, struct kernel_launch_info);
+} correlation_map SEC(".maps");
+
+/* Per-thread current device ID (Multi-GPU support)
+ * Key: tid, Value: device_id */
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __uint(max_entries, GPU_TRACE_MAX_PENDING);
+    __type(key, u32);
+    __type(value, u32);
+} device_context_map SEC(".maps");
+
+/* Statistics counters (per-CPU for performance) */
+struct trace_stats {
+    u64 events_total;
+    u64 events_dropped;
+    u64 malloc_count;
+    u64 free_count;
+    u64 memcpy_count;
+    u64 kernel_launch_count;
+    u64 sync_count;
+};
+
+struct {
+    __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
+    __uint(max_entries, 1);
+    __type(key, u32);
+    __type(value, struct trace_stats);
+} stats SEC(".maps");
+
+/* ============================================================
+ * Helper Functions
+ * ============================================================ */
+
+/* Get current device ID for a thread */
+static __always_inline u32 get_current_device(u32 tid)
+{
+    u32 *device = bpf_map_lookup_elem(&device_context_map, &tid);
+    return device ? *device : 0; /* Default device 0 */
+}
+
+/* Generate correlation ID from PID and timestamp */
+static __always_inline u64 generate_correlation_id(u32 pid, u64 timestamp_ns)
+{
+    return ((u64)pid << 32) | (timestamp_ns & 0xFFFFFFFF);
+}
+
+/* ============================================================
+ * Memory Operations: cudaMalloc / cudaFree
+ * ============================================================ */
+
+/*
+ * cudaError_t cudaMalloc(void **devPtr, size_t size)
+ *
+ * Entry probe: Capture size and timestamp
+ * Exit probe: Read allocated pointer and track allocation
+ */
+SEC("uprobe/cudaMalloc")
+int trace_cuda_malloc_entry(struct pt_regs *ctx)
+{
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    u32 pid = pid_tgid >> 32;
+    u32 tid = pid_tgid & 0xFFFFFFFF;
+
+    /* Get size parameter (2nd argument) */
+    u64 size = (u64)PT_REGS_PARM2(ctx);
+
+    /* Filter small allocations if configured */
+    if (min_alloc_size > 0 && size < min_alloc_size)
+        return 0;
+
+    struct malloc_pending_ctx mctx = {};
+    mctx.size = size;
+    mctx.timestamp_ns = bpf_ktime_get_ns();
+    mctx.pid = pid;
+    mctx.tid = tid;
+    mctx.is_async = 0;
+    mctx.is_host = 0;
+    mctx.stream = 0;
+
+    bpf_map_update_elem(&malloc_pending, &pid_tgid, &mctx, BPF_ANY);
+    return 0;
+}
+
+SEC("uretprobe/cudaMalloc")
+int trace_cuda_malloc_exit(struct pt_regs *ctx)
+{
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    struct malloc_pending_ctx *mctx = bpf_map_lookup_elem(&malloc_pending, &pid_tgid);
+
+    if (!mctx)
+        return 0;
+
+    /* Get return value (cudaError_t) */
+    int ret = (int)PT_REGS_RC(ctx);
+    u64 now = bpf_ktime_get_ns();
+
+    /* Read devPtr from first parameter (passed by reference) */
+    void *devPtr_addr;
+    u64 devPtr = 0;
+
+    /* Note: In uretprobe, we need to read from saved registers or use
+     * bpf_get_func_arg if available. For simplicity, we use a workaround
+     * by reading the value that should have been written */
+
+    /* For cudaMalloc, on success (ret == 0), the pointer is valid */
+    if (ret == 0) {
+        /* Track allocation in mem_alloc_map */
+        struct mem_alloc_info info = {};
+        info.size = mctx->size;
+        info.timestamp = mctx->timestamp_ns;
+        info.pid = mctx->pid;
+        info.tid = mctx->tid;
+        info.correlation_id = generate_correlation_id(mctx->pid, mctx->timestamp_ns);
+        info.device_id = get_current_device(mctx->tid);
+        info.is_async = 0;
+        info.is_host = 0;
+
+        /* Note: We can't easily get devPtr in uretprobe.
+         * For production, consider using bpf_get_func_arg or
+         * reading from saved context. For now, we emit event
+         * without tracking in map (userspace will correlate) */
+
+        /* Emit event to ring buffer */
+        struct gpu_trace_event *evt = bpf_ringbuf_reserve(&events, sizeof(*evt), 0);
+        if (evt) {
+            evt->timestamp_ns = now;
+            evt->event_type = GPU_EVENT_MALLOC;
+            evt->pid = mctx->pid;
+            evt->tid = mctx->tid;
+            evt->device_id = info.device_id;
+            evt->error_code = ret;
+            evt->correlation_id = info.correlation_id;
+            evt->flags = 0;
+            evt->data.memory.ptr = 0; /* To be filled by userspace via /proc */
+            evt->data.memory.size = mctx->size;
+            evt->data.memory.stream = 0;
+            evt->data.memory.duration_ns = now - mctx->timestamp_ns;
+
+            bpf_ringbuf_submit(evt, 0);
+        }
+
+        /* Update statistics */
+        u32 key = 0;
+        struct trace_stats *s = bpf_map_lookup_elem(&stats, &key);
+        if (s) {
+            __sync_fetch_and_add(&s->malloc_count, 1);
+            __sync_fetch_and_add(&s->events_total, 1);
+        }
+    }
+
+    bpf_map_delete_elem(&malloc_pending, &pid_tgid);
+    return 0;
+}
+
+/*
+ * cudaError_t cudaFree(void *devPtr)
+ *
+ * Entry probe only: Track deallocation to match with alloc
+ */
+SEC("uprobe/cudaFree")
+int trace_cuda_free_entry(struct pt_regs *ctx)
+{
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    u32 pid = pid_tgid >> 32;
+    u32 tid = pid_tgid & 0xFFFFFFFF;
+
+    /* Get devPtr parameter */
+    u64 devPtr = (u64)PT_REGS_PARM1(ctx);
+
+    if (devPtr == 0)
+        return 0;
+
+    u64 now = bpf_ktime_get_ns();
+
+    /* Look up allocation info */
+    struct mem_alloc_info *info = bpf_map_lookup_elem(&mem_alloc_map, &devPtr);
+    u64 size = info ? info->size : 0;
+    u64 correlation_id = info ? info->correlation_id : 0;
+
+    /* Remove from allocation map */
+    bpf_map_delete_elem(&mem_alloc_map, &devPtr);
+
+    /* Emit event */
+    struct gpu_trace_event *evt = bpf_ringbuf_reserve(&events, sizeof(*evt), 0);
+    if (evt) {
+        evt->timestamp_ns = now;
+        evt->event_type = GPU_EVENT_FREE;
+        evt->pid = pid;
+        evt->tid = tid;
+        evt->device_id = get_current_device(tid);
+        evt->error_code = -1; /* Unknown until exit */
+        evt->correlation_id = correlation_id;
+        evt->flags = 0;
+        evt->data.memory.ptr = devPtr;
+        evt->data.memory.size = size;
+        evt->data.memory.stream = 0;
+        evt->data.memory.duration_ns = 0;
+
+        bpf_ringbuf_submit(evt, 0);
+    }
+
+    /* Update statistics */
+    u32 key = 0;
+    struct trace_stats *s = bpf_map_lookup_elem(&stats, &key);
+    if (s) {
+        __sync_fetch_and_add(&s->free_count, 1);
+        __sync_fetch_and_add(&s->events_total, 1);
+    }
+
+    return 0;
+}
+
+/* ============================================================
+ * Async Memory Operations: cudaMallocAsync / cudaFreeAsync
+ * ============================================================ */
+
+/*
+ * cudaError_t cudaMallocAsync(void **devPtr, size_t size, cudaStream_t stream)
+ */
+SEC("uprobe/cudaMallocAsync")
+int trace_cuda_malloc_async_entry(struct pt_regs *ctx)
+{
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    u32 pid = pid_tgid >> 32;
+    u32 tid = pid_tgid & 0xFFFFFFFF;
+
+    u64 size = (u64)PT_REGS_PARM2(ctx);
+    u64 stream = (u64)PT_REGS_PARM3(ctx);
+
+    if (min_alloc_size > 0 && size < min_alloc_size)
+        return 0;
+
+    struct malloc_pending_ctx mctx = {};
+    mctx.size = size;
+    mctx.timestamp_ns = bpf_ktime_get_ns();
+    mctx.pid = pid;
+    mctx.tid = tid;
+    mctx.is_async = 1;
+    mctx.is_host = 0;
+    mctx.stream = stream;
+
+    bpf_map_update_elem(&malloc_pending, &pid_tgid, &mctx, BPF_ANY);
+    return 0;
+}
+
+SEC("uretprobe/cudaMallocAsync")
+int trace_cuda_malloc_async_exit(struct pt_regs *ctx)
+{
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    struct malloc_pending_ctx *mctx = bpf_map_lookup_elem(&malloc_pending, &pid_tgid);
+
+    if (!mctx)
+        return 0;
+
+    int ret = (int)PT_REGS_RC(ctx);
+    u64 now = bpf_ktime_get_ns();
+
+    if (ret == 0) {
+        struct gpu_trace_event *evt = bpf_ringbuf_reserve(&events, sizeof(*evt), 0);
+        if (evt) {
+            evt->timestamp_ns = now;
+            evt->event_type = GPU_EVENT_MALLOC_ASYNC;
+            evt->pid = mctx->pid;
+            evt->tid = mctx->tid;
+            evt->device_id = get_current_device(mctx->tid);
+            evt->error_code = ret;
+            evt->correlation_id = generate_correlation_id(mctx->pid, mctx->timestamp_ns);
+            evt->flags = 0;
+            evt->data.memory.ptr = 0;
+            evt->data.memory.size = mctx->size;
+            evt->data.memory.stream = mctx->stream;
+            evt->data.memory.duration_ns = now - mctx->timestamp_ns;
+
+            bpf_ringbuf_submit(evt, 0);
+        }
+    }
+
+    bpf_map_delete_elem(&malloc_pending, &pid_tgid);
+    return 0;
+}
+
+/*
+ * cudaError_t cudaFreeAsync(void *devPtr, cudaStream_t stream)
+ */
+SEC("uprobe/cudaFreeAsync")
+int trace_cuda_free_async_entry(struct pt_regs *ctx)
+{
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    u32 pid = pid_tgid >> 32;
+    u32 tid = pid_tgid & 0xFFFFFFFF;
+
+    u64 devPtr = (u64)PT_REGS_PARM1(ctx);
+    u64 stream = (u64)PT_REGS_PARM2(ctx);
+
+    if (devPtr == 0)
+        return 0;
+
+    u64 now = bpf_ktime_get_ns();
+
+    struct mem_alloc_info *info = bpf_map_lookup_elem(&mem_alloc_map, &devPtr);
+    u64 size = info ? info->size : 0;
+    u64 correlation_id = info ? info->correlation_id : 0;
+
+    bpf_map_delete_elem(&mem_alloc_map, &devPtr);
+
+    struct gpu_trace_event *evt = bpf_ringbuf_reserve(&events, sizeof(*evt), 0);
+    if (evt) {
+        evt->timestamp_ns = now;
+        evt->event_type = GPU_EVENT_FREE_ASYNC;
+        evt->pid = pid;
+        evt->tid = tid;
+        evt->device_id = get_current_device(tid);
+        evt->error_code = -1;
+        evt->correlation_id = correlation_id;
+        evt->flags = 0;
+        evt->data.memory.ptr = devPtr;
+        evt->data.memory.size = size;
+        evt->data.memory.stream = stream;
+        evt->data.memory.duration_ns = 0;
+
+        bpf_ringbuf_submit(evt, 0);
+    }
+
+    return 0;
+}
+
+/* ============================================================
+ * Host Memory Operations: cudaMallocHost / cudaFreeHost
+ * ============================================================ */
+
+SEC("uprobe/cudaMallocHost")
+int trace_cuda_malloc_host_entry(struct pt_regs *ctx)
+{
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    u32 pid = pid_tgid >> 32;
+    u32 tid = pid_tgid & 0xFFFFFFFF;
+
+    u64 size = (u64)PT_REGS_PARM2(ctx);
+
+    struct malloc_pending_ctx mctx = {};
+    mctx.size = size;
+    mctx.timestamp_ns = bpf_ktime_get_ns();
+    mctx.pid = pid;
+    mctx.tid = tid;
+    mctx.is_async = 0;
+    mctx.is_host = 1;
+    mctx.stream = 0;
+
+    bpf_map_update_elem(&malloc_pending, &pid_tgid, &mctx, BPF_ANY);
+    return 0;
+}
+
+SEC("uretprobe/cudaMallocHost")
+int trace_cuda_malloc_host_exit(struct pt_regs *ctx)
+{
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    struct malloc_pending_ctx *mctx = bpf_map_lookup_elem(&malloc_pending, &pid_tgid);
+
+    if (!mctx)
+        return 0;
+
+    int ret = (int)PT_REGS_RC(ctx);
+    u64 now = bpf_ktime_get_ns();
+
+    if (ret == 0) {
+        struct gpu_trace_event *evt = bpf_ringbuf_reserve(&events, sizeof(*evt), 0);
+        if (evt) {
+            evt->timestamp_ns = now;
+            evt->event_type = GPU_EVENT_MALLOC_HOST;
+            evt->pid = mctx->pid;
+            evt->tid = mctx->tid;
+            evt->device_id = get_current_device(mctx->tid);
+            evt->error_code = ret;
+            evt->correlation_id = generate_correlation_id(mctx->pid, mctx->timestamp_ns);
+            evt->flags = 0;
+            evt->data.memory.ptr = 0;
+            evt->data.memory.size = mctx->size;
+            evt->data.memory.stream = 0;
+            evt->data.memory.duration_ns = now - mctx->timestamp_ns;
+
+            bpf_ringbuf_submit(evt, 0);
+        }
+    }
+
+    bpf_map_delete_elem(&malloc_pending, &pid_tgid);
+    return 0;
+}
+
+SEC("uprobe/cudaFreeHost")
+int trace_cuda_free_host_entry(struct pt_regs *ctx)
+{
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    u32 pid = pid_tgid >> 32;
+    u32 tid = pid_tgid & 0xFFFFFFFF;
+
+    u64 ptr = (u64)PT_REGS_PARM1(ctx);
+    u64 now = bpf_ktime_get_ns();
+
+    if (ptr == 0)
+        return 0;
+
+    struct gpu_trace_event *evt = bpf_ringbuf_reserve(&events, sizeof(*evt), 0);
+    if (evt) {
+        evt->timestamp_ns = now;
+        evt->event_type = GPU_EVENT_FREE_HOST;
+        evt->pid = pid;
+        evt->tid = tid;
+        evt->device_id = get_current_device(tid);
+        evt->error_code = -1;
+        evt->correlation_id = 0;
+        evt->flags = 0;
+        evt->data.memory.ptr = ptr;
+        evt->data.memory.size = 0;
+        evt->data.memory.stream = 0;
+        evt->data.memory.duration_ns = 0;
+
+        bpf_ringbuf_submit(evt, 0);
+    }
+
+    return 0;
+}
+
+/* ============================================================
+ * Transfer Operations: cudaMemcpy / cudaMemcpyAsync
+ * ============================================================ */
+
+/*
+ * cudaError_t cudaMemcpy(void *dst, const void *src, size_t count,
+ *                        cudaMemcpyKind kind)
+ */
+SEC("uprobe/cudaMemcpy")
+int trace_cuda_memcpy_entry(struct pt_regs *ctx)
+{
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    u32 pid = pid_tgid >> 32;
+    u32 tid = pid_tgid & 0xFFFFFFFF;
+
+    struct memcpy_pending_ctx mctx = {};
+    mctx.dst = (u64)PT_REGS_PARM1(ctx);
+    mctx.src = (u64)PT_REGS_PARM2(ctx);
+    mctx.count = (u64)PT_REGS_PARM3(ctx);
+    mctx.kind = (u32)PT_REGS_PARM4(ctx);
+    mctx.stream = 0;
+    mctx.timestamp_ns = bpf_ktime_get_ns();
+    mctx.pid = pid;
+    mctx.tid = tid;
+    mctx.is_async = 0;
+
+    bpf_map_update_elem(&memcpy_pending, &pid_tgid, &mctx, BPF_ANY);
+    return 0;
+}
+
+SEC("uretprobe/cudaMemcpy")
+int trace_cuda_memcpy_exit(struct pt_regs *ctx)
+{
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    struct memcpy_pending_ctx *mctx = bpf_map_lookup_elem(&memcpy_pending, &pid_tgid);
+
+    if (!mctx)
+        return 0;
+
+    int ret = (int)PT_REGS_RC(ctx);
+    u64 now = bpf_ktime_get_ns();
+    u64 duration_ns = now - mctx->timestamp_ns;
+
+    struct gpu_trace_event *evt = bpf_ringbuf_reserve(&events, sizeof(*evt), 0);
+    if (evt) {
+        evt->timestamp_ns = now;
+        evt->event_type = GPU_EVENT_MEMCPY;
+        evt->pid = mctx->pid;
+        evt->tid = mctx->tid;
+        evt->device_id = get_current_device(mctx->tid);
+        evt->error_code = ret;
+        evt->correlation_id = generate_correlation_id(mctx->pid, mctx->timestamp_ns);
+        evt->flags = 0;
+        evt->data.memcpy.dst = mctx->dst;
+        evt->data.memcpy.src = mctx->src;
+        evt->data.memcpy.count = mctx->count;
+        evt->data.memcpy.kind = mctx->kind;
+        evt->data.memcpy.stream = 0;
+        evt->data.memcpy.duration_ns = duration_ns;
+
+        bpf_ringbuf_submit(evt, 0);
+    }
+
+    /* Update statistics */
+    u32 key = 0;
+    struct trace_stats *s = bpf_map_lookup_elem(&stats, &key);
+    if (s) {
+        __sync_fetch_and_add(&s->memcpy_count, 1);
+        __sync_fetch_and_add(&s->events_total, 1);
+    }
+
+    bpf_map_delete_elem(&memcpy_pending, &pid_tgid);
+    return 0;
+}
+
+/*
+ * cudaError_t cudaMemcpyAsync(void *dst, const void *src, size_t count,
+ *                             cudaMemcpyKind kind, cudaStream_t stream)
+ */
+SEC("uprobe/cudaMemcpyAsync")
+int trace_cuda_memcpy_async_entry(struct pt_regs *ctx)
+{
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    u32 pid = pid_tgid >> 32;
+    u32 tid = pid_tgid & 0xFFFFFFFF;
+
+    struct memcpy_pending_ctx mctx = {};
+    mctx.dst = (u64)PT_REGS_PARM1(ctx);
+    mctx.src = (u64)PT_REGS_PARM2(ctx);
+    mctx.count = (u64)PT_REGS_PARM3(ctx);
+    mctx.kind = (u32)PT_REGS_PARM4(ctx);
+    mctx.stream = (u64)PT_REGS_PARM5(ctx);
+    mctx.timestamp_ns = bpf_ktime_get_ns();
+    mctx.pid = pid;
+    mctx.tid = tid;
+    mctx.is_async = 1;
+
+    bpf_map_update_elem(&memcpy_pending, &pid_tgid, &mctx, BPF_ANY);
+    return 0;
+}
+
+SEC("uretprobe/cudaMemcpyAsync")
+int trace_cuda_memcpy_async_exit(struct pt_regs *ctx)
+{
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    struct memcpy_pending_ctx *mctx = bpf_map_lookup_elem(&memcpy_pending, &pid_tgid);
+
+    if (!mctx)
+        return 0;
+
+    int ret = (int)PT_REGS_RC(ctx);
+    u64 now = bpf_ktime_get_ns();
+    u64 duration_ns = now - mctx->timestamp_ns;
+
+    struct gpu_trace_event *evt = bpf_ringbuf_reserve(&events, sizeof(*evt), 0);
+    if (evt) {
+        evt->timestamp_ns = now;
+        evt->event_type = GPU_EVENT_MEMCPY_ASYNC;
+        evt->pid = mctx->pid;
+        evt->tid = mctx->tid;
+        evt->device_id = get_current_device(mctx->tid);
+        evt->error_code = ret;
+        evt->correlation_id = generate_correlation_id(mctx->pid, mctx->timestamp_ns);
+        evt->flags = 0;
+        evt->data.memcpy.dst = mctx->dst;
+        evt->data.memcpy.src = mctx->src;
+        evt->data.memcpy.count = mctx->count;
+        evt->data.memcpy.kind = mctx->kind;
+        evt->data.memcpy.stream = mctx->stream;
+        evt->data.memcpy.duration_ns = duration_ns;
+
+        bpf_ringbuf_submit(evt, 0);
+    }
+
+    bpf_map_delete_elem(&memcpy_pending, &pid_tgid);
+    return 0;
+}
+
+/* ============================================================
+ * Memset Operations: cudaMemset / cudaMemsetAsync
+ * ============================================================ */
+
+/*
+ * cudaError_t cudaMemset(void *devPtr, int value, size_t count)
+ */
+SEC("uprobe/cudaMemset")
+int trace_cuda_memset_entry(struct pt_regs *ctx)
+{
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    u32 pid = pid_tgid >> 32;
+    u32 tid = pid_tgid & 0xFFFFFFFF;
+
+    struct memset_pending_ctx mctx = {};
+    mctx.devPtr = (u64)PT_REGS_PARM1(ctx);
+    mctx.value = (u32)PT_REGS_PARM2(ctx);
+    mctx.count = (u64)PT_REGS_PARM3(ctx);
+    mctx.stream = 0;
+    mctx.timestamp_ns = bpf_ktime_get_ns();
+    mctx.pid = pid;
+    mctx.tid = tid;
+    mctx.is_async = 0;
+
+    bpf_map_update_elem(&memset_pending, &pid_tgid, &mctx, BPF_ANY);
+    return 0;
+}
+
+SEC("uretprobe/cudaMemset")
+int trace_cuda_memset_exit(struct pt_regs *ctx)
+{
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    struct memset_pending_ctx *mctx = bpf_map_lookup_elem(&memset_pending, &pid_tgid);
+
+    if (!mctx)
+        return 0;
+
+    int ret = (int)PT_REGS_RC(ctx);
+    u64 now = bpf_ktime_get_ns();
+    u64 duration_ns = now - mctx->timestamp_ns;
+
+    struct gpu_trace_event *evt = bpf_ringbuf_reserve(&events, sizeof(*evt), 0);
+    if (evt) {
+        evt->timestamp_ns = now;
+        evt->event_type = GPU_EVENT_MEMSET;
+        evt->pid = mctx->pid;
+        evt->tid = mctx->tid;
+        evt->device_id = get_current_device(mctx->tid);
+        evt->error_code = ret;
+        evt->correlation_id = generate_correlation_id(mctx->pid, mctx->timestamp_ns);
+        evt->flags = 0;
+        evt->data.memset.devPtr = mctx->devPtr;
+        evt->data.memset.value = mctx->value;
+        evt->data.memset.count = mctx->count;
+        evt->data.memset.stream = 0;
+        evt->data.memset.duration_ns = duration_ns;
+
+        bpf_ringbuf_submit(evt, 0);
+    }
+
+    bpf_map_delete_elem(&memset_pending, &pid_tgid);
+    return 0;
+}
+
+/*
+ * cudaError_t cudaMemsetAsync(void *devPtr, int value, size_t count,
+ *                             cudaStream_t stream)
+ */
+SEC("uprobe/cudaMemsetAsync")
+int trace_cuda_memset_async_entry(struct pt_regs *ctx)
+{
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    u32 pid = pid_tgid >> 32;
+    u32 tid = pid_tgid & 0xFFFFFFFF;
+
+    struct memset_pending_ctx mctx = {};
+    mctx.devPtr = (u64)PT_REGS_PARM1(ctx);
+    mctx.value = (u32)PT_REGS_PARM2(ctx);
+    mctx.count = (u64)PT_REGS_PARM3(ctx);
+    mctx.stream = (u64)PT_REGS_PARM4(ctx);
+    mctx.timestamp_ns = bpf_ktime_get_ns();
+    mctx.pid = pid;
+    mctx.tid = tid;
+    mctx.is_async = 1;
+
+    bpf_map_update_elem(&memset_pending, &pid_tgid, &mctx, BPF_ANY);
+    return 0;
+}
+
+SEC("uretprobe/cudaMemsetAsync")
+int trace_cuda_memset_async_exit(struct pt_regs *ctx)
+{
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    struct memset_pending_ctx *mctx = bpf_map_lookup_elem(&memset_pending, &pid_tgid);
+
+    if (!mctx)
+        return 0;
+
+    int ret = (int)PT_REGS_RC(ctx);
+    u64 now = bpf_ktime_get_ns();
+    u64 duration_ns = now - mctx->timestamp_ns;
+
+    struct gpu_trace_event *evt = bpf_ringbuf_reserve(&events, sizeof(*evt), 0);
+    if (evt) {
+        evt->timestamp_ns = now;
+        evt->event_type = GPU_EVENT_MEMSET_ASYNC;
+        evt->pid = mctx->pid;
+        evt->tid = mctx->tid;
+        evt->device_id = get_current_device(mctx->tid);
+        evt->error_code = ret;
+        evt->correlation_id = generate_correlation_id(mctx->pid, mctx->timestamp_ns);
+        evt->flags = 0;
+        evt->data.memset.devPtr = mctx->devPtr;
+        evt->data.memset.value = mctx->value;
+        evt->data.memset.count = mctx->count;
+        evt->data.memset.stream = mctx->stream;
+        evt->data.memset.duration_ns = duration_ns;
+
+        bpf_ringbuf_submit(evt, 0);
+    }
+
+    bpf_map_delete_elem(&memset_pending, &pid_tgid);
+    return 0;
+}
+
+/* ============================================================
+ * Kernel Launch: cudaLaunchKernel
+ * ============================================================ */
+
+/*
+ * cudaError_t cudaLaunchKernel(const void *func, dim3 gridDim, dim3 blockDim,
+ *                              void **args, size_t sharedMem, cudaStream_t stream)
+ *
+ * Note: dim3 is passed by value as 3 u32s on x86_64
+ */
+SEC("uprobe/cudaLaunchKernel")
+int trace_cuda_launch_kernel_entry(struct pt_regs *ctx)
+{
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    u32 pid = pid_tgid >> 32;
+    u32 tid = pid_tgid & 0xFFFFFFFF;
+    u64 timestamp_ns = bpf_ktime_get_ns();
+
+    /* Get kernel function pointer */
+    u64 func_ptr = (u64)PT_REGS_PARM1(ctx);
+
+    /* Generate unique correlation ID */
+    u64 correlation_id = generate_correlation_id(pid, timestamp_ns);
+
+    /* Store correlation for Phase 2 GPU-side lookup */
+    struct kernel_launch_info info = {};
+    info.func_ptr = func_ptr;
+    info.timestamp_ns = timestamp_ns;
+    info.pid = pid;
+    info.tid = tid;
+    /* Note: Reading dim3 structs from registers is complex on different ABIs
+     * For now, we leave grid/block dims as 0 and let userspace correlate */
+    info.grid_x = info.grid_y = info.grid_z = 0;
+    info.block_x = info.block_y = info.block_z = 0;
+    info.shared_mem = 0;
+    info.stream = 0;
+
+    bpf_map_update_elem(&correlation_map, &correlation_id, &info, BPF_ANY);
+
+    /* Emit launch event */
+    struct gpu_trace_event *evt = bpf_ringbuf_reserve(&events, sizeof(*evt), 0);
+    if (evt) {
+        evt->timestamp_ns = timestamp_ns;
+        evt->event_type = GPU_EVENT_KERNEL_LAUNCH;
+        evt->pid = pid;
+        evt->tid = tid;
+        evt->device_id = get_current_device(tid);
+        evt->error_code = -1; /* Not known until return */
+        evt->correlation_id = correlation_id;
+        evt->flags = 0;
+        evt->data.kernel.func_ptr = func_ptr;
+        evt->data.kernel.grid_x = 0;
+        evt->data.kernel.grid_y = 0;
+        evt->data.kernel.grid_z = 0;
+        evt->data.kernel.block_x = 0;
+        evt->data.kernel.block_y = 0;
+        evt->data.kernel.block_z = 0;
+        evt->data.kernel.shared_mem = 0;
+        evt->data.kernel.stream = 0;
+
+        bpf_ringbuf_submit(evt, 0);
+    }
+
+    /* Update statistics */
+    u32 key = 0;
+    struct trace_stats *s = bpf_map_lookup_elem(&stats, &key);
+    if (s) {
+        __sync_fetch_and_add(&s->kernel_launch_count, 1);
+        __sync_fetch_and_add(&s->events_total, 1);
+    }
+
+    return 0;
+}
+
+/* ============================================================
+ * Device Management: cudaSetDevice
+ * ============================================================ */
+
+/*
+ * cudaError_t cudaSetDevice(int device)
+ *
+ * Update per-thread device context
+ */
+SEC("uprobe/cudaSetDevice")
+int trace_cuda_set_device(struct pt_regs *ctx)
+{
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    u32 pid = pid_tgid >> 32;
+    u32 tid = pid_tgid & 0xFFFFFFFF;
+
+    u32 device = (u32)PT_REGS_PARM1(ctx);
+
+    /* Update device context map */
+    bpf_map_update_elem(&device_context_map, &tid, &device, BPF_ANY);
+
+    /* Emit event */
+    struct gpu_trace_event *evt = bpf_ringbuf_reserve(&events, sizeof(*evt), 0);
+    if (evt) {
+        evt->timestamp_ns = bpf_ktime_get_ns();
+        evt->event_type = GPU_EVENT_SET_DEVICE;
+        evt->pid = pid;
+        evt->tid = tid;
+        evt->device_id = device;
+        evt->error_code = -1;
+        evt->correlation_id = 0;
+        evt->flags = 0;
+        evt->data.device.device = device;
+        evt->data.device.free_bytes = 0;
+        evt->data.device.total_bytes = 0;
+
+        bpf_ringbuf_submit(evt, 0);
+    }
+
+    return 0;
+}
+
+/* ============================================================
+ * Synchronization: cudaDeviceSynchronize / cudaStreamSynchronize
+ * ============================================================ */
+
+/*
+ * cudaError_t cudaDeviceSynchronize(void)
+ */
+SEC("uprobe/cudaDeviceSynchronize")
+int trace_cuda_device_sync_entry(struct pt_regs *ctx)
+{
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    u32 pid = pid_tgid >> 32;
+    u32 tid = pid_tgid & 0xFFFFFFFF;
+
+    struct sync_pending_ctx sctx = {};
+    sctx.timestamp_ns = bpf_ktime_get_ns();
+    sctx.stream = 0;
+    sctx.event = 0;
+    sctx.pid = pid;
+    sctx.tid = tid;
+
+    bpf_map_update_elem(&sync_pending, &pid_tgid, &sctx, BPF_ANY);
+    return 0;
+}
+
+SEC("uretprobe/cudaDeviceSynchronize")
+int trace_cuda_device_sync_exit(struct pt_regs *ctx)
+{
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    struct sync_pending_ctx *sctx = bpf_map_lookup_elem(&sync_pending, &pid_tgid);
+
+    if (!sctx)
+        return 0;
+
+    int ret = (int)PT_REGS_RC(ctx);
+    u64 now = bpf_ktime_get_ns();
+    u64 duration_ns = now - sctx->timestamp_ns;
+
+    struct gpu_trace_event *evt = bpf_ringbuf_reserve(&events, sizeof(*evt), 0);
+    if (evt) {
+        evt->timestamp_ns = now;
+        evt->event_type = GPU_EVENT_DEVICE_SYNC;
+        evt->pid = sctx->pid;
+        evt->tid = sctx->tid;
+        evt->device_id = get_current_device(sctx->tid);
+        evt->error_code = ret;
+        evt->correlation_id = generate_correlation_id(sctx->pid, sctx->timestamp_ns);
+        evt->flags = 0;
+        evt->data.sync.stream = 0;
+        evt->data.sync.event = 0;
+        evt->data.sync.duration_ns = duration_ns;
+
+        bpf_ringbuf_submit(evt, 0);
+    }
+
+    /* Update statistics */
+    u32 key = 0;
+    struct trace_stats *s = bpf_map_lookup_elem(&stats, &key);
+    if (s) {
+        __sync_fetch_and_add(&s->sync_count, 1);
+        __sync_fetch_and_add(&s->events_total, 1);
+    }
+
+    bpf_map_delete_elem(&sync_pending, &pid_tgid);
+    return 0;
+}
+
+/*
+ * cudaError_t cudaStreamSynchronize(cudaStream_t stream)
+ */
+SEC("uprobe/cudaStreamSynchronize")
+int trace_cuda_stream_sync_entry(struct pt_regs *ctx)
+{
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    u32 pid = pid_tgid >> 32;
+    u32 tid = pid_tgid & 0xFFFFFFFF;
+
+    struct sync_pending_ctx sctx = {};
+    sctx.timestamp_ns = bpf_ktime_get_ns();
+    sctx.stream = (u64)PT_REGS_PARM1(ctx);
+    sctx.event = 0;
+    sctx.pid = pid;
+    sctx.tid = tid;
+
+    bpf_map_update_elem(&sync_pending, &pid_tgid, &sctx, BPF_ANY);
+    return 0;
+}
+
+SEC("uretprobe/cudaStreamSynchronize")
+int trace_cuda_stream_sync_exit(struct pt_regs *ctx)
+{
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    struct sync_pending_ctx *sctx = bpf_map_lookup_elem(&sync_pending, &pid_tgid);
+
+    if (!sctx)
+        return 0;
+
+    int ret = (int)PT_REGS_RC(ctx);
+    u64 now = bpf_ktime_get_ns();
+    u64 duration_ns = now - sctx->timestamp_ns;
+
+    struct gpu_trace_event *evt = bpf_ringbuf_reserve(&events, sizeof(*evt), 0);
+    if (evt) {
+        evt->timestamp_ns = now;
+        evt->event_type = GPU_EVENT_STREAM_SYNC;
+        evt->pid = sctx->pid;
+        evt->tid = sctx->tid;
+        evt->device_id = get_current_device(sctx->tid);
+        evt->error_code = ret;
+        evt->correlation_id = generate_correlation_id(sctx->pid, sctx->timestamp_ns);
+        evt->flags = 0;
+        evt->data.sync.stream = sctx->stream;
+        evt->data.sync.event = 0;
+        evt->data.sync.duration_ns = duration_ns;
+
+        bpf_ringbuf_submit(evt, 0);
+    }
+
+    bpf_map_delete_elem(&sync_pending, &pid_tgid);
+    return 0;
+}
+
+/*
+ * cudaError_t cudaEventSynchronize(cudaEvent_t event)
+ */
+SEC("uprobe/cudaEventSynchronize")
+int trace_cuda_event_sync_entry(struct pt_regs *ctx)
+{
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    u32 pid = pid_tgid >> 32;
+    u32 tid = pid_tgid & 0xFFFFFFFF;
+
+    struct sync_pending_ctx sctx = {};
+    sctx.timestamp_ns = bpf_ktime_get_ns();
+    sctx.stream = 0;
+    sctx.event = (u64)PT_REGS_PARM1(ctx);
+    sctx.pid = pid;
+    sctx.tid = tid;
+
+    bpf_map_update_elem(&sync_pending, &pid_tgid, &sctx, BPF_ANY);
+    return 0;
+}
+
+SEC("uretprobe/cudaEventSynchronize")
+int trace_cuda_event_sync_exit(struct pt_regs *ctx)
+{
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    struct sync_pending_ctx *sctx = bpf_map_lookup_elem(&sync_pending, &pid_tgid);
+
+    if (!sctx)
+        return 0;
+
+    int ret = (int)PT_REGS_RC(ctx);
+    u64 now = bpf_ktime_get_ns();
+    u64 duration_ns = now - sctx->timestamp_ns;
+
+    struct gpu_trace_event *evt = bpf_ringbuf_reserve(&events, sizeof(*evt), 0);
+    if (evt) {
+        evt->timestamp_ns = now;
+        evt->event_type = GPU_EVENT_EVENT_SYNC;
+        evt->pid = sctx->pid;
+        evt->tid = sctx->tid;
+        evt->device_id = get_current_device(sctx->tid);
+        evt->error_code = ret;
+        evt->correlation_id = generate_correlation_id(sctx->pid, sctx->timestamp_ns);
+        evt->flags = 0;
+        evt->data.sync.stream = 0;
+        evt->data.sync.event = sctx->event;
+        evt->data.sync.duration_ns = duration_ns;
+
+        bpf_ringbuf_submit(evt, 0);
+    }
+
+    bpf_map_delete_elem(&sync_pending, &pid_tgid);
+    return 0;
+}
+
+/* ============================================================
+ * Memory Info: cudaMemGetInfo
+ * ============================================================ */
+
+/* Pending context for cudaMemGetInfo */
+struct meminfo_pending_ctx {
+    u64 timestamp_ns;
+    u32 pid;
+    u32 tid;
+};
+
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __uint(max_entries, GPU_TRACE_MAX_PENDING);
+    __type(key, u64);
+    __type(value, struct meminfo_pending_ctx);
+} meminfo_pending SEC(".maps");
+
+/*
+ * cudaError_t cudaMemGetInfo(size_t *free, size_t *total)
+ */
+SEC("uprobe/cudaMemGetInfo")
+int trace_cuda_mem_get_info_entry(struct pt_regs *ctx)
+{
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    u32 pid = pid_tgid >> 32;
+    u32 tid = pid_tgid & 0xFFFFFFFF;
+
+    struct meminfo_pending_ctx mctx = {};
+    mctx.timestamp_ns = bpf_ktime_get_ns();
+    mctx.pid = pid;
+    mctx.tid = tid;
+
+    bpf_map_update_elem(&meminfo_pending, &pid_tgid, &mctx, BPF_ANY);
+    return 0;
+}
+
+SEC("uretprobe/cudaMemGetInfo")
+int trace_cuda_mem_get_info_exit(struct pt_regs *ctx)
+{
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    struct meminfo_pending_ctx *mctx = bpf_map_lookup_elem(&meminfo_pending, &pid_tgid);
+
+    if (!mctx)
+        return 0;
+
+    int ret = (int)PT_REGS_RC(ctx);
+    u64 now = bpf_ktime_get_ns();
+
+    /* Note: We can't easily read the output pointers in uretprobe.
+     * Emit event with zero values; userspace can correlate if needed */
+
+    struct gpu_trace_event *evt = bpf_ringbuf_reserve(&events, sizeof(*evt), 0);
+    if (evt) {
+        evt->timestamp_ns = now;
+        evt->event_type = GPU_EVENT_MEM_INFO;
+        evt->pid = mctx->pid;
+        evt->tid = mctx->tid;
+        evt->device_id = get_current_device(mctx->tid);
+        evt->error_code = ret;
+        evt->correlation_id = 0;
+        evt->flags = 0;
+        evt->data.device.device = evt->device_id;
+        evt->data.device.free_bytes = 0;  /* Would need to read from output param */
+        evt->data.device.total_bytes = 0; /* Would need to read from output param */
+
+        bpf_ringbuf_submit(evt, 0);
+    }
+
+    bpf_map_delete_elem(&meminfo_pending, &pid_tgid);
+    return 0;
+}
+
+char LICENSE[] SEC("license") = "Dual BSD/GPL";
