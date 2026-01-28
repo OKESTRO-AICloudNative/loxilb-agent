@@ -58,6 +58,9 @@ enum gpu_event_type {
     GPU_EVENT_STREAM_SYNC   = 31,
     GPU_EVENT_EVENT_SYNC    = 32,
 
+    /* Process lifecycle events */
+    GPU_EVENT_PROCESS_EXIT  = 40,
+
     /* GPU-side kernel execution events (Phase 2) */
     GPU_EVENT_KERNEL_ENTRY     = 100,
     GPU_EVENT_KERNEL_EXIT      = 101,

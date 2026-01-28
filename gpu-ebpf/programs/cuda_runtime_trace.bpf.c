@@ -142,6 +142,16 @@ struct {
     __type(value, u32);
 } device_context_map SEC(".maps");
 
+/* Tracked PIDs (processes that have made CUDA calls)
+ * Key: pid, Value: 1 (just a flag)
+ * This allows us to filter process exit events to only GPU processes */
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __uint(max_entries, GPU_TRACE_MAX_PENDING);
+    __type(key, u32);
+    __type(value, u8);
+} tracked_pids SEC(".maps");
+
 /* Statistics counters (per-CPU for performance) */
 struct trace_stats {
     u64 events_total;
@@ -177,6 +187,20 @@ static __always_inline u64 generate_correlation_id(u32 pid, u64 timestamp_ns)
     return ((u64)pid << 32) | (timestamp_ns & 0xFFFFFFFF);
 }
 
+/* Mark a PID as tracked (has made CUDA calls) */
+static __always_inline void mark_pid_tracked(u32 pid)
+{
+    u8 tracked = 1;
+    bpf_map_update_elem(&tracked_pids, &pid, &tracked, BPF_ANY);
+}
+
+/* Check if a PID is tracked */
+static __always_inline bool is_pid_tracked(u32 pid)
+{
+    u8 *tracked = bpf_map_lookup_elem(&tracked_pids, &pid);
+    return tracked != NULL;
+}
+
 /* ============================================================
  * Memory Operations: cudaMalloc / cudaFree
  * ============================================================ */
@@ -193,6 +217,9 @@ int trace_cuda_malloc_entry(struct pt_regs *ctx)
     u64 pid_tgid = bpf_get_current_pid_tgid();
     u32 pid = pid_tgid >> 32;
     u32 tid = pid_tgid & 0xFFFFFFFF;
+
+    /* Mark this PID as tracked (making CUDA calls) */
+    mark_pid_tracked(pid);
 
     /* Get size parameter (2nd argument) */
     u64 size = (u64)PT_REGS_PARM2(ctx);
@@ -296,6 +323,9 @@ int trace_cuda_free_entry(struct pt_regs *ctx)
     u64 pid_tgid = bpf_get_current_pid_tgid();
     u32 pid = pid_tgid >> 32;
     u32 tid = pid_tgid & 0xFFFFFFFF;
+
+    /* Mark this PID as tracked */
+    mark_pid_tracked(pid);
 
     /* Get devPtr parameter */
     u64 devPtr = (u64)PT_REGS_PARM1(ctx);
@@ -568,6 +598,9 @@ int trace_cuda_memcpy_entry(struct pt_regs *ctx)
     u32 pid = pid_tgid >> 32;
     u32 tid = pid_tgid & 0xFFFFFFFF;
 
+    /* Mark this PID as tracked */
+    mark_pid_tracked(pid);
+
     struct memcpy_pending_ctx mctx = {};
     mctx.dst = (u64)PT_REGS_PARM1(ctx);
     mctx.src = (u64)PT_REGS_PARM2(ctx);
@@ -834,6 +867,9 @@ int trace_cuda_launch_kernel_entry(struct pt_regs *ctx)
     u32 tid = pid_tgid & 0xFFFFFFFF;
     u64 timestamp_ns = bpf_ktime_get_ns();
 
+    /* Mark this PID as tracked */
+    mark_pid_tracked(pid);
+
     /* Get kernel function pointer */
     u64 func_ptr = (u64)PT_REGS_PARM1(ctx);
 
@@ -905,6 +941,9 @@ int trace_cuda_set_device(struct pt_regs *ctx)
     u64 pid_tgid = bpf_get_current_pid_tgid();
     u32 pid = pid_tgid >> 32;
     u32 tid = pid_tgid & 0xFFFFFFFF;
+
+    /* Mark this PID as tracked */
+    mark_pid_tracked(pid);
 
     u32 device = (u32)PT_REGS_PARM1(ctx);
 
@@ -1179,6 +1218,69 @@ int trace_cuda_mem_get_info_exit(struct pt_regs *ctx)
     }
 
     bpf_map_delete_elem(&meminfo_pending, &pid_tgid);
+    return 0;
+}
+
+/* ============================================================
+ * Process Lifecycle: sched_process_exit tracepoint
+ * ============================================================ */
+
+/*
+ * Tracepoint: sched_process_exit
+ * 
+ * This hook fires when a process exits, allowing us to:
+ * 1. Emit a cleanup event to userspace (only for GPU processes)
+ * 2. Clean up per-process BPF maps (device_context_map, etc.)
+ * 
+ * This is much more efficient than polling /proc from userspace!
+ * We filter to only track processes that have made CUDA calls.
+ */
+SEC("tp/sched/sched_process_exit")
+int trace_sched_process_exit(void *ctx)
+{
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    u32 pid = pid_tgid >> 32;
+    u32 tid = pid_tgid & 0xFFFFFFFF;
+    
+    /* Only emit event for the main thread (pid == tid) to avoid spam */
+    if (pid != tid)
+        return 0;
+
+    /* CRITICAL FILTER: Only process exits for PIDs we're tracking
+     * This prevents spam from non-GPU processes on the system */
+    if (!is_pid_tracked(pid))
+        return 0;
+
+    u64 now = bpf_ktime_get_ns();
+
+    /* Emit process exit event to userspace for cleanup */
+    struct gpu_trace_event *evt = bpf_ringbuf_reserve(&events, sizeof(*evt), 0);
+    if (evt) {
+        evt->timestamp_ns = now;
+        evt->event_type = GPU_EVENT_PROCESS_EXIT;
+        evt->pid = pid;
+        evt->tid = tid;
+        evt->device_id = get_current_device(tid);
+        evt->error_code = 0;
+        evt->correlation_id = 0;
+        evt->flags = 0;
+        /* Use data.device to pass any additional cleanup info if needed */
+        evt->data.device.device = evt->device_id;
+        evt->data.device.free_bytes = 0;
+        evt->data.device.total_bytes = 0;
+
+        bpf_ringbuf_submit(evt, 0);
+    }
+
+    /* Clean up per-thread/process BPF maps */
+    bpf_map_delete_elem(&device_context_map, &tid);
+    bpf_map_delete_elem(&malloc_pending, &pid_tgid);
+    bpf_map_delete_elem(&memcpy_pending, &pid_tgid);
+    bpf_map_delete_elem(&memset_pending, &pid_tgid);
+    bpf_map_delete_elem(&sync_pending, &pid_tgid);
+    bpf_map_delete_elem(&meminfo_pending, &pid_tgid);
+    bpf_map_delete_elem(&tracked_pids, &pid);
+
     return 0;
 }
 

@@ -52,6 +52,9 @@ const (
 	CUDAEventStreamSync CUDATraceEventType = 31
 	CUDAEventEventSync  CUDATraceEventType = 32
 
+	// Process lifecycle events
+	CUDAEventProcessExit CUDATraceEventType = 40
+
 	// GPU-side kernel execution events (Phase 2 - bpftime)
 	CUDAEventKernelEntry    CUDATraceEventType = 100
 	CUDAEventKernelExit     CUDATraceEventType = 101
@@ -97,6 +100,8 @@ func (t CUDATraceEventType) String() string {
 		return "cudaStreamSynchronize"
 	case CUDAEventEventSync:
 		return "cudaEventSynchronize"
+	case CUDAEventProcessExit:
+		return "PROCESS_EXIT"
 	case CUDAEventKernelEntry:
 		return "GPU_KERNEL_ENTRY"
 	case CUDAEventKernelExit:

@@ -79,12 +79,39 @@ func findProgramByName(progs *cudaTracePrograms, name string) *ebpf.Program {
 	// This is needed because bpf2go generates a struct with fields, not a map
 	// bpf2go converts SEC("uprobe/cudaMalloc") to field "TraceCudaMallocEntry"
 	// bpf2go converts SEC("uretprobe/cudaMalloc") to field "TraceCudaMallocExit"
+	// bpf2go converts SEC("tp/sched/sched_process_exit") to field "TraceSchedProcessExit"
 	progValue := reflect.ValueOf(*progs)
 	progType := progValue.Type()
 
 	// Parse the search name
 	var funcName, suffix string
-	if strings.HasPrefix(name, "uretprobe/") {
+	if strings.HasPrefix(name, "tp/") {
+		// Tracepoint: tp/sched/sched_process_exit -> TraceSchedProcessExit
+		parts := strings.Split(strings.TrimPrefix(name, "tp/"), "/")
+		if len(parts) == 2 {
+			// Convert sched_process_exit to SchedProcessExit
+			funcName = parts[1]
+			suffix = ""
+			// Convert snake_case to CamelCase
+			funcParts := strings.Split(funcName, "_")
+			funcName = ""
+			for _, part := range funcParts {
+				funcName += strings.Title(part)
+			}
+		}
+		searchPattern := strings.ToLower("trace" + funcName)
+		
+		for i := 0; i < progValue.NumField(); i++ {
+			field := progValue.Field(i)
+			fieldName := progType.Field(i).Name
+			if strings.ToLower(fieldName) == searchPattern {
+				if prog, ok := field.Interface().(*ebpf.Program); ok {
+					return prog
+				}
+			}
+		}
+		return nil
+	} else if strings.HasPrefix(name, "uretprobe/") {
 		funcName = strings.TrimPrefix(name, "uretprobe/")
 		suffix = "Exit"
 	} else if strings.HasPrefix(name, "uprobe/") {
@@ -298,6 +325,12 @@ func (m *CUDAUprobeMonitor) Start(ctx context.Context) error {
 		return fmt.Errorf("failed to attach uprobes: %v", err)
 	}
 
+	// Attach tracepoint for process exit detection
+	if err := m.attachProcessExitTracepoint(); err != nil {
+		logrus.WithError(err).Warn("[CUDA-UPROBE] Failed to attach process exit tracepoint, cleanup will be manual")
+		// Non-fatal - we can still continue with uprobes
+	}
+
 	// Create ring buffer reader
 	if err := m.createRingBufferReader(); err != nil {
 		m.cleanup()
@@ -432,6 +465,25 @@ func (m *CUDAUprobeMonitor) attachUprobes() error {
 		"attached": attachedCount,
 		"failed":   len(failedFunctions),
 	}).Info("[CUDA-UPROBE] Uprobes attached")
+	return nil
+}
+
+// attachProcessExitTracepoint attaches to sched_process_exit tracepoint for automatic cleanup
+func (m *CUDAUprobeMonitor) attachProcessExitTracepoint() error {
+	// Find the tracepoint program
+	prog := findProgramByName(&m.objs.cudaTracePrograms, "tp/sched/sched_process_exit")
+	if prog == nil {
+		return fmt.Errorf("sched_process_exit tracepoint program not found in eBPF object")
+	}
+
+	// Attach the tracepoint
+	l, err := link.Tracepoint("sched", "sched_process_exit", prog, nil)
+	if err != nil {
+		return fmt.Errorf("failed to attach sched_process_exit tracepoint: %v", err)
+	}
+
+	m.links = append(m.links, l)
+	logrus.Info("[CUDA-UPROBE] ✅ Attached sched_process_exit tracepoint for automatic cleanup")
 	return nil
 }
 
@@ -579,6 +631,40 @@ func (m *CUDAUprobeMonitor) processEvent(event *CUDATraceEvent) {
 
 	// Process by event type
 	switch event.Header.EventType {
+	case CUDAEventProcessExit:
+		// Process terminated - clean up all its data
+		logrus.WithFields(logrus.Fields{
+			"pid":                event.Header.PID,
+			"device_id":          event.Header.DeviceID,
+			"active_alloc_bytes": stats.ActiveAllocBytes,
+			"alloc_count":        stats.AllocCount,
+			"free_count":         stats.FreeCount,
+		}).Info("[CUDA-UPROBE] 🧹 Process exit detected via eBPF, cleaning up metrics")
+
+		// Remove process stats
+		delete(m.processStats, event.Header.PID)
+
+		// Clean up all allocations from this process
+		orphanedAllocs := make([]uint64, 0)
+		for ptr, info := range m.allocations {
+			if info.PID == event.Header.PID {
+				orphanedAllocs = append(orphanedAllocs, ptr)
+			}
+		}
+		for _, ptr := range orphanedAllocs {
+			delete(m.allocations, ptr)
+		}
+
+		if len(orphanedAllocs) > 0 {
+			logrus.WithFields(logrus.Fields{
+				"pid":            event.Header.PID,
+				"cleaned_allocs": len(orphanedAllocs),
+			}).Info("[CUDA-UPROBE] Cleaned up orphaned allocations")
+		}
+
+		// Early return - don't process further
+		return
+
 	case CUDAEventMalloc, CUDAEventMallocAsync, CUDAEventMallocHost:
 		stats.AllocCount++
 		stats.TotalAllocBytes += event.Memory.Size
