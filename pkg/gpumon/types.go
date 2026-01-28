@@ -55,6 +55,24 @@ type ProcessMetrics struct {
 
 // HealthScore represents composite health scoring for routing decisions
 
+// CUDAProcessStats aggregates CUDA operations per process (from uprobe monitor)
+type CUDAProcessStats struct {
+	PID                 uint32 `json:"pid"`
+	TotalAllocBytes     uint64 `json:"total_alloc_bytes"`
+	TotalFreeBytes      uint64 `json:"total_free_bytes"`
+	ActiveAllocBytes    uint64 `json:"active_alloc_bytes"` // Current allocated
+	AllocCount          uint64 `json:"alloc_count"`
+	FreeCount           uint64 `json:"free_count"`
+	MemcpyH2DBytes      uint64 `json:"memcpy_h2d_bytes"`
+	MemcpyD2HBytes      uint64 `json:"memcpy_d2h_bytes"`
+	MemcpyD2DBytes      uint64 `json:"memcpy_d2d_bytes"`
+	KernelLaunchCount   uint64 `json:"kernel_launch_count"`
+	SyncCount           uint64 `json:"sync_count"`
+	TotalSyncDurationNs uint64 `json:"total_sync_duration_ns"`
+	LastUpdateNs        uint64 `json:"last_update_ns"`
+	DeviceID            uint32 `json:"device_id"`
+}
+
 // GPUKernelMetric represents GPU kernel execution metrics from bpftime ring buffer
 type GPUKernelMetric struct {
 	PID             uint32    `json:"pid"`                // Process ID
@@ -121,6 +139,11 @@ type EBPFMonitorConfig struct {
 	// GPU Device Monitoring (bpftime integration)
 	EnableGPUDeviceReader bool   // Enable reading from bpftime shared memory
 	BpftimeShmPath        string // Path to bpftime shared memory
+
+	// CUDA Uprobe Monitoring (kernel uprobes with ring buffer - no shared memory)
+	EnableCUDAUprobe  bool   // Enable CUDA Runtime API monitoring via kernel uprobes
+	CUDAUprobeBPFPath string // Path to cuda_runtime_trace.bpf.o
+	CUDAUprobeMode    string // "auto", "kernel-only", "bpftime-only" - default "auto"
 }
 
 // DefaultEBPFConfig returns default eBPF configuration
@@ -140,6 +163,10 @@ func DefaultEBPFConfig() *EBPFMonitorConfig {
 		TraceLevel:            0,
 		EnableGPUDeviceReader: true,
 		BpftimeShmPath:        "/dev/shm/gpu_events_pubsub",
+		// CUDA Uprobe defaults - auto mode tries kernel uprobes first
+		EnableCUDAUprobe:  true,
+		CUDAUprobeBPFPath: "gpu-ebpf/programs/.output/cuda_runtime_trace.bpf.o",
+		CUDAUprobeMode:    "auto", // auto, kernel-only, bpftime-only
 	}
 }
 
@@ -159,8 +186,9 @@ type EBPFMonitor interface {
 	Start(ctx context.Context) error
 	Stop() error
 	GetProcessStats() map[uint32]*ProcessMetrics
-	IsDeviceMonitoringEnabled() bool              // Phase 1 MVP: Check if GPU device monitoring is active
-	GetKernelMetrics() ([]GPUKernelMetric, error) // Phase 1: Get GPU kernel metrics from bpftime
+	IsDeviceMonitoringEnabled() bool                  // Phase 1 MVP: Check if GPU device monitoring is active
+	GetKernelMetrics() ([]GPUKernelMetric, error)     // Phase 1: Get GPU kernel metrics from bpftime
+	GetCUDAUprobeStats() map[uint32]*CUDAProcessStats // Get detailed CUDA runtime statistics from uprobe monitor
 }
 
 // NVMLMonitor interface for NVML device monitoring
@@ -175,7 +203,7 @@ type NVMLMonitor interface {
 type PrometheusExporter interface {
 	Start(ctx context.Context) error
 	Stop() error
-	UpdateMetrics(gpuMetrics map[int]*GPUMetrics, processMetrics map[uint32]*ProcessMetrics, kernelMetrics []GPUKernelMetric)
+	UpdateMetrics(gpuMetrics map[int]*GPUMetrics, processMetrics map[uint32]*ProcessMetrics, kernelMetrics []GPUKernelMetric, cudaStats map[uint32]*CUDAProcessStats)
 }
 
 // GRPCServer interface for API server
@@ -208,6 +236,10 @@ func (m *mockEBPFMonitor) GetKernelMetrics() ([]GPUKernelMetric, error) {
 	return nil, nil // Mock returns empty metrics
 }
 
+func (m *mockEBPFMonitor) GetCUDAUprobeStats() map[uint32]*CUDAProcessStats {
+	return make(map[uint32]*CUDAProcessStats) // Mock returns empty stats
+}
+
 type mockNVMLMonitor struct{}
 
 func (m *mockNVMLMonitor) Start(ctx context.Context) error {
@@ -236,7 +268,7 @@ func (e *mockPrometheusExporter) Stop() error {
 	return nil
 }
 
-func (e *mockPrometheusExporter) UpdateMetrics(gpuMetrics map[int]*GPUMetrics, processMetrics map[uint32]*ProcessMetrics, kernelMetrics []GPUKernelMetric) {
+func (e *mockPrometheusExporter) UpdateMetrics(gpuMetrics map[int]*GPUMetrics, processMetrics map[uint32]*ProcessMetrics, kernelMetrics []GPUKernelMetric, cudaStats map[uint32]*CUDAProcessStats) {
 }
 
 type mockGRPCServer struct{}
