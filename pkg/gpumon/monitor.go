@@ -34,6 +34,15 @@ type GPUMonitor struct {
 	exporter PrometheusExporter
 	grpcAPI  GRPCServer
 
+	// vLLM monitoring components
+	vllmHelloMon  *VLLMHelloMonitor
+	vllmMarkerMon *VLLMMarkerMonitor
+
+	// vLLM Phase Detection (prefill/decode monitoring)
+	vllmPhaseMon     *VLLMPhaseMonitor
+	vllmMetrics      *VLLMMetricsExporter
+	vllmHelloMetrics *VLLMHelloMetrics
+
 	mu      sync.RWMutex
 	running bool
 	stopCh  chan struct{}
@@ -46,6 +55,9 @@ type GPUMonitor struct {
 
 // NewGPUMonitor creates a new GPU monitor instance
 func NewGPUMonitor(opts *options.Options) (*GPUMonitor, error) {
+	logrus.Debug("[GPU-Monitor] NewGPUMonitor called")
+	logrus.Debugf("[GPU-Monitor] EnableVLLMHelloTracing flag value: %v", opts.EnableVLLMHelloTracing)
+
 	monitor := &GPUMonitor{
 		opts:   opts,
 		stopCh: make(chan struct{}),
@@ -78,6 +90,79 @@ func NewGPUMonitor(opts *options.Options) (*GPUMonitor, error) {
 		return nil, fmt.Errorf("failed to create gRPC server: %v", err)
 	}
 	monitor.grpcAPI = grpcAPI
+
+	// Initialize vLLM monitoring components if enabled
+	logrus.Debugf("[GPU-Monitor] Checking vLLM monitoring flags: hello=%v, production=%v", opts.EnableVLLMHelloTracing, opts.EnableVLLMMonitoring)
+
+	if opts.EnableVLLMMonitoring {
+		logrus.Info("[GPU-Monitor] Creating vLLM production marker monitor...")
+		vllmMarkerMon, err := NewVLLMMarkerMonitor(&VLLMMarkerMonitorConfig{
+			BPFObjectPath: "gpu-ebpf/programs/vllm_marker_uprobe.o",
+			LibraryPath:   "/usr/local/lib/libvllm_markers.so",
+			EnableMetrics: true,
+		})
+		if err != nil {
+			logrus.Warnf("Failed to create vLLM marker monitor: %v", err)
+		} else {
+			monitor.vllmMarkerMon = vllmMarkerMon
+			logrus.Info("vLLM production monitoring initialized")
+		}
+	} else if opts.EnableVLLMHelloTracing {
+		logrus.Info("[GPU-Monitor] Creating vLLM hello monitor...")
+		vllmHelloMon, err := NewVLLMHelloMonitor(&VLLMHelloMonitorConfig{
+			BPFObjectPath: "gpu-ebpf/programs/vllm_hello_trace.o",
+			LibraryPath:   "/usr/local/lib/libvllm_markers.so", // Use full path for ELF parsing
+			EnableMetrics: true,
+		})
+		if err != nil {
+			logrus.Warnf("Failed to create vLLM hello monitor: %v", err)
+		} else {
+			monitor.vllmHelloMon = vllmHelloMon
+			logrus.Info("vLLM hello tracing monitor initialized")
+		}
+	} else {
+		logrus.Debug("[GPU-Monitor] vLLM monitoring is disabled")
+	}
+
+	// Initialize vLLM Phase Detection (prefill/decode phase metrics)
+	// This is separate from the marker-based monitoring above
+	if opts.EnableVLLMPhaseTracing {
+		logrus.Info("[GPU-Monitor] Initializing vLLM phase detection monitor...")
+
+		// Create phase monitor
+		vllmPhaseMon := NewVLLMPhaseMonitor(nil) // Use default config
+		if vllmPhaseMon.IsAvailable() {
+			if err := vllmPhaseMon.Initialize(); err != nil {
+				logrus.Warnf("[GPU-Monitor] Failed to initialize vLLM phase monitor: %v", err)
+			} else {
+				monitor.vllmPhaseMon = vllmPhaseMon
+
+				// Create and register metrics exporter
+				vllmMetrics := NewVLLMMetricsExporter(vllmPhaseMon, &VLLMMetricsConfig{
+					Namespace: "gpu_agent",
+				})
+				if err := vllmMetrics.Register(); err != nil {
+					logrus.Warnf("[GPU-Monitor] Failed to register vLLM metrics: %v", err)
+				} else {
+					monitor.vllmMetrics = vllmMetrics
+					logrus.Info("[GPU-Monitor] vLLM phase metrics registered with Prometheus")
+				}
+			}
+		} else {
+			logrus.Info("[GPU-Monitor] vLLM phase detection BPF maps not available (bpftime not running?)")
+		}
+	}
+
+	// Initialize vLLM hello world metrics (for verification testing)
+	if opts.EnableVLLMHelloTracing && monitor.vllmHelloMon != nil {
+		helloMetrics := NewVLLMHelloMetrics("gpu_agent")
+		if err := helloMetrics.Register(); err != nil {
+			logrus.Warnf("[GPU-Monitor] Failed to register vLLM hello metrics: %v", err)
+		} else {
+			monitor.vllmHelloMetrics = helloMetrics
+			logrus.Info("[GPU-Monitor] vLLM hello metrics registered with Prometheus")
+		}
+	}
 
 	return monitor, nil
 }
@@ -113,6 +198,30 @@ func (g *GPUMonitor) Start(ctx context.Context) error {
 		return fmt.Errorf("failed to start gRPC server: %v", err)
 	}
 
+	// Start vLLM monitoring if enabled
+	if g.vllmMarkerMon != nil {
+		if err := g.vllmMarkerMon.Start(ctx); err != nil {
+			logrus.Warnf("Failed to start vLLM marker monitor: %v", err)
+		} else {
+			logrus.Info("vLLM production monitoring enabled")
+		}
+	} else if g.vllmHelloMon != nil {
+		if err := g.vllmHelloMon.Start(ctx); err != nil {
+			logrus.Warnf("Failed to start vLLM hello monitor: %v", err)
+		} else {
+			logrus.Info("vLLM hello tracing enabled")
+		}
+	}
+
+	// Start vLLM phase detection polling if enabled
+	if g.vllmPhaseMon != nil {
+		if err := g.vllmPhaseMon.StartPolling(); err != nil {
+			logrus.Warnf("Failed to start vLLM phase polling: %v", err)
+		} else {
+			logrus.Info("vLLM phase detection polling started")
+		}
+	}
+
 	// Start main monitoring loop
 	go g.monitorLoop(ctx)
 
@@ -141,6 +250,22 @@ func (g *GPUMonitor) Close() error {
 
 	if g.exporter != nil {
 		g.exporter.Stop()
+	}
+
+	// Stop vLLM monitors
+	if g.vllmMarkerMon != nil {
+		g.vllmMarkerMon.Close(context.Background())
+	}
+	if g.vllmHelloMon != nil {
+		g.vllmHelloMon.Stop()
+	}
+
+	// Stop vLLM phase detection and unregister metrics
+	if g.vllmPhaseMon != nil {
+		g.vllmPhaseMon.Close()
+	}
+	if g.vllmMetrics != nil {
+		g.vllmMetrics.Unregister()
 	}
 
 	if g.nvmlMon != nil {
@@ -286,6 +411,15 @@ func (g *GPUMonitor) collectAndProcess() {
 		}
 	} else {
 		logrus.Warn("[TRACE] exporter is nil, skipping UpdateMetrics")
+	}
+
+	// Update vLLM phase detection metrics
+	if g.vllmMetrics != nil {
+		if err := g.vllmMetrics.Update(); err != nil {
+			logrus.WithError(err).Debug("[vLLM] Failed to update phase metrics")
+		} else {
+			logrus.Debug("[vLLM] Phase metrics updated")
+		}
 	}
 
 	duration := time.Since(start)

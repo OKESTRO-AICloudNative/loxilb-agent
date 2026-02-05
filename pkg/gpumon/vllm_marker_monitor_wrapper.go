@@ -1,0 +1,102 @@
+//go:build linux
+// +build linux
+
+/*
+ * vllm_marker_monitor_wrapper.go: Wrapper for vLLM Production Marker Monitor
+ * Copyright (c) 2024-2026 loxilb-io
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * This wrapper bridges the aimon/vllm package marker monitor with the
+ * gpumon package interface for seamless integration.
+ */
+
+package gpumon
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/aimon/vllm"
+	"github.com/sirupsen/logrus"
+)
+
+// VLLMMarkerMonitorConfig holds configuration for the vLLM production marker monitor
+type VLLMMarkerMonitorConfig struct {
+	BPFObjectPath string // Path to vllm_marker_uprobe.o
+	LibraryPath   string // Path to libvllm_markers.so
+	EnableMetrics bool   // Enable Prometheus metrics
+}
+
+// VLLMMarkerMonitor wraps the aimon vLLM marker monitor for gpumon integration
+type VLLMMarkerMonitor struct {
+	monitor *vllm.VLLMMarkerMonitor
+	config  *VLLMMarkerMonitorConfig
+}
+
+// NewVLLMMarkerMonitor creates a new vLLM production marker monitor instance
+func NewVLLMMarkerMonitor(config *VLLMMarkerMonitorConfig) (*VLLMMarkerMonitor, error) {
+	logrus.Info("[vllm-marker] Initializing vLLM production marker monitor...")
+	logrus.WithFields(logrus.Fields{
+		"bpf_object": config.BPFObjectPath,
+		"library":    config.LibraryPath,
+	}).Debug("[vllm-marker] Configuration")
+
+	// Create the underlying aimon vLLM marker monitor
+	aimonConfig := &vllm.VLLMMarkerMonitorConfig{
+		MarkerLibPath: config.LibraryPath,
+		BPFObjPath:    config.BPFObjectPath,
+		EventChanSize: 10000, // Event channel buffer
+	}
+
+	aimonMonitor := vllm.NewVLLMMarkerMonitor(aimonConfig)
+
+	wrapper := &VLLMMarkerMonitor{
+		monitor: aimonMonitor,
+		config:  config,
+	}
+
+	logrus.Info("[vllm-marker] ✅ vLLM production marker monitor created")
+	return wrapper, nil
+}
+
+// Start begins monitoring vLLM marker events
+func (v *VLLMMarkerMonitor) Start(ctx context.Context) error {
+	logrus.Info("[vllm-marker] Starting vLLM production marker monitor...")
+
+	if err := v.monitor.Start(ctx); err != nil {
+		return fmt.Errorf("failed to start vLLM marker monitor: %w", err)
+	}
+
+	logrus.Info("[vllm-marker] ✅ vLLM production marker monitor started")
+	logrus.Info("[vllm-marker] Monitoring 20+ marker functions for full inference lifecycle")
+	logrus.Info("[vllm-marker] Events: request_arrive, schedule_*, prefill_*, decode_*, forward_*, sample_*, kv_cache_*")
+
+	return nil
+}
+
+// Stop halts the monitor
+func (v *VLLMMarkerMonitor) Stop(ctx context.Context) error {
+	if v.monitor != nil {
+		return v.monitor.Stop(ctx)
+	}
+	return nil
+}
+
+// Close cleans up resources
+func (v *VLLMMarkerMonitor) Close(ctx context.Context) error {
+	if v.monitor != nil {
+		return v.monitor.Stop(ctx)
+	}
+	return nil
+}

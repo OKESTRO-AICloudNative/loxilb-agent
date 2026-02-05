@@ -88,4 +88,5 @@ cmd/loxicmd-enterprise/
 # Third-party dependencies
 3rdparty/
 # loxilb-agent
+docs/
 

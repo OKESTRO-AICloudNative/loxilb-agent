@@ -19,6 +19,7 @@ package options
 import (
 	"fmt"
 	"os"
+	"reflect"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -37,12 +38,20 @@ type Options struct {
 	DevMode         bool          `yaml:"dev_mode"`
 
 	// Production monitoring options
-	ProbeStrategy   string        `yaml:"probe_strategy"`   // auto, kprobe-only, uprobe-only, hybrid
-	HealthCheck     bool          `yaml:"health_check"`     // Enable probe health monitoring
-	TraceLevel      string        `yaml:"trace_level"`      // eBPF trace level (error, warn, info, debug)
+	ProbeStrategy string `yaml:"probe_strategy"` // auto, kprobe-only, uprobe-only, hybrid
+	HealthCheck   bool   `yaml:"health_check"`   // Enable probe health monitoring
+	TraceLevel    string `yaml:"trace_level"`    // eBPF trace level (error, warn, info, debug)
 
 	// eBPF configuration
 	EBPF EBPFConfig `yaml:"ebpf"`
+
+	// CUDA configuration
+	CUDALibPaths []string `yaml:"cuda_lib_paths"` // Additional CUDA library paths (e.g., PyTorch bundled)
+
+	// vLLM monitoring configuration
+	EnableVLLMHelloTracing bool `yaml:"enable_vllm_hello_tracing"` // Enable vLLM hello world tracing
+	EnableVLLMPhaseTracing bool `yaml:"enable_vllm_phase_tracing"` // Enable vLLM phase detection
+	EnableVLLMMonitoring   bool `yaml:"enable_vllm_monitoring"`    // Enable full vLLM production monitoring
 
 	// NVML configuration
 	NVML NVMLConfig `yaml:"nvml"`
@@ -61,11 +70,11 @@ type EBPFConfig struct {
 	SamplingRate     float64 `yaml:"sampling_rate"`
 
 	// Production eBPF features
-	ProbeStrategy    string  `yaml:"probe_strategy"`     // Fallback if not set via CLI
-	EnableKprobes    bool    `yaml:"enable_kprobes"`     // Enable kernel probes
-	EnableUprobes    bool    `yaml:"enable_uprobes"`     // Enable userspace probes
-	FallbackEnabled  bool    `yaml:"fallback_enabled"`   // Enable automatic fallback
-	HealthCheck      bool    `yaml:"health_check"`       // Enable probe health monitoring
+	ProbeStrategy   string `yaml:"probe_strategy"`   // Fallback if not set via CLI
+	EnableKprobes   bool   `yaml:"enable_kprobes"`   // Enable kernel probes
+	EnableUprobes   bool   `yaml:"enable_uprobes"`   // Enable userspace probes
+	FallbackEnabled bool   `yaml:"fallback_enabled"` // Enable automatic fallback
+	HealthCheck     bool   `yaml:"health_check"`     // Enable probe health monitoring
 }
 
 // NVMLConfig holds NVML-specific configuration
@@ -99,9 +108,9 @@ func DefaultOptions() *Options {
 		DevMode:         false,
 
 		// Production monitoring defaults
-		ProbeStrategy:   "auto",    // Try kprobe first, fallback to uprobe
-		HealthCheck:     true,      // Enable probe health monitoring
-		TraceLevel:      "warn",    // Moderate eBPF tracing
+		ProbeStrategy: "auto", // Try kprobe first, fallback to uprobe
+		HealthCheck:   true,   // Enable probe health monitoring
+		TraceLevel:    "warn", // Moderate eBPF tracing
 
 		EBPF: EBPFConfig{
 			MapSizeProcStats: 10240,
@@ -109,11 +118,11 @@ func DefaultOptions() *Options {
 			SamplingRate:     0.01, // 1% sampling
 
 			// Production eBPF defaults
-			ProbeStrategy:    "auto",
-			EnableKprobes:    true,
-			EnableUprobes:    true,
-			FallbackEnabled:  true,
-			HealthCheck:      true,
+			ProbeStrategy:   "auto",
+			EnableKprobes:   true,
+			EnableUprobes:   true,
+			FallbackEnabled: true,
+			HealthCheck:     true,
 		},
 
 		NVML: NVMLConfig{
@@ -136,9 +145,59 @@ func DefaultOptions() *Options {
 
 // LoadConfig loads configuration from file, with CLI overrides
 func (o *Options) LoadConfig() error {
+	// Save command-line flags before loading defaults
+	cmdLineCUDALibPaths := o.CUDALibPaths
+	cmdLineLogLevel := o.LogLevel
+	cmdLineGPUIDs := o.GPUIDs
+	cmdLineMetricsInterval := o.MetricsInterval
+	cmdLinePrometheusAddr := o.PrometheusAddr
+	cmdLineGRPCAddr := o.GRPCAddr
+	cmdLineTestMode := o.TestMode
+	cmdLineDevMode := o.DevMode
+	cmdLineProbeStrategy := o.ProbeStrategy
+	cmdLineHealthCheck := o.HealthCheck
+	cmdLineTraceLevel := o.TraceLevel
+	cmdLineConfigFile := o.ConfigFile
+	cmdLineEnableVLLMHelloTracing := o.EnableVLLMHelloTracing
+	cmdLineEnableVLLMPhaseTracing := o.EnableVLLMPhaseTracing
+	cmdLineEnableVLLMMonitoring := o.EnableVLLMMonitoring
+
 	// Start with defaults
 	defaults := DefaultOptions()
 	*o = *defaults
+
+	// Restore command-line flags (they take precedence over defaults)
+	if len(cmdLineCUDALibPaths) > 0 {
+		o.CUDALibPaths = cmdLineCUDALibPaths
+	}
+	if cmdLineLogLevel != "info" { // "info" is the default
+		o.LogLevel = cmdLineLogLevel
+	}
+	if !reflect.DeepEqual(cmdLineGPUIDs, []string{"all"}) { // Check if not default
+		o.GPUIDs = cmdLineGPUIDs
+	}
+	if cmdLineMetricsInterval != 5*time.Second {
+		o.MetricsInterval = cmdLineMetricsInterval
+	}
+	if cmdLinePrometheusAddr != ":9090" {
+		o.PrometheusAddr = cmdLinePrometheusAddr
+	}
+	if cmdLineGRPCAddr != ":50051" {
+		o.GRPCAddr = cmdLineGRPCAddr
+	}
+	o.TestMode = cmdLineTestMode
+	o.DevMode = cmdLineDevMode
+	if cmdLineProbeStrategy != "auto" {
+		o.ProbeStrategy = cmdLineProbeStrategy
+	}
+	o.HealthCheck = cmdLineHealthCheck
+	if cmdLineTraceLevel != "warn" {
+		o.TraceLevel = cmdLineTraceLevel
+	}
+	o.ConfigFile = cmdLineConfigFile
+	o.EnableVLLMHelloTracing = cmdLineEnableVLLMHelloTracing
+	o.EnableVLLMPhaseTracing = cmdLineEnableVLLMPhaseTracing
+	o.EnableVLLMMonitoring = cmdLineEnableVLLMMonitoring
 
 	// Load from config file if exists
 	if o.ConfigFile != "" {
@@ -150,6 +209,35 @@ func (o *Options) LoadConfig() error {
 
 			if err := yaml.Unmarshal(data, o); err != nil {
 				return fmt.Errorf("failed to parse config file: %v", err)
+			}
+
+			// Re-apply command-line flags after loading config (command-line takes highest precedence)
+			if len(cmdLineCUDALibPaths) > 0 {
+				o.CUDALibPaths = cmdLineCUDALibPaths
+			}
+			if cmdLineLogLevel != "info" {
+				o.LogLevel = cmdLineLogLevel
+			}
+			if !reflect.DeepEqual(cmdLineGPUIDs, []string{"all"}) {
+				o.GPUIDs = cmdLineGPUIDs
+			}
+			if cmdLineMetricsInterval != 5*time.Second {
+				o.MetricsInterval = cmdLineMetricsInterval
+			}
+			if cmdLinePrometheusAddr != ":9090" {
+				o.PrometheusAddr = cmdLinePrometheusAddr
+			}
+			if cmdLineGRPCAddr != ":50051" {
+				o.GRPCAddr = cmdLineGRPCAddr
+			}
+			o.TestMode = cmdLineTestMode
+			o.DevMode = cmdLineDevMode
+			if cmdLineProbeStrategy != "auto" {
+				o.ProbeStrategy = cmdLineProbeStrategy
+			}
+			o.HealthCheck = cmdLineHealthCheck
+			if cmdLineTraceLevel != "warn" {
+				o.TraceLevel = cmdLineTraceLevel
 			}
 		}
 	}

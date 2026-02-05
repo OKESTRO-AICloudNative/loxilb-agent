@@ -26,6 +26,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/loxilb-io/loxilb-ebpf-agent/options"
 )
 
 // ebpfMonitorImpl implements EBPFMonitor with shared memory approach
@@ -66,6 +68,28 @@ func NewEBPFMonitorReal(opts interface{}) (EBPFMonitor, error) {
 
 	// Handle both options.Options and direct EBPFMonitorConfig (same pattern as existing code)
 	switch v := opts.(type) {
+	case *options.Options:
+		// Convert application options to monitor config
+		config = &EBPFMonitorConfig{
+			CUDALibPath:        "",             // Auto-discover system CUDA
+			AdditionalCUDALibs: v.CUDALibPaths, // NEW: Additional CUDA library paths
+			SamplingRate:       uint32(v.EBPF.SamplingRate * 100),
+			RingBufEnabled:     true,
+			PollInterval:       100 * time.Millisecond,
+			CleanupInterval:    30 * time.Second,
+			AgingThresholdSec:  300,
+			DebugLevel:         0,
+			ProbeStrategy:      v.ProbeStrategy,
+			EnableKprobes:      v.EBPF.EnableKprobes,
+			EnableUprobes:      v.EBPF.EnableUprobes,
+			FallbackEnabled:    v.EBPF.FallbackEnabled,
+			HealthCheckEnabled: v.HealthCheck,
+			EnableCUDAUprobe:   true,
+			CUDAUprobeBPFPath:  "gpu-ebpf/programs/.output/cuda_runtime_trace.bpf.o",
+			CUDAUprobeMode:     "auto",
+		}
+		log.Printf("[ebpf-monitor] DEBUG: Config created with AdditionalCUDALibs: %v (from v.CUDALibPaths: %v)",
+			config.AdditionalCUDALibs, v.CUDALibPaths)
 	case *EBPFMonitorConfig:
 		config = v
 	default:
@@ -716,11 +740,12 @@ func (e *ebpfMonitorImpl) WaitForCleanupComplete(timeout time.Duration) error {
 // initCUDAUprobeMonitor initializes the CUDA uprobe monitor for kernel-level tracing
 func (e *ebpfMonitorImpl) initCUDAUprobeMonitor(ctx context.Context) error {
 	config := &CUDAUprobeConfig{
-		BPFObjectPath: e.config.CUDAUprobeBPFPath,
-		CUDARTPath:    e.config.CUDALibPath,
-		RingBufSize:   256 * 1024, // 256KB ring buffer
-		EventChanSize: 4096,
-		PollInterval:  10 * time.Millisecond,
+		BPFObjectPath:      e.config.CUDAUprobeBPFPath,
+		CUDARTPath:         e.config.CUDALibPath,
+		AdditionalLibPaths: e.config.AdditionalCUDALibs, // Pass configured additional paths
+		RingBufSize:        256 * 1024,                  // 256KB ring buffer
+		EventChanSize:      4096,
+		PollInterval:       10 * time.Millisecond,
 	}
 
 	monitor, err := NewCUDAUprobeMonitor(config)

@@ -71,17 +71,98 @@ sudo ./loxilb-agent --prometheus-addr :9090
 
 ## Dashboards
 
-### GPU Fleet Overview
-- Fleet health status (healthy/degraded/critical)
+The monitoring stack includes 5 production-ready dashboards for different operational scenarios:
+
+### 1. GPU Fleet Overview (`gpu-overview.json`)
+**Use case**: Daily operations, NOC monitoring, executive visibility
+
+- Fleet health status (healthy/degraded/critical counts)
 - Per-GPU health scores with routing recommendations
 - Temperature, power, and utilization trends
 - Agent health and collection metrics
+- Real-time GPU state visualization
 
-### GPU Process Metrics
-- Per-process GPU memory allocation
-- CUDA kernel launch tracking
-- Namespace-level GPU usage (Kubernetes)
+### 2. GPU Process Metrics (`gpu-processes.json`)
+**Use case**: Application debugging, resource attribution, multi-tenant accounting
+
+- Per-process GPU memory allocation tracking
+- CUDA kernel launch rates and patterns
+- Namespace-level GPU usage (Kubernetes workload attribution)
 - eBPF device monitoring status
+- Process-to-GPU correlation analysis
+
+### 3. GPU Troubleshooting (`gpu-troubleshooting.json`)
+**Use case**: Root cause analysis, incident response, performance debugging
+
+- **P99 Latency Analysis**: Kernel execution time percentiles for latency spike detection
+- **OOM Risk Detection**: Memory pressure monitoring with predictive alerts
+- **Thermal Throttling Analysis**: Temperature correlation with performance degradation
+- **Resource Abuse Detection**: Abnormal memory allocation pattern identification
+- **Process Trace View**: Per-process GPU activity timeline for debugging
+- **Error Correlation**: ECC errors, collection failures, and throttling events
+
+### 4. GPU Capacity Planning (`gpu-capacity-planning.json`)
+**Use case**: Cost optimization, procurement planning, resource allocation
+
+- **Utilization Efficiency Matrix**: GPU utilization vs memory usage correlation
+- **Underutilization Detection**: Identify idle/wasted GPU resources (cost savings)
+- **Capacity Forecasting**: 7-day memory exhaustion prediction using linear regression
+- **Fleet Utilization Heatmap**: Visual GPU efficiency across all devices
+- **Power Consumption Tracking**: Total fleet power usage for cost estimation
+- **Growth Planning Metrics**: Trend analysis for procurement decisions
+
+### 5. GPU SLO/SLI Dashboard (`gpu-slo.json`)
+**Use case**: SRE operations, SLA compliance, reliability engineering
+
+- **SLI Gauges**: GPU availability, memory availability, thermal headroom
+- **SLO Trend Analysis**: 24-hour SLI trends with target lines
+- **Error Budget Tracking**: Budget consumption and remaining capacity
+- **Burn Rate Analysis**: Fast (1h) and slow (6h) burn rate indicators
+- **Per-GPU SLI Breakdown**: Detailed health status table per device
+- **SLO Compliance Reports**: Hourly breakdown of time in each health state
+- **Latency SLIs**: Agent collection P95/P99 for data freshness monitoring
+
+## Operational Scenarios
+
+### Scenario 1: P99 Latency Spike Investigation
+**Dashboard**: GPU Troubleshooting → P99 Analysis section
+
+1. Check kernel execution time histogram for spike patterns
+2. Correlate with thermal throttling events
+3. Identify affected processes via process trace view
+4. Check memory pressure during spike timeframe
+
+### Scenario 2: OOM Prevention
+**Dashboard**: GPU Troubleshooting → OOM Risk section + Capacity Planning
+
+1. Monitor memory exhaustion prediction (7-day forecast)
+2. Identify top memory consumers by process
+3. Check memory allocation rate trends
+4. Set alerts for memory pressure thresholds
+
+### Scenario 3: Cost Optimization
+**Dashboard**: GPU Capacity Planning → Utilization Efficiency
+
+1. Identify GPUs with <20% average utilization
+2. Review underutilization duration patterns
+3. Correlate low utilization with specific workloads
+4. Generate recommendations for consolidation
+
+### Scenario 4: SLO Breach Prevention
+**Dashboard**: GPU SLO/SLI → Burn Rate Analysis
+
+1. Monitor fast burn rate (1h window) for immediate risks
+2. Track slow burn rate (6h window) for gradual degradation
+3. Review error budget remaining for the period
+4. Investigate contributing factors via troubleshooting dashboard
+
+### Scenario 5: Incident Response
+**Dashboard**: GPU Troubleshooting → Error Correlation
+
+1. Start with health score drop timeline
+2. Check ECC errors and throttling correlation
+3. Identify affected processes and namespaces
+4. Review thermal and power anomalies
 
 ## Alert Configuration
 

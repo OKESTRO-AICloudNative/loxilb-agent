@@ -120,13 +120,14 @@ type GPUEvent struct {
 
 // EBPFMonitorConfig holds configuration for eBPF monitor
 type EBPFMonitorConfig struct {
-	CUDALibPath       string        // Path to CUDA runtime library
-	SamplingRate      uint32        // Sampling rate (1=100%, 100=1%)
-	RingBufEnabled    bool          // Enable ring buffer events
-	PollInterval      time.Duration // Interval for polling eBPF maps
-	CleanupInterval   time.Duration // Fallback cleanup interval
-	AgingThresholdSec uint32        // Fallback aging threshold
-	DebugLevel        int           // Debug logging level
+	CUDALibPath        string        // Path to CUDA runtime library
+	AdditionalCUDALibs []string      // Additional CUDA library paths (PyTorch, TensorFlow, etc.)
+	SamplingRate       uint32        // Sampling rate (1=100%, 100=1%)
+	RingBufEnabled     bool          // Enable ring buffer events
+	PollInterval       time.Duration // Interval for polling eBPF maps
+	CleanupInterval    time.Duration // Fallback cleanup interval
+	AgingThresholdSec  uint32        // Fallback aging threshold
+	DebugLevel         int           // Debug logging level
 
 	// Production probe strategy configuration
 	ProbeStrategy      string // auto, kprobe-only, uprobe-only, hybrid

@@ -52,9 +52,18 @@ Provides real-time GPU resource monitoring and intelligent endpoint health manag
 	rootCmd.PersistentFlags().StringSliceVar(&opts.GPUIDs, "gpu-ids", []string{"all"}, "GPU IDs to monitor (comma-separated or 'all')")
 	rootCmd.PersistentFlags().DurationVar(&opts.MetricsInterval, "metrics-interval", 5*time.Second, "Metrics collection interval")
 	rootCmd.PersistentFlags().StringVar(&opts.PrometheusAddr, "prometheus-addr", ":9090", "Prometheus metrics server address")
+	rootCmd.PersistentFlags().StringVar(&opts.PrometheusAddr, "prometheus-port", ":9090", "Prometheus metrics server address (alias)")
 	rootCmd.PersistentFlags().StringVar(&opts.GRPCAddr, "grpc-addr", ":50051", "gRPC API server address")
 	rootCmd.PersistentFlags().BoolVar(&opts.TestMode, "test-mode", false, "Run in test mode (collect but don't send to loxilb)")
 	rootCmd.PersistentFlags().BoolVar(&opts.DevMode, "dev-mode", false, "Enable development mode features")
+
+	// CUDA configuration
+	rootCmd.PersistentFlags().StringSliceVar(&opts.CUDALibPaths, "cuda-lib-paths", []string{}, "Additional CUDA library paths (e.g., PyTorch bundled libcudart.so)")
+
+	// vLLM monitoring flags
+	rootCmd.PersistentFlags().BoolVar(&opts.EnableVLLMHelloTracing, "enable-vllm-hello-tracing", false, "Enable vLLM hello world marker tracing (verification)")
+	rootCmd.PersistentFlags().BoolVar(&opts.EnableVLLMPhaseTracing, "enable-vllm-phase-tracing", false, "Enable vLLM prefill/decode phase detection")
+	rootCmd.PersistentFlags().BoolVar(&opts.EnableVLLMMonitoring, "enable-vllm-monitoring", false, "Enable full vLLM production monitoring (20+ markers)")
 
 	// Production monitoring flags
 	rootCmd.PersistentFlags().StringVar(&opts.ProbeStrategy, "probe-strategy", "auto", "eBPF probe strategy (auto, kprobe-only, uprobe-only, hybrid)")
@@ -80,6 +89,12 @@ func runAgent(opts *options.Options) error {
 			ForceColors:   true,
 		})
 	}
+
+	// Debug: Log CUDA lib paths from command line
+	logrus.WithFields(logrus.Fields{
+		"cuda_lib_paths": opts.CUDALibPaths,
+		"count":          len(opts.CUDALibPaths),
+	}).Debug("Command-line CUDA lib paths parsed")
 
 	logrus.WithField("version", BuildInfo).Info("Starting loxilb eBPF GPU agent")
 

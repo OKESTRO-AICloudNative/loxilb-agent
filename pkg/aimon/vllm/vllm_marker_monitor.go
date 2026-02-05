@@ -1,0 +1,808 @@
+//go:build linux
+// +build linux
+
+/*
+ * vllm_marker_monitor.go: vLLM Marker Uprobe Event Monitor
+ * Copyright (c) 2024-2026 LoxiLB Authors
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * This module implements the FrameworkMonitor interface for vLLM,
+ * reading uprobe events from the marker library via ring buffer.
+ *
+ * Complements the GPU-based phase detection in gpumon/vllm_phase_monitor.go
+ * by providing CPU-side visibility into vLLM inference lifecycle.
+ *
+ * Reference: docs/VLLM_PRODUCTION_INSTRUMENTATION_PLAN.md
+ */
+
+package vllm
+
+import (
+	"context"
+	"encoding/binary"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unsafe"
+
+	"github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/link"
+	"github.com/cilium/ebpf/ringbuf"
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/aimon/common"
+)
+
+// Event type constants matching ai_framework_common.bpf.h
+const (
+	AIEventRequestArrive   = 1
+	AIEventRequestComplete = 2
+	AIEventRequestPreempt  = 3
+	AIEventScheduleStart   = 12
+	AIEventScheduleEnd     = 13
+	AIEventPrefillStart    = 22
+	AIEventPrefillEnd      = 23
+	AIEventDecodeStart     = 24
+	AIEventDecodeEnd       = 25
+	AIEventForwardStart    = 26
+	AIEventForwardEnd      = 27
+	AIEventAttentionStart  = 28
+	AIEventAttentionEnd    = 29
+	AIEventKVCacheAlloc    = 30
+	AIEventKVCacheFree     = 31
+	AIEventKVCacheHit      = 32
+	AIEventSampleStart     = 40
+	AIEventSampleEnd       = 41
+	AIEventDraftStart      = 45
+	AIEventDraftEnd        = 46
+	AIEventHello           = 50
+)
+
+// Framework type constant
+const AIFrameworkVLLM = 1
+
+// EventHeader matches struct ai_event_header from BPF
+type EventHeader struct {
+	TimestampNs   uint64
+	PID           uint32
+	TID           uint32
+	FrameworkType uint8
+	EventType     uint8
+	EventFlags    uint8
+	Reserved      uint8
+	Padding       uint32
+}
+
+// VLLMMarkerMonitor implements the FrameworkMonitor interface for vLLM
+type VLLMMarkerMonitor struct {
+	mu sync.RWMutex
+
+	// Configuration
+	markerLibPath string
+	bpfObjPath    string
+
+	// eBPF resources
+	collection *ebpf.Collection
+	ringBuf    *ringbuf.Reader
+	links      []link.Link
+
+	// State
+	initialized bool
+	running     bool
+	stopCh      chan struct{}
+	doneCh      chan struct{}
+
+	// Event processing
+	eventCh    chan *common.AIFrameworkEvent
+	correlator *common.EventCorrelator
+
+	// Metrics
+	metrics        *common.VLLMMetrics
+	node           string
+	deviceID       string
+	eventsReceived uint64
+	eventsDropped  uint64
+	parseErrors    uint64
+
+	// Per-process tracking
+	attachedPIDs map[int]struct{}
+}
+
+// VLLMMarkerMonitorConfig holds configuration for the monitor
+type VLLMMarkerMonitorConfig struct {
+	MarkerLibPath string // Path to libvllm_markers.so
+	BPFObjPath    string // Path to compiled BPF object
+	EventChanSize int    // Event channel buffer size
+}
+
+// NewVLLMMarkerMonitor creates a new vLLM marker monitor
+func NewVLLMMarkerMonitor(cfg *VLLMMarkerMonitorConfig) *VLLMMarkerMonitor {
+	markerLibPath := "/usr/local/lib/libvllm_markers.so"
+	bpfObjPath := "/etc/loxilb/ebpf/vllm_marker_uprobe.bpf.o"
+	eventChanSize := 10000
+
+	if cfg != nil {
+		if cfg.MarkerLibPath != "" {
+			markerLibPath = cfg.MarkerLibPath
+		}
+		if cfg.BPFObjPath != "" {
+			bpfObjPath = cfg.BPFObjPath
+		}
+		if cfg.EventChanSize > 0 {
+			eventChanSize = cfg.EventChanSize
+		}
+	}
+
+	return &VLLMMarkerMonitor{
+		markerLibPath: markerLibPath,
+		bpfObjPath:    bpfObjPath,
+		stopCh:        make(chan struct{}),
+		doneCh:        make(chan struct{}),
+		eventCh:       make(chan *common.AIFrameworkEvent, eventChanSize),
+		correlator:    common.NewEventCorrelator(5*time.Minute, 10000),
+		attachedPIDs:  make(map[int]struct{}), node: "localhost",
+		deviceID: "0"}
+}
+
+// GetFrameworkName returns the framework name
+func (m *VLLMMarkerMonitor) GetFrameworkName() string {
+	return "vllm"
+}
+
+// Initialize prepares the monitor for operation
+func (m *VLLMMarkerMonitor) Initialize(ctx context.Context) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if m.initialized {
+		return nil
+	}
+
+	// Initialize metrics
+	m.metrics = common.NewVLLMMetrics()
+
+	m.initialized = true
+	log.Printf("[vllm-marker-monitor] Initialized (lib=%s)", m.markerLibPath)
+	return nil
+}
+
+// LoadEBPFPrograms loads the BPF programs
+func (m *VLLMMarkerMonitor) LoadEBPFPrograms(ctx context.Context) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if !m.initialized {
+		return fmt.Errorf("monitor not initialized")
+	}
+
+	// Load the BPF object file
+	spec, err := ebpf.LoadCollectionSpec(m.bpfObjPath)
+	if err != nil {
+		return fmt.Errorf("failed to load BPF spec: %w", err)
+	}
+
+	coll, err := ebpf.NewCollection(spec)
+	if err != nil {
+		return fmt.Errorf("failed to create BPF collection: %w", err)
+	}
+	m.collection = coll
+
+	// Open ring buffer reader
+	rb, err := ringbuf.NewReader(coll.Maps["vllm_marker_events"])
+	if err != nil {
+		coll.Close()
+		return fmt.Errorf("failed to open ring buffer: %w", err)
+	}
+	m.ringBuf = rb
+
+	log.Printf("[vllm-marker-monitor] BPF programs loaded from %s", m.bpfObjPath)
+	return nil
+}
+
+// AttachProbes attaches uprobes to a specific process
+func (m *VLLMMarkerMonitor) AttachProbes(ctx context.Context, pid int) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if m.collection == nil {
+		return fmt.Errorf("BPF programs not loaded")
+	}
+
+	if _, exists := m.attachedPIDs[pid]; exists {
+		return nil // Already attached
+	}
+
+	// Define uprobe attachment targets
+	probeTargets := []struct {
+		funcName string
+		progName string
+	}{
+		{"vllm_mark_hello", "uprobe_hello"},
+		{"vllm_mark_request_arrive", "uprobe_request_arrive"},
+		{"vllm_mark_request_complete", "uprobe_request_complete"},
+		{"vllm_mark_request_preempt", "uprobe_request_preempt"},
+		{"vllm_mark_schedule_start", "uprobe_schedule_start"},
+		{"vllm_mark_schedule_end", "uprobe_schedule_end"},
+		{"vllm_mark_prefill_start", "uprobe_prefill_start"},
+		{"vllm_mark_prefill_end", "uprobe_prefill_end"},
+		{"vllm_mark_decode_start", "uprobe_decode_start"},
+		{"vllm_mark_decode_end", "uprobe_decode_end"},
+		{"vllm_mark_forward_start", "uprobe_forward_start"},
+		{"vllm_mark_forward_end", "uprobe_forward_end"},
+		{"vllm_mark_sample_start", "uprobe_sample_start"},
+		{"vllm_mark_sample_end", "uprobe_sample_end"},
+		{"vllm_mark_attention_start", "uprobe_attention_start"},
+		{"vllm_mark_attention_end", "uprobe_attention_end"},
+		{"vllm_mark_kv_cache_alloc", "uprobe_kv_cache_alloc"},
+		{"vllm_mark_kv_cache_free", "uprobe_kv_cache_free"},
+		{"vllm_mark_kv_cache_hit", "uprobe_kv_cache_hit"},
+		{"vllm_mark_draft_start", "uprobe_draft_start"},
+		{"vllm_mark_draft_end", "uprobe_draft_end"},
+	}
+
+	// Attach uprobes
+	ex, err := link.OpenExecutable(m.markerLibPath)
+	if err != nil {
+		return fmt.Errorf("failed to open executable %s: %w", m.markerLibPath, err)
+	}
+
+	for _, target := range probeTargets {
+		prog := m.collection.Programs[target.progName]
+		if prog == nil {
+			log.Printf("[vllm-marker-monitor] Warning: program %s not found", target.progName)
+			continue
+		}
+
+		l, err := ex.Uprobe(target.funcName, prog, &link.UprobeOptions{
+			PID: pid,
+		})
+		if err != nil {
+			log.Printf("[vllm-marker-monitor] Warning: failed to attach uprobe %s: %v", target.funcName, err)
+			continue
+		}
+		m.links = append(m.links, l)
+	}
+
+	m.attachedPIDs[pid] = struct{}{}
+	log.Printf("[vllm-marker-monitor] Attached %d uprobes to PID %d", len(m.links), pid)
+	return nil
+}
+
+// DetachProbes detaches uprobes from a specific process
+func (m *VLLMMarkerMonitor) DetachProbes(ctx context.Context, pid int) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if _, exists := m.attachedPIDs[pid]; !exists {
+		return nil // Not attached
+	}
+
+	// Close all links
+	for _, l := range m.links {
+		l.Close()
+	}
+	m.links = nil
+	delete(m.attachedPIDs, pid)
+
+	log.Printf("[vllm-marker-monitor] Detached uprobes from PID %d", pid)
+	return nil
+}
+
+// discoverAndAttachProcesses finds Python processes using the marker library and attaches uprobes
+func (m *VLLMMarkerMonitor) discoverAndAttachProcesses(ctx context.Context) error {
+	// Find all Python processes
+	procDir := "/proc"
+	entries, err := os.ReadDir(procDir)
+	if err != nil {
+		return fmt.Errorf("failed to read /proc: %w", err)
+	}
+
+	attached := 0
+	newlyAttached := 0
+	for _, entry := range entries {
+		// Skip non-numeric directories (PIDs)
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil {
+			continue
+		}
+
+		// Check if already attached (must check BEFORE calling AttachProbes)
+		m.mu.RLock()
+		_, alreadyAttached := m.attachedPIDs[pid]
+		m.mu.RUnlock()
+
+		if alreadyAttached {
+			attached++
+			continue // Skip already-attached processes
+		}
+
+		// Check if this process has loaded the marker library
+		mapsPath := filepath.Join(procDir, entry.Name(), "maps")
+		mapsData, err := os.ReadFile(mapsPath)
+		if err != nil {
+			continue
+		}
+
+		// Look for libvllm_markers.so in the process memory maps
+		maps := string(mapsData)
+		if strings.Contains(maps, "libvllm_markers.so") {
+			// Extract the actual library path from maps
+			actualLibPath := m.extractLibraryPath(maps)
+			if actualLibPath != "" && actualLibPath != m.markerLibPath {
+				log.Printf("[vllm-marker-monitor] ⚠️  Process PID=%d loaded library from: %s", pid, actualLibPath)
+				log.Printf("[vllm-marker-monitor] ⚠️  Agent configured for: %s", m.markerLibPath)
+				log.Printf("[vllm-marker-monitor] 🔄 Updating library path to match running process")
+				m.markerLibPath = actualLibPath
+			}
+
+			// Check cmdline to see if it's a Python process
+			cmdlinePath := filepath.Join(procDir, entry.Name(), "cmdline")
+			cmdline, err := os.ReadFile(cmdlinePath)
+			if err != nil {
+				continue
+			}
+
+			// Check if it's Python-related (python, python3, or vllm/VLLM process)
+			cmdStr := strings.ToLower(string(cmdline))
+			if strings.Contains(cmdStr, "python") || strings.Contains(cmdStr, "vllm") {
+				log.Printf("[vllm-marker-monitor] 🔍 Found NEW vLLM process: PID=%d", pid)
+
+				// Attach uprobes to this process
+				if err := m.AttachProbes(ctx, pid); err != nil {
+					log.Printf("[vllm-marker-monitor] ⚠️  Failed to attach to PID %d: %v", pid, err)
+				} else {
+					log.Printf("[vllm-marker-monitor] ✅ Successfully attached to PID %d", pid)
+					attached++
+					newlyAttached++
+				}
+			}
+		}
+	}
+
+	if attached == 0 {
+		log.Printf("[vllm-marker-monitor] ⚠️  No vLLM processes found with libvllm_markers.so loaded")
+		log.Printf("[vllm-marker-monitor] Make sure vLLM is running and has imported the markers module")
+		log.Printf("[vllm-marker-monitor] Check: lsof | grep libvllm_markers.so")
+	} else if newlyAttached > 0 {
+		log.Printf("[vllm-marker-monitor] ✅ Attached to %d vLLM process(es) (%d newly attached)", attached, newlyAttached)
+	}
+	// Don't log if just re-discovering already-attached processes
+
+	return nil
+}
+
+// extractLibraryPath extracts the full path to libvllm_markers.so from /proc/PID/maps
+func (m *VLLMMarkerMonitor) extractLibraryPath(maps string) string {
+	// Parse maps file to find the library path
+	// Format: address-range perms offset dev inode pathname
+	// Example: 7e0943e06000-7e0943e07000 r--p 00000000 103:02 2134429 /path/to/libvllm_markers.so
+
+	lines := strings.Split(maps, "\n")
+	for _, line := range lines {
+		if strings.Contains(line, "libvllm_markers.so") {
+			// Extract the pathname (last field)
+			fields := strings.Fields(line)
+			if len(fields) >= 6 {
+				return fields[5]
+			}
+		}
+	}
+	return ""
+}
+
+// periodicProcessDiscovery periodically checks for new vLLM processes
+func (m *VLLMMarkerMonitor) periodicProcessDiscovery(ctx context.Context) {
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-m.stopCh:
+			return
+		case <-ticker.C:
+			// Discover and attach to any new processes
+			m.discoverAndAttachProcesses(ctx)
+		}
+	}
+}
+
+// Start begins event processing
+func (m *VLLMMarkerMonitor) Start(ctx context.Context) error {
+	m.mu.Lock()
+	if m.running {
+		m.mu.Unlock()
+		return nil
+	}
+	m.mu.Unlock()
+
+	// Initialize if not already done
+	if !m.initialized {
+		if err := m.Initialize(ctx); err != nil {
+			return fmt.Errorf("failed to initialize: %w", err)
+		}
+	}
+
+	// Load eBPF programs if not already loaded
+	if m.collection == nil {
+		if err := m.LoadEBPFPrograms(ctx); err != nil {
+			return fmt.Errorf("failed to load eBPF programs: %w", err)
+		}
+	}
+
+	m.mu.Lock()
+	m.running = true
+	m.mu.Unlock()
+
+	// Discover and attach to existing Python processes loading the marker library
+	if err := m.discoverAndAttachProcesses(ctx); err != nil {
+		log.Printf("[vllm-marker-monitor] Warning: Failed to discover processes: %v", err)
+		log.Printf("[vllm-marker-monitor] You can manually attach to a vLLM process using AttachProbes(pid)")
+	}
+
+	// Start ring buffer reader goroutine
+	go m.readEvents(ctx)
+
+	// Start event processor goroutine
+	go m.processEvents(ctx)
+
+	// Start process discovery goroutine (periodic check for new processes)
+	go m.periodicProcessDiscovery(ctx)
+
+	log.Printf("[vllm-marker-monitor] Started event processing")
+	return nil
+}
+
+// readEvents reads events from the ring buffer
+func (m *VLLMMarkerMonitor) readEvents(ctx context.Context) {
+	defer close(m.doneCh)
+
+	log.Printf("[vllm-marker-monitor] 🔔 Ring buffer reader started")
+
+	// Heartbeat counter for debugging
+	readCount := uint64(0)
+
+	for {
+		select {
+		case <-ctx.Done():
+			log.Printf("[vllm-marker-monitor] Ring buffer reader stopping (ctx done)")
+			return
+		case <-m.stopCh:
+			log.Printf("[vllm-marker-monitor] Ring buffer reader stopping (stopCh)")
+			return
+		default:
+		}
+
+		record, err := m.ringBuf.Read()
+		readCount++
+
+		// Log every 10000 reads for heartbeat
+		if readCount%10000 == 0 {
+			log.Printf("[vllm-marker-monitor] 💓 Heartbeat: %d events received, %d parse errors, %d dropped",
+				atomic.LoadUint64(&m.eventsReceived), atomic.LoadUint64(&m.parseErrors), atomic.LoadUint64(&m.eventsDropped))
+		}
+
+		if err != nil {
+			if err == ringbuf.ErrClosed {
+				log.Printf("[vllm-marker-monitor] Ring buffer closed")
+				return
+			}
+			atomic.AddUint64(&m.parseErrors, 1)
+			log.Printf("[vllm-marker-monitor] ⚠️  Ring buffer read error: %v", err)
+			continue
+		}
+
+		event, err := m.parseEvent(record.RawSample)
+		if err != nil {
+			atomic.AddUint64(&m.parseErrors, 1)
+			log.Printf("[vllm-marker-monitor] ⚠️  Parse error: %v", err)
+			continue
+		}
+
+		atomic.AddUint64(&m.eventsReceived, 1)
+
+		select {
+		case m.eventCh <- event:
+		default:
+			atomic.AddUint64(&m.eventsDropped, 1)
+			log.Printf("[vllm-marker-monitor] ⚠️  Event dropped (channel full)")
+		}
+	}
+}
+
+// parseEvent parses a raw event from the ring buffer
+func (m *VLLMMarkerMonitor) parseEvent(data []byte) (*common.AIFrameworkEvent, error) {
+	if len(data) < int(unsafe.Sizeof(EventHeader{})) {
+		return nil, fmt.Errorf("event too short: %d bytes", len(data))
+	}
+
+	// Parse header
+	header := EventHeader{
+		TimestampNs:   binary.LittleEndian.Uint64(data[0:8]),
+		PID:           binary.LittleEndian.Uint32(data[8:12]),
+		TID:           binary.LittleEndian.Uint32(data[12:16]),
+		FrameworkType: data[16],
+		EventType:     data[17],
+		EventFlags:    data[18],
+		Reserved:      data[19],
+		Padding:       binary.LittleEndian.Uint32(data[20:24]),
+	}
+
+	event := &common.AIFrameworkEvent{
+		TimestampNs:   header.TimestampNs,
+		PID:           header.PID,
+		TID:           header.TID,
+		FrameworkType: common.FrameworkType(header.FrameworkType),
+		EventType:     common.EventType(header.EventType),
+	}
+
+	// Parse event-specific data based on type
+	payloadOffset := 32 // Size of header
+	payload := data[payloadOffset:]
+
+	switch header.EventType {
+	case AIEventHello:
+		if len(payload) >= 16 {
+			event.MagicNumber = binary.LittleEndian.Uint64(payload[0:8])
+			event.Sequence = binary.LittleEndian.Uint32(payload[8:12])
+		}
+
+	case AIEventRequestArrive:
+		if len(payload) >= 24 {
+			event.RequestIDHigh = binary.LittleEndian.Uint64(payload[0:8])
+			event.RequestIDLow = binary.LittleEndian.Uint64(payload[8:16])
+			event.PromptTokens = binary.LittleEndian.Uint32(payload[16:20])
+		}
+
+	case AIEventRequestComplete:
+		if len(payload) >= 24 {
+			event.RequestIDHigh = binary.LittleEndian.Uint64(payload[0:8])
+			event.RequestIDLow = binary.LittleEndian.Uint64(payload[8:16])
+			event.TotalTokens = binary.LittleEndian.Uint32(payload[16:20])
+			event.Status = binary.LittleEndian.Uint32(payload[20:24])
+		}
+
+	case AIEventScheduleStart:
+		if len(payload) >= 8 {
+			event.RunningRequests = binary.LittleEndian.Uint32(payload[0:4])
+			event.WaitingRequests = binary.LittleEndian.Uint32(payload[4:8])
+		}
+
+	case AIEventScheduleEnd:
+		if len(payload) >= 32 {
+			event.BatchSize = binary.LittleEndian.Uint32(payload[0:4])
+			event.ScheduledTokens = binary.LittleEndian.Uint32(payload[4:8])
+			event.PrefillTokens = binary.LittleEndian.Uint32(payload[8:12])
+			event.DecodeTokens = binary.LittleEndian.Uint32(payload[12:16])
+			event.PreemptedRequests = binary.LittleEndian.Uint32(payload[16:20])
+			event.DurationNs = binary.LittleEndian.Uint64(payload[24:32])
+		}
+
+	case AIEventPrefillStart, AIEventPrefillEnd:
+		if len(payload) >= 32 {
+			event.RequestIDHigh = binary.LittleEndian.Uint64(payload[0:8])
+			event.RequestIDLow = binary.LittleEndian.Uint64(payload[8:16])
+			event.NumTokens = binary.LittleEndian.Uint32(payload[16:20])
+			if header.EventType == AIEventPrefillEnd && len(payload) >= 32 {
+				event.DurationNs = binary.LittleEndian.Uint64(payload[24:32])
+			}
+		}
+
+	case AIEventDecodeStart:
+		if len(payload) >= 8 {
+			event.BatchSize = binary.LittleEndian.Uint32(payload[0:4])
+			event.Iteration = binary.LittleEndian.Uint32(payload[4:8])
+		}
+
+	case AIEventDecodeEnd:
+		if len(payload) >= 16 {
+			event.BatchSize = binary.LittleEndian.Uint32(payload[0:4])
+			event.TokensGenerated = binary.LittleEndian.Uint32(payload[4:8])
+			event.DurationNs = binary.LittleEndian.Uint64(payload[8:16])
+		}
+
+	case AIEventForwardStart, AIEventForwardEnd:
+		if len(payload) >= 8 {
+			event.BatchSize = binary.LittleEndian.Uint32(payload[0:4])
+			event.NumTokens = binary.LittleEndian.Uint32(payload[4:8])
+			if header.EventType == AIEventForwardEnd && len(payload) >= 16 {
+				event.DurationNs = binary.LittleEndian.Uint64(payload[8:16])
+			}
+		}
+
+	case AIEventSampleStart, AIEventSampleEnd:
+		if len(payload) >= 8 {
+			event.BatchSize = binary.LittleEndian.Uint32(payload[0:4])
+			if header.EventType == AIEventSampleEnd && len(payload) >= 16 {
+				event.TokensSampled = binary.LittleEndian.Uint32(payload[4:8])
+				event.DurationNs = binary.LittleEndian.Uint64(payload[8:16])
+			}
+		}
+
+	case AIEventKVCacheAlloc, AIEventKVCacheFree:
+		if len(payload) >= 32 {
+			event.RequestIDHigh = binary.LittleEndian.Uint64(payload[0:8])
+			event.RequestIDLow = binary.LittleEndian.Uint64(payload[8:16])
+			event.Blocks = binary.LittleEndian.Uint32(payload[16:20])
+			event.Bytes = binary.LittleEndian.Uint64(payload[24:32])
+		}
+
+	case AIEventKVCacheHit:
+		if len(payload) >= 24 {
+			event.RequestIDHigh = binary.LittleEndian.Uint64(payload[0:8])
+			event.RequestIDLow = binary.LittleEndian.Uint64(payload[8:16])
+			event.BlocksHit = binary.LittleEndian.Uint32(payload[16:20])
+		}
+	}
+
+	return event, nil
+}
+
+// processEvents processes events from the channel
+func (m *VLLMMarkerMonitor) processEvents(ctx context.Context) {
+	log.Printf("[vllm-marker-monitor] 📬 Event processor started")
+
+	for {
+		select {
+		case <-ctx.Done():
+			log.Printf("[vllm-marker-monitor] Event processor stopping (ctx done)")
+			return
+		case <-m.stopCh:
+			log.Printf("[vllm-marker-monitor] Event processor stopping (stopCh)")
+			return
+		case event := <-m.eventCh:
+			m.ProcessEvent(ctx, event)
+		}
+	}
+}
+
+// ProcessEvent processes a single event and updates metrics
+func (m *VLLMMarkerMonitor) ProcessEvent(ctx context.Context, event *common.AIFrameworkEvent) error {
+	if m.metrics == nil {
+		return nil
+	}
+
+	switch event.EventType {
+	case common.EventType(AIEventRequestArrive):
+		m.metrics.RequestsTotal.WithLabelValues(m.node, m.deviceID, "success").Inc()
+		m.metrics.RequestsActive.WithLabelValues(m.node, m.deviceID).Inc()
+
+	case common.EventType(AIEventRequestComplete):
+		m.metrics.RequestsActive.WithLabelValues(m.node, m.deviceID).Dec()
+		if event.Status == 0 {
+			// Success
+		} else {
+			m.metrics.ErrorsTotal.WithLabelValues(m.node, m.deviceID, "request_failed").Inc()
+		}
+
+	case common.EventType(AIEventScheduleStart):
+		m.metrics.ScheduleRunning.WithLabelValues(m.node, m.deviceID).Set(float64(event.RunningRequests))
+		m.metrics.ScheduleWaiting.WithLabelValues(m.node, m.deviceID).Set(float64(event.WaitingRequests))
+
+	case common.EventType(AIEventScheduleEnd):
+		durationSec := float64(event.DurationNs) / 1e9
+		m.metrics.ScheduleDuration.WithLabelValues(m.node, m.deviceID).Observe(durationSec)
+		m.metrics.ScheduleBatchSize.WithLabelValues(m.node, m.deviceID).Set(float64(event.BatchSize))
+		if event.PreemptedRequests > 0 {
+			m.metrics.SchedulePreemptions.WithLabelValues(m.node, m.deviceID).Add(float64(event.PreemptedRequests))
+		}
+
+	case common.EventType(AIEventPrefillEnd):
+		durationSec := float64(event.DurationNs) / 1e9
+		m.metrics.PrefillDuration.WithLabelValues(m.node, m.deviceID).Observe(durationSec)
+
+	case common.EventType(AIEventDecodeEnd):
+		durationSec := float64(event.DurationNs) / 1e9
+		m.metrics.DecodeDuration.WithLabelValues(m.node, m.deviceID).Observe(durationSec)
+
+	case common.EventType(AIEventForwardEnd):
+		durationSec := float64(event.DurationNs) / 1e9
+		m.metrics.ForwardDuration.WithLabelValues(m.node, m.deviceID).Observe(durationSec)
+
+	case common.EventType(AIEventSampleEnd):
+		durationSec := float64(event.DurationNs) / 1e9
+		m.metrics.SampleDuration.WithLabelValues(m.node, m.deviceID).Observe(durationSec)
+
+	case common.EventType(AIEventKVCacheAlloc):
+		m.metrics.KVCacheBlocks.WithLabelValues(m.node, m.deviceID, "allocated").Add(float64(event.Blocks))
+
+	case common.EventType(AIEventKVCacheFree):
+		m.metrics.KVCacheBlocks.WithLabelValues(m.node, m.deviceID, "free").Sub(float64(event.Blocks))
+
+	case common.EventType(AIEventKVCacheHit):
+		// KVCache hit tracking - not available in current metrics
+	}
+
+	// Correlate events for request lifecycle tracking
+	if m.correlator != nil {
+		m.correlator.ProcessEvent(event)
+	}
+
+	return nil
+}
+
+// GetMetrics returns the Prometheus metrics collectors
+func (m *VLLMMarkerMonitor) GetMetrics() []prometheus.Collector {
+	if m.metrics == nil {
+		return nil
+	}
+
+	return []prometheus.Collector{
+		m.metrics.RequestsTotal,
+		m.metrics.RequestsActive,
+		m.metrics.RequestDuration,
+		m.metrics.BatchSize,
+		m.metrics.InferenceDuration,
+		m.metrics.MemoryFreed,
+		m.metrics.ErrorsTotal,
+		m.metrics.ScheduleDuration,
+		m.metrics.ScheduleRunning,
+		m.metrics.ScheduleWaiting,
+		m.metrics.SchedulePreemptions,
+		m.metrics.PrefillDuration,
+		m.metrics.DecodeDuration,
+		m.metrics.ForwardDuration,
+		m.metrics.SampleDuration,
+		m.metrics.KVCacheBlocks,
+	}
+}
+
+// Stop stops event processing
+func (m *VLLMMarkerMonitor) Stop(ctx context.Context) error {
+	m.mu.Lock()
+	if !m.running {
+		m.mu.Unlock()
+		return nil
+	}
+	m.running = false
+	m.mu.Unlock()
+
+	close(m.stopCh)
+
+	// Wait for goroutines to finish
+	select {
+	case <-m.doneCh:
+	case <-time.After(5 * time.Second):
+		log.Printf("[vllm-marker-monitor] Stop timed out")
+	}
+
+	// Close ring buffer
+	if m.ringBuf != nil {
+		m.ringBuf.Close()
+	}
+
+	// Close links
+	for _, l := range m.links {
+		l.Close()
+	}
+
+	// Close collection
+	if m.collection != nil {
+		m.collection.Close()
+	}
+
+	log.Printf("[vllm-marker-monitor] Stopped. Events: received=%d dropped=%d errors=%d",
+		atomic.LoadUint64(&m.eventsReceived),
+		atomic.LoadUint64(&m.eventsDropped),
+		atomic.LoadUint64(&m.parseErrors))
+
+	return nil
+}
+
+// GetStatistics returns monitor statistics
+func (m *VLLMMarkerMonitor) GetStatistics() (received, dropped, errors uint64) {
+	return atomic.LoadUint64(&m.eventsReceived),
+		atomic.LoadUint64(&m.eventsDropped),
+		atomic.LoadUint64(&m.parseErrors)
+}
+
+// Ensure VLLMMarkerMonitor implements FrameworkMonitor interface
+var _ common.FrameworkMonitor = (*VLLMMarkerMonitor)(nil)

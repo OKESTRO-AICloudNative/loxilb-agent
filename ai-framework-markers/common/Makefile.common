@@ -1,0 +1,36 @@
+# Makefile.common: Shared Build Rules for AI Framework Markers
+# Copyright (c) 2024-2026 LoxiLB Authors
+#
+# Include this from framework-specific Makefiles
+
+# Compiler settings
+CC ?= gcc
+CFLAGS += -fPIC -O2 -Wall -Wextra -I../common
+
+# Linker settings for shared library
+LDFLAGS += -shared
+
+# Installation directories
+PREFIX ?= /usr/local
+LIBDIR ?= $(PREFIX)/lib
+INCLUDEDIR ?= $(PREFIX)/include/ai-framework-markers
+
+# Common source files
+COMMON_SRCS = ../common/marker_common.c
+COMMON_OBJS = $(COMMON_SRCS:.c=.o)
+
+# Default target (to be defined by framework Makefile)
+.PHONY: all clean install uninstall
+
+# Pattern rules
+%.o: %.c
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+# Install header files
+install-headers:
+	install -d $(DESTDIR)$(INCLUDEDIR)
+	install -m 644 ../common/marker_common.h $(DESTDIR)$(INCLUDEDIR)/
+
+# Clean common objects
+clean-common:
+	rm -f $(COMMON_OBJS)
