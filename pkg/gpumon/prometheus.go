@@ -42,7 +42,7 @@ func DefaultPrometheusConfig() *PrometheusConfig {
 	return &PrometheusConfig{
 		ListenAddr: ":9090",
 		MetricPath: "/metrics",
-		Namespace:  "gpu_agent",
+		Namespace:  "loxilb_agent",
 	}
 }
 
@@ -111,7 +111,7 @@ func NewPrometheusExporter(opts interface{}) (PrometheusExporter, error) {
 		promConfig := &PrometheusConfig{
 			ListenAddr: config.PrometheusAddr,
 			MetricPath: "/metrics",
-			Namespace:  "gpu_agent",
+			Namespace:  "loxilb_agent",
 		}
 		return NewPrometheusExporterReal(promConfig)
 	}

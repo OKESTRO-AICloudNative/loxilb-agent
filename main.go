@@ -28,6 +28,7 @@ import (
 	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/gpumon"
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 var BuildInfo string
@@ -42,7 +43,7 @@ func main() {
 Provides real-time GPU resource monitoring and intelligent endpoint health management.`,
 		Version: BuildInfo,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runAgent(&opts)
+			return runAgent(&opts, cmd)
 		},
 	}
 
@@ -52,7 +53,6 @@ Provides real-time GPU resource monitoring and intelligent endpoint health manag
 	rootCmd.PersistentFlags().StringSliceVar(&opts.GPUIDs, "gpu-ids", []string{"all"}, "GPU IDs to monitor (comma-separated or 'all')")
 	rootCmd.PersistentFlags().DurationVar(&opts.MetricsInterval, "metrics-interval", 5*time.Second, "Metrics collection interval")
 	rootCmd.PersistentFlags().StringVar(&opts.PrometheusAddr, "prometheus-addr", ":9090", "Prometheus metrics server address")
-	rootCmd.PersistentFlags().StringVar(&opts.PrometheusAddr, "prometheus-port", ":9090", "Prometheus metrics server address (alias)")
 	rootCmd.PersistentFlags().StringVar(&opts.GRPCAddr, "grpc-addr", ":50051", "gRPC API server address")
 	rootCmd.PersistentFlags().BoolVar(&opts.TestMode, "test-mode", false, "Run in test mode (collect but don't send to loxilb)")
 	rootCmd.PersistentFlags().BoolVar(&opts.DevMode, "dev-mode", false, "Enable development mode features")
@@ -75,7 +75,13 @@ Provides real-time GPU resource monitoring and intelligent endpoint health manag
 	}
 }
 
-func runAgent(opts *options.Options) error {
+func runAgent(opts *options.Options, cmd *cobra.Command) error {
+	// Collect which flags were explicitly set by user
+	cliOverrides := make(map[string]bool)
+	cmd.Flags().Visit(func(f *pflag.Flag) {
+		cliOverrides[f.Name] = true
+	})
+
 	// Set up logging
 	logLevel, err := logrus.ParseLevel(opts.LogLevel)
 	if err != nil {
@@ -98,8 +104,8 @@ func runAgent(opts *options.Options) error {
 
 	logrus.WithField("version", BuildInfo).Info("Starting loxilb eBPF GPU agent")
 
-	// Load configuration
-	if err := opts.LoadConfig(); err != nil {
+	// Load configuration with CLI overrides
+	if err := opts.LoadConfigWithOverrides(cliOverrides); err != nil {
 		return fmt.Errorf("failed to load config: %v", err)
 	}
 

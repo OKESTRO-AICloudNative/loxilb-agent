@@ -13,7 +13,7 @@
       {
         "datasource": { "type": "prometheus", "uid": "prometheus" },
         "enable": true,
-        "expr": "changes(gpu_agent_gpu_throttling[5m]) > 0",
+        "expr": "changes(loxilb_agent_gpu_throttling[5m]) > 0",
         "iconColor": "orange",
         "name": "Throttling Events",
         "titleFormat": "Throttling: GPU {{ device_id }}"
@@ -21,7 +21,7 @@
       {
         "datasource": { "type": "prometheus", "uid": "prometheus" },
         "enable": true,
-        "expr": "increase(gpu_agent_gpu_ecc_errors_total[5m]) > 0",
+        "expr": "increase(loxilb_agent_gpu_ecc_errors_total[5m]) > 0",
         "iconColor": "red",
         "name": "ECC Errors",
         "titleFormat": "ECC Error: GPU {{ device_id }}"
@@ -93,17 +93,17 @@
       },
       "targets": [
         {
-          "expr": "histogram_quantile(0.99, rate(gpu_agent_kernel_execution_time_seconds_bucket[1m]))",
+          "expr": "histogram_quantile(0.99, rate(loxilb_agent_kernel_execution_time_seconds_bucket[1m]))",
           "legendFormat": "p99 {{ kernel_name }}",
           "refId": "A"
         },
         {
-          "expr": "histogram_quantile(0.95, rate(gpu_agent_kernel_execution_time_seconds_bucket[1m]))",
+          "expr": "histogram_quantile(0.95, rate(loxilb_agent_kernel_execution_time_seconds_bucket[1m]))",
           "legendFormat": "p95 {{ kernel_name }}",
           "refId": "B"
         },
         {
-          "expr": "histogram_quantile(0.50, rate(gpu_agent_kernel_execution_time_seconds_bucket[1m]))",
+          "expr": "histogram_quantile(0.50, rate(loxilb_agent_kernel_execution_time_seconds_bucket[1m]))",
           "legendFormat": "p50 {{ kernel_name }}",
           "refId": "C"
         }
@@ -150,7 +150,7 @@
       },
       "targets": [
         {
-          "expr": "rate(gpu_agent_ebpf_kernel_launches[1m])",
+          "expr": "rate(loxilb_agent_ebpf_kernel_launches[1m])",
           "legendFormat": "PID {{ pid }} ({{ pod_name }})",
           "refId": "A"
         }
@@ -209,12 +209,12 @@
       },
       "targets": [
         {
-          "expr": "gpu_agent_gpu_utilization_percent",
+          "expr": "loxilb_agent_gpu_utilization_percent",
           "legendFormat": "GPU {{ device_id }} Util%",
           "refId": "A"
         },
         {
-          "expr": "gpu_agent_gpu_throttling * 100",
+          "expr": "loxilb_agent_gpu_throttling * 100",
           "legendFormat": "GPU {{ device_id }} Throttle",
           "refId": "B"
         }
@@ -278,12 +278,12 @@
       },
       "targets": [
         {
-          "expr": "gpu_agent_gpu_temperature_celsius",
+          "expr": "loxilb_agent_gpu_temperature_celsius",
           "legendFormat": "GPU {{ device_id }} Temp",
           "refId": "A"
         },
         {
-          "expr": "gpu_agent_gpu_utilization_percent",
+          "expr": "loxilb_agent_gpu_utilization_percent",
           "legendFormat": "GPU {{ device_id }} Util%",
           "refId": "B"
         }
@@ -345,7 +345,7 @@
       },
       "targets": [
         {
-          "expr": "(gpu_agent_gpu_memory_used_bytes / gpu_agent_gpu_memory_total_bytes) * 100",
+          "expr": "(loxilb_agent_gpu_memory_used_bytes / loxilb_agent_gpu_memory_total_bytes) * 100",
           "legendFormat": "GPU {{ device_id }} Memory %",
           "refId": "A"
         }
@@ -392,7 +392,7 @@
       },
       "targets": [
         {
-          "expr": "topk(5, gpu_agent_process_gpu_memory_bytes)",
+          "expr": "topk(5, loxilb_agent_process_gpu_memory_bytes)",
           "legendFormat": "PID {{ pid }} ({{ pod_name }}) on GPU {{ device_id }}",
           "refId": "A"
         }
@@ -439,7 +439,7 @@
       },
       "targets": [
         {
-          "expr": "deriv(gpu_agent_process_gpu_memory_bytes[1m])",
+          "expr": "deriv(loxilb_agent_process_gpu_memory_bytes[1m])",
           "legendFormat": "PID {{ pid }} ({{ pod_name }})",
           "refId": "A"
         }
@@ -493,12 +493,12 @@
       },
       "targets": [
         {
-          "expr": "gpu_agent_gpu_memory_free_bytes",
+          "expr": "loxilb_agent_gpu_memory_free_bytes",
           "legendFormat": "GPU {{ device_id }} Free",
           "refId": "A"
         },
         {
-          "expr": "predict_linear(gpu_agent_gpu_memory_free_bytes[10m], 3600)",
+          "expr": "predict_linear(loxilb_agent_gpu_memory_free_bytes[10m], 3600)",
           "legendFormat": "GPU {{ device_id }} Predicted (1h)",
           "refId": "B"
         }
@@ -560,8 +560,8 @@
         "sortBy": [{ "desc": true, "displayName": "Memory" }]
       },
       "targets": [
-        { "expr": "gpu_agent_process_gpu_memory_bytes", "format": "table", "instant": true, "refId": "A" },
-        { "expr": "gpu_agent_ebpf_kernel_launches", "format": "table", "instant": true, "refId": "B" }
+        { "expr": "loxilb_agent_process_gpu_memory_bytes", "format": "table", "instant": true, "refId": "A" },
+        { "expr": "loxilb_agent_ebpf_kernel_launches", "format": "table", "instant": true, "refId": "B" }
       ],
       "title": "🔍 All GPU Processes (Unknown = Potential Abuse)",
       "transformations": [
@@ -622,7 +622,7 @@
       },
       "targets": [
         {
-          "expr": "gpu_agent_process_gpu_memory_bytes{pod_name=\"unknown\"}",
+          "expr": "loxilb_agent_process_gpu_memory_bytes{pod_name=\"unknown\"}",
           "legendFormat": "⚠️ Unknown PID {{ pid }} on GPU {{ device_id }}",
           "refId": "A"
         }
@@ -669,12 +669,12 @@
       },
       "targets": [
         {
-          "expr": "count(gpu_agent_process_gpu_memory_bytes > 0) by (device_id)",
+          "expr": "count(loxilb_agent_process_gpu_memory_bytes > 0) by (device_id)",
           "legendFormat": "GPU {{ device_id }} Active Processes",
           "refId": "A"
         },
         {
-          "expr": "changes(count(gpu_agent_process_gpu_memory_bytes > 0) by (device_id)[5m:1m])",
+          "expr": "changes(count(loxilb_agent_process_gpu_memory_bytes > 0) by (device_id)[5m:1m])",
           "legendFormat": "GPU {{ device_id }} Process Changes (5m)",
           "refId": "B"
         }
@@ -729,7 +729,7 @@
       },
       "targets": [
         {
-          "expr": "increase(gpu_agent_gpu_ecc_errors_total[5m])",
+          "expr": "increase(loxilb_agent_gpu_ecc_errors_total[5m])",
           "legendFormat": "GPU {{ device_id }} ECC Errors",
           "refId": "A"
         }
@@ -776,12 +776,12 @@
       },
       "targets": [
         {
-          "expr": "gpu_agent_gpu_clock_sm_mhz",
+          "expr": "loxilb_agent_gpu_clock_sm_mhz",
           "legendFormat": "GPU {{ device_id }} SM Clock",
           "refId": "A"
         },
         {
-          "expr": "gpu_agent_gpu_clock_memory_mhz",
+          "expr": "loxilb_agent_gpu_clock_memory_mhz",
           "legendFormat": "GPU {{ device_id }} Mem Clock",
           "refId": "B"
         }
@@ -799,14 +799,14 @@
       {
         "current": { "selected": false, "text": "All", "value": "$__all" },
         "datasource": { "type": "prometheus", "uid": "prometheus" },
-        "definition": "label_values(gpu_agent_gpu_temperature_celsius, device_id)",
+        "definition": "label_values(loxilb_agent_gpu_temperature_celsius, device_id)",
         "hide": 0,
         "includeAll": true,
         "label": "GPU Device",
         "multi": true,
         "name": "device_id",
         "options": [],
-        "query": { "query": "label_values(gpu_agent_gpu_temperature_celsius, device_id)" },
+        "query": { "query": "label_values(loxilb_agent_gpu_temperature_celsius, device_id)" },
         "refresh": 2,
         "regex": "",
         "skipUrlSync": false,
@@ -816,14 +816,14 @@
       {
         "current": { "selected": false, "text": "All", "value": "$__all" },
         "datasource": { "type": "prometheus", "uid": "prometheus" },
-        "definition": "label_values(gpu_agent_process_gpu_memory_bytes, namespace)",
+        "definition": "label_values(loxilb_agent_process_gpu_memory_bytes, namespace)",
         "hide": 0,
         "includeAll": true,
         "label": "Namespace",
         "multi": true,
         "name": "namespace",
         "options": [],
-        "query": { "query": "label_values(gpu_agent_process_gpu_memory_bytes, namespace)" },
+        "query": { "query": "label_values(loxilb_agent_process_gpu_memory_bytes, namespace)" },
         "refresh": 2,
         "regex": "",
         "skipUrlSync": false,

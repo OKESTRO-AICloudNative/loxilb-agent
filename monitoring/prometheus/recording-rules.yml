@@ -11,23 +11,23 @@ groups:
     rules:
       # Average health score across all GPUs
       - record: gpu_agent:health_score_overall:avg
-        expr: avg(gpu_agent_gpu_health_score_overall) by (instance)
+        expr: avg(loxilb_agent_gpu_health_score_overall) by (instance)
 
       # Minimum health score (worst GPU)
       - record: gpu_agent:health_score_overall:min
-        expr: min(gpu_agent_gpu_health_score_overall) by (instance)
+        expr: min(loxilb_agent_gpu_health_score_overall) by (instance)
 
       # Count of healthy GPUs (score > 0.7)
       - record: gpu_agent:gpus_healthy:count
-        expr: count(gpu_agent_gpu_health_score_overall > 0.7) by (instance)
+        expr: count(loxilb_agent_gpu_health_score_overall > 0.7) by (instance)
 
       # Count of degraded GPUs (0.4 < score <= 0.7)
       - record: gpu_agent:gpus_degraded:count
-        expr: count(gpu_agent_gpu_health_score_overall > 0.4 and gpu_agent_gpu_health_score_overall <= 0.7) by (instance)
+        expr: count(loxilb_agent_gpu_health_score_overall > 0.4 and loxilb_agent_gpu_health_score_overall <= 0.7) by (instance)
 
       # Count of critical GPUs (score <= 0.4)
       - record: gpu_agent:gpus_critical:count
-        expr: count(gpu_agent_gpu_health_score_overall <= 0.4) by (instance)
+        expr: count(loxilb_agent_gpu_health_score_overall <= 0.4) by (instance)
 
   # ============================================================================
   # GPU Memory Utilization
@@ -38,7 +38,7 @@ groups:
       # Memory utilization percentage per GPU
       - record: gpu_agent:memory_utilization_percent:gauge
         expr: |
-          (gpu_agent_gpu_memory_used_bytes / gpu_agent_gpu_memory_total_bytes) * 100
+          (loxilb_agent_gpu_memory_used_bytes / loxilb_agent_gpu_memory_total_bytes) * 100
 
       # Average memory utilization across all GPUs
       - record: gpu_agent:memory_utilization_percent:avg
@@ -50,15 +50,15 @@ groups:
 
       # Total memory available across all GPUs
       - record: gpu_agent:memory_total_bytes:sum
-        expr: sum(gpu_agent_gpu_memory_total_bytes) by (instance)
+        expr: sum(loxilb_agent_gpu_memory_total_bytes) by (instance)
 
       # Total memory used across all GPUs
       - record: gpu_agent:memory_used_bytes:sum
-        expr: sum(gpu_agent_gpu_memory_used_bytes) by (instance)
+        expr: sum(loxilb_agent_gpu_memory_used_bytes) by (instance)
 
       # Total free memory across all GPUs
       - record: gpu_agent:memory_free_bytes:sum
-        expr: sum(gpu_agent_gpu_memory_free_bytes) by (instance)
+        expr: sum(loxilb_agent_gpu_memory_free_bytes) by (instance)
 
   # ============================================================================
   # GPU Utilization
@@ -68,15 +68,15 @@ groups:
     rules:
       # Average GPU utilization across all GPUs
       - record: gpu_agent:gpu_utilization_percent:avg
-        expr: avg(gpu_agent_gpu_utilization_percent) by (instance)
+        expr: avg(loxilb_agent_gpu_utilization_percent) by (instance)
 
       # Maximum GPU utilization
       - record: gpu_agent:gpu_utilization_percent:max
-        expr: max(gpu_agent_gpu_utilization_percent) by (instance)
+        expr: max(loxilb_agent_gpu_utilization_percent) by (instance)
 
       # GPU utilization rate of change (5m)
       - record: gpu_agent:gpu_utilization_percent:rate5m
-        expr: deriv(gpu_agent_gpu_utilization_percent[5m])
+        expr: deriv(loxilb_agent_gpu_utilization_percent[5m])
 
   # ============================================================================
   # GPU Temperature
@@ -86,19 +86,19 @@ groups:
     rules:
       # Average temperature across all GPUs
       - record: gpu_agent:temperature_celsius:avg
-        expr: avg(gpu_agent_gpu_temperature_celsius) by (instance)
+        expr: avg(loxilb_agent_gpu_temperature_celsius) by (instance)
 
       # Maximum temperature (hottest GPU)
       - record: gpu_agent:temperature_celsius:max
-        expr: max(gpu_agent_gpu_temperature_celsius) by (instance)
+        expr: max(loxilb_agent_gpu_temperature_celsius) by (instance)
 
       # GPUs above warning threshold (70C)
       - record: gpu_agent:gpus_temp_warning:count
-        expr: count(gpu_agent_gpu_temperature_celsius > 70) by (instance)
+        expr: count(loxilb_agent_gpu_temperature_celsius > 70) by (instance)
 
       # GPUs above critical threshold (85C)
       - record: gpu_agent:gpus_temp_critical:count
-        expr: count(gpu_agent_gpu_temperature_celsius > 85) by (instance)
+        expr: count(loxilb_agent_gpu_temperature_celsius > 85) by (instance)
 
   # ============================================================================
   # GPU Power
@@ -108,11 +108,11 @@ groups:
     rules:
       # Total power consumption across all GPUs (Watts)
       - record: gpu_agent:power_usage_watts:sum
-        expr: sum(gpu_agent_gpu_power_usage_milliwatts / 1000) by (instance)
+        expr: sum(loxilb_agent_gpu_power_usage_milliwatts / 1000) by (instance)
 
       # Average power per GPU (Watts)
       - record: gpu_agent:power_usage_watts:avg
-        expr: avg(gpu_agent_gpu_power_usage_milliwatts / 1000) by (instance)
+        expr: avg(loxilb_agent_gpu_power_usage_milliwatts / 1000) by (instance)
 
   # ============================================================================
   # GPU Throttling
@@ -122,13 +122,13 @@ groups:
     rules:
       # Count of throttling GPUs
       - record: gpu_agent:gpus_throttling:count
-        expr: count(gpu_agent_gpu_throttling == 1) by (instance)
+        expr: count(loxilb_agent_gpu_throttling == 1) by (instance)
 
       # Percentage of GPUs throttling
       - record: gpu_agent:gpus_throttling:percent
         expr: |
-          (count(gpu_agent_gpu_throttling == 1) by (instance) /
-           count(gpu_agent_gpu_throttling) by (instance)) * 100
+          (count(loxilb_agent_gpu_throttling == 1) by (instance) /
+           count(loxilb_agent_gpu_throttling) by (instance)) * 100
 
   # ============================================================================
   # Process Metrics (eBPF-collected)
@@ -138,19 +138,19 @@ groups:
     rules:
       # Total GPU memory used by all processes
       - record: gpu_agent:process_gpu_memory_bytes:sum
-        expr: sum(gpu_agent_process_gpu_memory_bytes) by (instance, device_id)
+        expr: sum(loxilb_agent_process_gpu_memory_bytes) by (instance, device_id)
 
       # Total kernel launches across all processes
       - record: gpu_agent:kernel_launches:sum
-        expr: sum(gpu_agent_ebpf_kernel_launches) by (instance, device_id)
+        expr: sum(loxilb_agent_ebpf_kernel_launches) by (instance, device_id)
 
       # Count of active GPU processes
       - record: gpu_agent:active_processes:count
-        expr: count(gpu_agent_process_gpu_memory_bytes > 0) by (instance, device_id)
+        expr: count(loxilb_agent_process_gpu_memory_bytes > 0) by (instance, device_id)
 
       # Process count per namespace (Kubernetes)
       - record: gpu_agent:processes_per_namespace:count
-        expr: count(gpu_agent_process_gpu_memory_bytes) by (instance, namespace)
+        expr: count(loxilb_agent_process_gpu_memory_bytes) by (instance, namespace)
 
   # ============================================================================
   # Agent Health
@@ -160,15 +160,15 @@ groups:
     rules:
       # Collection error rate (per minute)
       - record: gpu_agent:collection_errors:rate1m
-        expr: rate(gpu_agent_collection_errors_total[1m])
+        expr: rate(loxilb_agent_collection_errors_total[1m])
 
       # Collection duration 95th percentile
       - record: gpu_agent:collection_duration_seconds:p95
-        expr: histogram_quantile(0.95, rate(gpu_agent_collection_duration_seconds_bucket[5m]))
+        expr: histogram_quantile(0.95, rate(loxilb_agent_collection_duration_seconds_bucket[5m]))
 
       # Device monitoring status
       - record: gpu_agent:device_monitoring:status
-        expr: gpu_agent_device_monitoring_enabled
+        expr: loxilb_agent_device_monitoring_enabled
 
   # ============================================================================
   # SLO/SLI Metrics for AI Workloads
@@ -178,17 +178,17 @@ groups:
     rules:
       # GPU availability (healthy GPUs / total GPUs)
       - record: gpu_agent:sli_gpu_availability
-        expr: avg(gpu_agent_gpu_health_score_overall > bool 0.5) by (instance)
+        expr: avg(loxilb_agent_gpu_health_score_overall > bool 0.5) by (instance)
 
       # Memory availability (free memory / total memory)
       - record: gpu_agent:sli_memory_availability
         expr: |
-          sum(gpu_agent_gpu_memory_free_bytes) by (instance) /
-          sum(gpu_agent_gpu_memory_total_bytes) by (instance)
+          sum(loxilb_agent_gpu_memory_free_bytes) by (instance) /
+          sum(loxilb_agent_gpu_memory_total_bytes) by (instance)
 
       # Thermal headroom (1 - max_temp/100)
       - record: gpu_agent:sli_thermal_headroom
-        expr: 1 - (max(gpu_agent_gpu_temperature_celsius) by (instance) / 100)
+        expr: 1 - (max(loxilb_agent_gpu_temperature_celsius) by (instance) / 100)
 
   # ============================================================================
   # vLLM Inference Phase Metrics
@@ -198,28 +198,28 @@ groups:
     rules:
       # Total invocations across all phases
       - record: gpu_agent:vllm_invocations:total
-        expr: sum(gpu_agent_vllm_phase_invocations_total) by (instance)
+        expr: sum(loxilb_agent_vllm_phase_invocations_total) by (instance)
 
       # Prefill/Decode ratio (indicates workload balance)
       - record: gpu_agent:vllm_prefill_decode_ratio
         expr: |
-          gpu_agent_vllm_phase_invocations_total{phase="prefill"}
-          / on() group_left() (gpu_agent_vllm_phase_invocations_total{phase="decode"} or vector(1))
+          loxilb_agent_vllm_phase_invocations_total{phase="prefill"}
+          / on() group_left() (loxilb_agent_vllm_phase_invocations_total{phase="decode"} or vector(1))
 
       # Total inference time (prefill + decode)
       - record: gpu_agent:vllm_duration_seconds:total
         expr: |
-          sum(gpu_agent_vllm_phase_duration_seconds_total) by (instance)
+          sum(loxilb_agent_vllm_phase_duration_seconds_total) by (instance)
 
       # Prefill time percentage (time spent in prefill vs total)
       - record: gpu_agent:vllm_prefill_time_percent
         expr: |
-          (gpu_agent_vllm_phase_duration_seconds_total{phase="prefill"}
-          / (sum(gpu_agent_vllm_phase_duration_seconds_total) by (instance))) * 100
+          (loxilb_agent_vllm_phase_duration_seconds_total{phase="prefill"}
+          / (sum(loxilb_agent_vllm_phase_duration_seconds_total) by (instance))) * 100
 
       # Combined invocation rate (prefill + decode per second)
       - record: gpu_agent:vllm_rate_per_second:total
-        expr: sum(gpu_agent_vllm_phase_rate_per_second) by (instance)
+        expr: sum(loxilb_agent_vllm_phase_rate_per_second) by (instance)
 
   # ============================================================================
   # vLLM Latency Percentiles (for SLO tracking)
@@ -229,23 +229,23 @@ groups:
     rules:
       # Prefill P95 latency (drives TTFT SLO)
       - record: gpu_agent:vllm_prefill_p95_seconds
-        expr: gpu_agent_vllm_phase_duration_seconds_p95{phase="prefill"}
+        expr: loxilb_agent_vllm_phase_duration_seconds_p95{phase="prefill"}
 
       # Decode P95 latency (drives ITL SLO)
       - record: gpu_agent:vllm_decode_p95_seconds
-        expr: gpu_agent_vllm_phase_duration_seconds_p95{phase="decode"}
+        expr: loxilb_agent_vllm_phase_duration_seconds_p95{phase="decode"}
 
       # Prefill P99 latency (for tail latency tracking)
       - record: gpu_agent:vllm_prefill_p99_seconds
-        expr: gpu_agent_vllm_phase_duration_seconds_p99{phase="prefill"}
+        expr: loxilb_agent_vllm_phase_duration_seconds_p99{phase="prefill"}
 
       # Decode P99 latency (for tail latency tracking)
       - record: gpu_agent:vllm_decode_p99_seconds
-        expr: gpu_agent_vllm_phase_duration_seconds_p99{phase="decode"}
+        expr: loxilb_agent_vllm_phase_duration_seconds_p99{phase="decode"}
 
       # Average latency by phase
       - record: gpu_agent:vllm_phase_avg_seconds
-        expr: gpu_agent_vllm_phase_duration_seconds_avg
+        expr: loxilb_agent_vllm_phase_duration_seconds_avg
 
   # ============================================================================
   # vLLM Histogram Distribution Analysis
@@ -256,31 +256,31 @@ groups:
       # Percentage of requests in each duration bucket (prefill)
       - record: gpu_agent:vllm_prefill_bucket_percent
         expr: |
-          gpu_agent_vllm_phase_duration_histogram_bucket{phase="prefill"}
+          loxilb_agent_vllm_phase_duration_histogram_bucket{phase="prefill"}
           / ignoring(bucket) group_left
-          sum(gpu_agent_vllm_phase_duration_histogram_bucket{phase="prefill"}) by (instance) * 100
+          sum(loxilb_agent_vllm_phase_duration_histogram_bucket{phase="prefill"}) by (instance) * 100
 
       # Percentage of requests in each duration bucket (decode)
       - record: gpu_agent:vllm_decode_bucket_percent
         expr: |
-          gpu_agent_vllm_phase_duration_histogram_bucket{phase="decode"}
+          loxilb_agent_vllm_phase_duration_histogram_bucket{phase="decode"}
           / ignoring(bucket) group_left
-          sum(gpu_agent_vllm_phase_duration_histogram_bucket{phase="decode"}) by (instance) * 100
+          sum(loxilb_agent_vllm_phase_duration_histogram_bucket{phase="decode"}) by (instance) * 100
 
       # Fast requests ratio (< 10ms)
       - record: gpu_agent:vllm_fast_requests_ratio
         expr: |
-          (gpu_agent_vllm_phase_duration_histogram_bucket{bucket="0_1ms"}
-          + gpu_agent_vllm_phase_duration_histogram_bucket{bucket="1_10ms"})
+          (loxilb_agent_vllm_phase_duration_histogram_bucket{bucket="0_1ms"}
+          + loxilb_agent_vllm_phase_duration_histogram_bucket{bucket="1_10ms"})
           / ignoring(bucket) group_left
-          sum(gpu_agent_vllm_phase_duration_histogram_bucket) by (instance, phase)
+          sum(loxilb_agent_vllm_phase_duration_histogram_bucket) by (instance, phase)
 
       # Slow requests ratio (> 100ms)
       - record: gpu_agent:vllm_slow_requests_ratio
         expr: |
-          gpu_agent_vllm_phase_duration_histogram_bucket{bucket="100ms_plus"}
+          loxilb_agent_vllm_phase_duration_histogram_bucket{bucket="100ms_plus"}
           / ignoring(bucket) group_left
-          sum(gpu_agent_vllm_phase_duration_histogram_bucket) by (instance, phase)
+          sum(loxilb_agent_vllm_phase_duration_histogram_bucket) by (instance, phase)
 
   # ============================================================================
   # vLLM Monitor Health
@@ -291,16 +291,16 @@ groups:
       # Poll success rate
       - record: gpu_agent:vllm_poll_success_rate
         expr: |
-          1 - (gpu_agent_vllm_monitor_poll_errors_total
-          / (gpu_agent_vllm_monitor_poll_count_total or vector(1)))
+          1 - (loxilb_agent_vllm_monitor_poll_errors_total
+          / (loxilb_agent_vllm_monitor_poll_count_total or vector(1)))
 
       # Poll error rate (per minute)
       - record: gpu_agent:vllm_poll_errors:rate1m
-        expr: rate(gpu_agent_vllm_monitor_poll_errors_total[1m])
+        expr: rate(loxilb_agent_vllm_monitor_poll_errors_total[1m])
 
       # Phase detection status (for alerting)
       - record: gpu_agent:vllm_phase_detection_active
-        expr: gpu_agent_vllm_phase_detection_enabled
+        expr: loxilb_agent_vllm_phase_detection_enabled
 
   # ============================================================================
   # vLLM SLO Metrics
@@ -310,11 +310,11 @@ groups:
     rules:
       # TTFT (Time-to-First-Token) SLI: prefill P95 < 500ms
       - record: gpu_agent:vllm_sli_ttft_ok
-        expr: gpu_agent_vllm_phase_duration_seconds_p95{phase="prefill"} < 0.5
+        expr: loxilb_agent_vllm_phase_duration_seconds_p95{phase="prefill"} < 0.5
 
       # ITL (Inter-Token Latency) SLI: decode P95 < 50ms
       - record: gpu_agent:vllm_sli_itl_ok
-        expr: gpu_agent_vllm_phase_duration_seconds_p95{phase="decode"} < 0.05
+        expr: loxilb_agent_vllm_phase_duration_seconds_p95{phase="decode"} < 0.05
 
       # Combined inference SLI (both TTFT and ITL OK)
       - record: gpu_agent:vllm_sli_inference_ok
@@ -323,4 +323,4 @@ groups:
 
       # Throughput SLI: decode rate > 10/s (healthy throughput)
       - record: gpu_agent:vllm_sli_throughput_ok
-        expr: gpu_agent_vllm_phase_rate_per_second{phase="decode"} > 10
+        expr: loxilb_agent_vllm_phase_rate_per_second{phase="decode"} > 10

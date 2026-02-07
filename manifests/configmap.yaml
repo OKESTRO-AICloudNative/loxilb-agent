@@ -37,7 +37,7 @@ data:
       enabled: true
       listen_addr: ":9090"
       metric_path: "/metrics"
-      namespace: "gpu_agent"
+      namespace: "loxilb_agent"
 
     grpc:
       enabled: true

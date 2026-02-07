@@ -36,7 +36,7 @@ services:
       - '--web.enable-admin-api'
       - '--log.level=info'
     ports:
-      - "9091:9090"
+      - "9090:9090"
     networks:
       - gpu-monitoring
     restart: unless-stopped

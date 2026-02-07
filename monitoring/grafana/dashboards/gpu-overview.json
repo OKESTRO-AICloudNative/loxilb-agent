@@ -398,26 +398,26 @@
       },
       "targets": [
         {
-          "expr": "gpu_agent_gpu_health_score_overall",
+          "expr": "loxilb_agent_gpu_health_score_overall",
           "format": "table",
           "instant": true,
           "legendFormat": "__auto",
           "refId": "A"
         },
         {
-          "expr": "gpu_agent_gpu_temperature_celsius",
+          "expr": "loxilb_agent_gpu_temperature_celsius",
           "format": "table",
           "instant": true,
           "refId": "B"
         },
         {
-          "expr": "gpu_agent_gpu_utilization_percent",
+          "expr": "loxilb_agent_gpu_utilization_percent",
           "format": "table",
           "instant": true,
           "refId": "C"
         },
         {
-          "expr": "(gpu_agent_gpu_memory_used_bytes / gpu_agent_gpu_memory_total_bytes) * 100",
+          "expr": "(loxilb_agent_gpu_memory_used_bytes / loxilb_agent_gpu_memory_total_bytes) * 100",
           "format": "table",
           "instant": true,
           "refId": "D"
@@ -494,7 +494,7 @@
       },
       "targets": [
         {
-          "expr": "gpu_agent_gpu_utilization_percent",
+          "expr": "loxilb_agent_gpu_utilization_percent",
           "legendFormat": "GPU {{ device_id }} - {{ device_name }}",
           "refId": "A"
         }
@@ -550,7 +550,7 @@
       },
       "targets": [
         {
-          "expr": "(gpu_agent_gpu_memory_used_bytes / gpu_agent_gpu_memory_total_bytes) * 100",
+          "expr": "(loxilb_agent_gpu_memory_used_bytes / loxilb_agent_gpu_memory_total_bytes) * 100",
           "legendFormat": "GPU {{ device_id }} - {{ device_name }}",
           "refId": "A"
         }
@@ -612,7 +612,7 @@
       },
       "targets": [
         {
-          "expr": "gpu_agent_gpu_temperature_celsius",
+          "expr": "loxilb_agent_gpu_temperature_celsius",
           "legendFormat": "GPU {{ device_id }} - {{ device_name }}",
           "refId": "A"
         }
@@ -659,7 +659,7 @@
       },
       "targets": [
         {
-          "expr": "gpu_agent_gpu_power_usage_milliwatts / 1000",
+          "expr": "loxilb_agent_gpu_power_usage_milliwatts / 1000",
           "legendFormat": "GPU {{ device_id }} - {{ device_name }}",
           "refId": "A"
         }
@@ -714,7 +714,7 @@
       },
       "targets": [
         {
-          "expr": "gpu_agent_gpu_clock_sm_mhz",
+          "expr": "loxilb_agent_gpu_clock_sm_mhz",
           "legendFormat": "GPU {{ device_id }} SM Clock",
           "refId": "A"
         }
@@ -761,7 +761,7 @@
       },
       "targets": [
         {
-          "expr": "gpu_agent_gpu_clock_memory_mhz",
+          "expr": "loxilb_agent_gpu_clock_memory_mhz",
           "legendFormat": "GPU {{ device_id }} Memory Clock",
           "refId": "A"
         }
@@ -822,12 +822,12 @@
       },
       "targets": [
         {
-          "expr": "histogram_quantile(0.95, rate(gpu_agent_collection_duration_seconds_bucket[5m]))",
+          "expr": "histogram_quantile(0.95, rate(loxilb_agent_collection_duration_seconds_bucket[5m]))",
           "legendFormat": "p95 {{ collector }}",
           "refId": "A"
         },
         {
-          "expr": "histogram_quantile(0.50, rate(gpu_agent_collection_duration_seconds_bucket[5m]))",
+          "expr": "histogram_quantile(0.50, rate(loxilb_agent_collection_duration_seconds_bucket[5m]))",
           "legendFormat": "p50 {{ collector }}",
           "refId": "B"
         }
@@ -874,7 +874,7 @@
       },
       "targets": [
         {
-          "expr": "rate(gpu_agent_collection_errors_total[5m])",
+          "expr": "rate(loxilb_agent_collection_errors_total[5m])",
           "legendFormat": "{{ collector }}",
           "refId": "A"
         }
@@ -892,14 +892,14 @@
       {
         "current": { "selected": false, "text": "All", "value": "$__all" },
         "datasource": { "type": "prometheus", "uid": "prometheus" },
-        "definition": "label_values(gpu_agent_gpu_temperature_celsius, instance)",
+        "definition": "label_values(loxilb_agent_gpu_temperature_celsius, instance)",
         "hide": 0,
         "includeAll": true,
         "label": "Instance",
         "multi": true,
         "name": "instance",
         "options": [],
-        "query": { "query": "label_values(gpu_agent_gpu_temperature_celsius, instance)", "refId": "PrometheusVariableQueryEditor-VariableQuery" },
+        "query": { "query": "label_values(loxilb_agent_gpu_temperature_celsius, instance)", "refId": "PrometheusVariableQueryEditor-VariableQuery" },
         "refresh": 2,
         "regex": "",
         "skipUrlSync": false,
@@ -909,14 +909,14 @@
       {
         "current": { "selected": false, "text": "All", "value": "$__all" },
         "datasource": { "type": "prometheus", "uid": "prometheus" },
-        "definition": "label_values(gpu_agent_gpu_temperature_celsius{instance=~\"$instance\"}, device_id)",
+        "definition": "label_values(loxilb_agent_gpu_temperature_celsius{instance=~\"$instance\"}, device_id)",
         "hide": 0,
         "includeAll": true,
         "label": "GPU Device",
         "multi": true,
         "name": "device_id",
         "options": [],
-        "query": { "query": "label_values(gpu_agent_gpu_temperature_celsius{instance=~\"$instance\"}, device_id)", "refId": "PrometheusVariableQueryEditor-VariableQuery" },
+        "query": { "query": "label_values(loxilb_agent_gpu_temperature_celsius{instance=~\"$instance\"}, device_id)", "refId": "PrometheusVariableQueryEditor-VariableQuery" },
         "refresh": 2,
         "regex": "",
         "skipUrlSync": false,

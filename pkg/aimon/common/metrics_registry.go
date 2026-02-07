@@ -26,24 +26,24 @@ type CommonMetrics struct {
 	FrameworkInfo *prometheus.GaugeVec
 
 	// Request metrics
-	RequestsTotal    *prometheus.CounterVec
-	RequestsActive   *prometheus.GaugeVec
-	RequestDuration  *prometheus.HistogramVec
+	RequestsTotal   *prometheus.CounterVec
+	RequestsActive  *prometheus.GaugeVec
+	RequestDuration *prometheus.HistogramVec
 
 	// Batch metrics
-	BatchSize        *prometheus.GaugeVec
-	BatchDuration    *prometheus.HistogramVec
+	BatchSize     *prometheus.GaugeVec
+	BatchDuration *prometheus.HistogramVec
 
 	// Inference metrics
 	InferenceDuration *prometheus.HistogramVec
 	InferenceTokens   *prometheus.CounterVec
 
 	// Memory metrics
-	MemoryAllocated  *prometheus.GaugeVec
-	MemoryFreed      *prometheus.CounterVec
+	MemoryAllocated *prometheus.GaugeVec
+	MemoryFreed     *prometheus.CounterVec
 
 	// Error metrics
-	ErrorsTotal      *prometheus.CounterVec
+	ErrorsTotal *prometheus.CounterVec
 }
 
 // NewCommonMetrics creates metrics with the given namespace (framework name)
@@ -201,27 +201,27 @@ type VLLMMetrics struct {
 	SchedulePreemptions *prometheus.CounterVec
 
 	// Prefill metrics
-	PrefillDuration     *prometheus.HistogramVec
-	PrefillTokens       *prometheus.CounterVec
-	PrefillRequests     *prometheus.CounterVec
+	PrefillDuration *prometheus.HistogramVec
+	PrefillTokens   *prometheus.CounterVec
+	PrefillRequests *prometheus.CounterVec
 
 	// Decode metrics
-	DecodeDuration      *prometheus.HistogramVec
-	DecodeIterations    *prometheus.CounterVec
-	DecodeTokensPerSec  *prometheus.GaugeVec
+	DecodeDuration     *prometheus.HistogramVec
+	DecodeIterations   *prometheus.CounterVec
+	DecodeTokensPerSec *prometheus.GaugeVec
 
 	// Forward metrics
-	ForwardDuration     *prometheus.HistogramVec
-	ForwardBatchSize    *prometheus.GaugeVec
+	ForwardDuration  *prometheus.HistogramVec
+	ForwardBatchSize *prometheus.GaugeVec
 
 	// Sample metrics
-	SampleDuration      *prometheus.HistogramVec
-	SampleTokens        *prometheus.CounterVec
+	SampleDuration *prometheus.HistogramVec
+	SampleTokens   *prometheus.CounterVec
 
 	// KV Cache metrics
-	KVCacheBlocks       *prometheus.GaugeVec
-	KVCacheBytes        *prometheus.GaugeVec
-	KVCacheHitRatio     *prometheus.GaugeVec
+	KVCacheBlocks   *prometheus.GaugeVec
+	KVCacheBytes    *prometheus.GaugeVec
+	KVCacheHitRatio *prometheus.GaugeVec
 }
 
 // NewVLLMMetrics creates vLLM-specific metrics
@@ -229,11 +229,11 @@ func NewVLLMMetrics() *VLLMMetrics {
 	labels := []string{"node", "device_id"}
 
 	return &VLLMMetrics{
-		CommonMetrics: NewCommonMetrics("vllm"),
+		CommonMetrics: NewCommonMetrics("loxilb_agent"),
 
 		ScheduleDuration: prometheus.NewHistogramVec(
 			prometheus.HistogramOpts{
-				Namespace: "vllm",
+				Namespace: "loxilb_agent",
 				Name:      "schedule_duration_seconds",
 				Help:      "Scheduling duration in seconds",
 				Buckets:   prometheus.ExponentialBuckets(0.00001, 2, 15), // 10us to ~300ms
@@ -243,7 +243,7 @@ func NewVLLMMetrics() *VLLMMetrics {
 
 		ScheduleBatchSize: prometheus.NewGaugeVec(
 			prometheus.GaugeOpts{
-				Namespace: "vllm",
+				Namespace: "loxilb_agent",
 				Name:      "schedule_batch_size",
 				Help:      "Scheduled batch size",
 			},
@@ -252,7 +252,7 @@ func NewVLLMMetrics() *VLLMMetrics {
 
 		ScheduleTokens: prometheus.NewGaugeVec(
 			prometheus.GaugeOpts{
-				Namespace: "vllm",
+				Namespace: "loxilb_agent",
 				Name:      "schedule_tokens",
 				Help:      "Scheduled tokens by type",
 			},
@@ -261,7 +261,7 @@ func NewVLLMMetrics() *VLLMMetrics {
 
 		ScheduleRunning: prometheus.NewGaugeVec(
 			prometheus.GaugeOpts{
-				Namespace: "vllm",
+				Namespace: "loxilb_agent",
 				Name:      "schedule_running_requests",
 				Help:      "Number of running requests at schedule start",
 			},
@@ -270,7 +270,7 @@ func NewVLLMMetrics() *VLLMMetrics {
 
 		ScheduleWaiting: prometheus.NewGaugeVec(
 			prometheus.GaugeOpts{
-				Namespace: "vllm",
+				Namespace: "loxilb_agent",
 				Name:      "schedule_waiting_requests",
 				Help:      "Number of waiting requests at schedule start",
 			},
@@ -279,7 +279,7 @@ func NewVLLMMetrics() *VLLMMetrics {
 
 		SchedulePreemptions: prometheus.NewCounterVec(
 			prometheus.CounterOpts{
-				Namespace: "vllm",
+				Namespace: "loxilb_agent",
 				Name:      "schedule_preemptions_total",
 				Help:      "Total number of request preemptions",
 			},
@@ -288,7 +288,7 @@ func NewVLLMMetrics() *VLLMMetrics {
 
 		PrefillDuration: prometheus.NewHistogramVec(
 			prometheus.HistogramOpts{
-				Namespace: "vllm",
+				Namespace: "loxilb_agent",
 				Name:      "prefill_duration_seconds",
 				Help:      "Prefill duration in seconds",
 				Buckets:   prometheus.ExponentialBuckets(0.001, 2, 15),
@@ -298,7 +298,7 @@ func NewVLLMMetrics() *VLLMMetrics {
 
 		PrefillTokens: prometheus.NewCounterVec(
 			prometheus.CounterOpts{
-				Namespace: "vllm",
+				Namespace: "loxilb_agent",
 				Name:      "prefill_tokens_total",
 				Help:      "Total prefill tokens processed",
 			},
@@ -307,7 +307,7 @@ func NewVLLMMetrics() *VLLMMetrics {
 
 		PrefillRequests: prometheus.NewCounterVec(
 			prometheus.CounterOpts{
-				Namespace: "vllm",
+				Namespace: "loxilb_agent",
 				Name:      "prefill_requests_total",
 				Help:      "Total prefill requests",
 			},
@@ -316,7 +316,7 @@ func NewVLLMMetrics() *VLLMMetrics {
 
 		DecodeDuration: prometheus.NewHistogramVec(
 			prometheus.HistogramOpts{
-				Namespace: "vllm",
+				Namespace: "loxilb_agent",
 				Name:      "decode_duration_seconds",
 				Help:      "Decode iteration duration in seconds",
 				Buckets:   prometheus.ExponentialBuckets(0.0001, 2, 15),
@@ -326,7 +326,7 @@ func NewVLLMMetrics() *VLLMMetrics {
 
 		DecodeIterations: prometheus.NewCounterVec(
 			prometheus.CounterOpts{
-				Namespace: "vllm",
+				Namespace: "loxilb_agent",
 				Name:      "decode_iterations_total",
 				Help:      "Total decode iterations",
 			},
@@ -335,7 +335,7 @@ func NewVLLMMetrics() *VLLMMetrics {
 
 		DecodeTokensPerSec: prometheus.NewGaugeVec(
 			prometheus.GaugeOpts{
-				Namespace: "vllm",
+				Namespace: "loxilb_agent",
 				Name:      "decode_tokens_per_second",
 				Help:      "Decode throughput in tokens per second",
 			},
@@ -344,7 +344,7 @@ func NewVLLMMetrics() *VLLMMetrics {
 
 		ForwardDuration: prometheus.NewHistogramVec(
 			prometheus.HistogramOpts{
-				Namespace: "vllm",
+				Namespace: "loxilb_agent",
 				Name:      "forward_duration_seconds",
 				Help:      "Forward pass duration in seconds",
 				Buckets:   prometheus.ExponentialBuckets(0.0001, 2, 15),
@@ -354,7 +354,7 @@ func NewVLLMMetrics() *VLLMMetrics {
 
 		ForwardBatchSize: prometheus.NewGaugeVec(
 			prometheus.GaugeOpts{
-				Namespace: "vllm",
+				Namespace: "loxilb_agent",
 				Name:      "forward_batch_size",
 				Help:      "Forward pass batch size",
 			},
@@ -363,7 +363,7 @@ func NewVLLMMetrics() *VLLMMetrics {
 
 		SampleDuration: prometheus.NewHistogramVec(
 			prometheus.HistogramOpts{
-				Namespace: "vllm",
+				Namespace: "loxilb_agent",
 				Name:      "sample_duration_seconds",
 				Help:      "Sampling duration in seconds",
 				Buckets:   prometheus.ExponentialBuckets(0.00001, 2, 15),
@@ -373,7 +373,7 @@ func NewVLLMMetrics() *VLLMMetrics {
 
 		SampleTokens: prometheus.NewCounterVec(
 			prometheus.CounterOpts{
-				Namespace: "vllm",
+				Namespace: "loxilb_agent",
 				Name:      "sample_tokens_total",
 				Help:      "Total tokens sampled",
 			},
@@ -382,7 +382,7 @@ func NewVLLMMetrics() *VLLMMetrics {
 
 		KVCacheBlocks: prometheus.NewGaugeVec(
 			prometheus.GaugeOpts{
-				Namespace: "vllm",
+				Namespace: "loxilb_agent",
 				Name:      "kv_cache_blocks",
 				Help:      "KV cache blocks by state",
 			},
@@ -391,7 +391,7 @@ func NewVLLMMetrics() *VLLMMetrics {
 
 		KVCacheBytes: prometheus.NewGaugeVec(
 			prometheus.GaugeOpts{
-				Namespace: "vllm",
+				Namespace: "loxilb_agent",
 				Name:      "kv_cache_bytes",
 				Help:      "KV cache memory usage in bytes",
 			},
@@ -400,7 +400,7 @@ func NewVLLMMetrics() *VLLMMetrics {
 
 		KVCacheHitRatio: prometheus.NewGaugeVec(
 			prometheus.GaugeOpts{
-				Namespace: "vllm",
+				Namespace: "loxilb_agent",
 				Name:      "kv_cache_hit_ratio",
 				Help:      "KV cache hit ratio",
 			},

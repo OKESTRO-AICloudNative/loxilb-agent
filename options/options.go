@@ -19,7 +19,6 @@ package options
 import (
 	"fmt"
 	"os"
-	"reflect"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -144,8 +143,14 @@ func DefaultOptions() *Options {
 }
 
 // LoadConfig loads configuration from file, with CLI overrides
+// Deprecated: Use LoadConfigWithOverrides instead
 func (o *Options) LoadConfig() error {
-	// Save command-line flags before loading defaults
+	return o.LoadConfigWithOverrides(nil)
+}
+
+// LoadConfigWithOverrides loads configuration with explicit tracking of CLI overrides
+func (o *Options) LoadConfigWithOverrides(cliOverrides map[string]bool) error {
+	// Save command-line flags before any modifications
 	cmdLineCUDALibPaths := o.CUDALibPaths
 	cmdLineLogLevel := o.LogLevel
 	cmdLineGPUIDs := o.GPUIDs
@@ -166,38 +171,60 @@ func (o *Options) LoadConfig() error {
 	defaults := DefaultOptions()
 	*o = *defaults
 
+	// Helper function to check if a flag was explicitly set by user
+	wasSet := func(flagName string) bool {
+		if cliOverrides == nil {
+			return false
+		}
+		return cliOverrides[flagName]
+	}
+
 	// Restore command-line flags (they take precedence over defaults)
-	if len(cmdLineCUDALibPaths) > 0 {
+	if wasSet("cuda-lib-paths") {
 		o.CUDALibPaths = cmdLineCUDALibPaths
 	}
-	if cmdLineLogLevel != "info" { // "info" is the default
+	if wasSet("log-level") {
 		o.LogLevel = cmdLineLogLevel
 	}
-	if !reflect.DeepEqual(cmdLineGPUIDs, []string{"all"}) { // Check if not default
+	if wasSet("gpu-ids") {
 		o.GPUIDs = cmdLineGPUIDs
 	}
-	if cmdLineMetricsInterval != 5*time.Second {
+	if wasSet("metrics-interval") {
 		o.MetricsInterval = cmdLineMetricsInterval
 	}
-	if cmdLinePrometheusAddr != ":9090" {
+	if wasSet("prometheus-addr") {
 		o.PrometheusAddr = cmdLinePrometheusAddr
 	}
-	if cmdLineGRPCAddr != ":50051" {
+	if wasSet("grpc-addr") {
 		o.GRPCAddr = cmdLineGRPCAddr
 	}
-	o.TestMode = cmdLineTestMode
-	o.DevMode = cmdLineDevMode
-	if cmdLineProbeStrategy != "auto" {
+	if wasSet("test-mode") {
+		o.TestMode = cmdLineTestMode
+	}
+	if wasSet("dev-mode") {
+		o.DevMode = cmdLineDevMode
+	}
+	if wasSet("probe-strategy") {
 		o.ProbeStrategy = cmdLineProbeStrategy
 	}
-	o.HealthCheck = cmdLineHealthCheck
-	if cmdLineTraceLevel != "warn" {
+	if wasSet("health-check") {
+		o.HealthCheck = cmdLineHealthCheck
+	}
+	if wasSet("trace-level") {
 		o.TraceLevel = cmdLineTraceLevel
 	}
-	o.ConfigFile = cmdLineConfigFile
-	o.EnableVLLMHelloTracing = cmdLineEnableVLLMHelloTracing
-	o.EnableVLLMPhaseTracing = cmdLineEnableVLLMPhaseTracing
-	o.EnableVLLMMonitoring = cmdLineEnableVLLMMonitoring
+	if wasSet("config") {
+		o.ConfigFile = cmdLineConfigFile
+	}
+	if wasSet("enable-vllm-hello-tracing") {
+		o.EnableVLLMHelloTracing = cmdLineEnableVLLMHelloTracing
+	}
+	if wasSet("enable-vllm-phase-tracing") {
+		o.EnableVLLMPhaseTracing = cmdLineEnableVLLMPhaseTracing
+	}
+	if wasSet("enable-vllm-monitoring") {
+		o.EnableVLLMMonitoring = cmdLineEnableVLLMMonitoring
+	}
 
 	// Load from config file if exists
 	if o.ConfigFile != "" {
@@ -211,33 +238,48 @@ func (o *Options) LoadConfig() error {
 				return fmt.Errorf("failed to parse config file: %v", err)
 			}
 
-			// Re-apply command-line flags after loading config (command-line takes highest precedence)
-			if len(cmdLineCUDALibPaths) > 0 {
+			// Re-apply ALL command-line flags after loading config (command-line takes highest precedence)
+			if wasSet("cuda-lib-paths") {
 				o.CUDALibPaths = cmdLineCUDALibPaths
 			}
-			if cmdLineLogLevel != "info" {
+			if wasSet("log-level") {
 				o.LogLevel = cmdLineLogLevel
 			}
-			if !reflect.DeepEqual(cmdLineGPUIDs, []string{"all"}) {
+			if wasSet("gpu-ids") {
 				o.GPUIDs = cmdLineGPUIDs
 			}
-			if cmdLineMetricsInterval != 5*time.Second {
+			if wasSet("metrics-interval") {
 				o.MetricsInterval = cmdLineMetricsInterval
 			}
-			if cmdLinePrometheusAddr != ":9090" {
+			if wasSet("prometheus-addr") {
 				o.PrometheusAddr = cmdLinePrometheusAddr
 			}
-			if cmdLineGRPCAddr != ":50051" {
+			if wasSet("grpc-addr") {
 				o.GRPCAddr = cmdLineGRPCAddr
 			}
-			o.TestMode = cmdLineTestMode
-			o.DevMode = cmdLineDevMode
-			if cmdLineProbeStrategy != "auto" {
+			if wasSet("test-mode") {
+				o.TestMode = cmdLineTestMode
+			}
+			if wasSet("dev-mode") {
+				o.DevMode = cmdLineDevMode
+			}
+			if wasSet("probe-strategy") {
 				o.ProbeStrategy = cmdLineProbeStrategy
 			}
-			o.HealthCheck = cmdLineHealthCheck
-			if cmdLineTraceLevel != "warn" {
+			if wasSet("health-check") {
+				o.HealthCheck = cmdLineHealthCheck
+			}
+			if wasSet("trace-level") {
 				o.TraceLevel = cmdLineTraceLevel
+			}
+			if wasSet("enable-vllm-hello-tracing") {
+				o.EnableVLLMHelloTracing = cmdLineEnableVLLMHelloTracing
+			}
+			if wasSet("enable-vllm-phase-tracing") {
+				o.EnableVLLMPhaseTracing = cmdLineEnableVLLMPhaseTracing
+			}
+			if wasSet("enable-vllm-monitoring") {
+				o.EnableVLLMMonitoring = cmdLineEnableVLLMMonitoring
 			}
 		}
 	}

@@ -14,7 +14,7 @@ groups:
     rules:
       # Critical: vLLM phase detection is disabled
       - alert: VLLMPhaseDetectionDisabled
-        expr: gpu_agent_vllm_phase_detection_enabled == 0
+        expr: loxilb_agent_vllm_phase_detection_enabled == 0
         for: 5m
         labels:
           severity: warning
@@ -32,7 +32,7 @@ groups:
 
       # Warning: High poll error rate
       - alert: VLLMMonitorPollErrors
-        expr: rate(gpu_agent_vllm_monitor_poll_errors_total[5m]) > 0.1
+        expr: rate(loxilb_agent_vllm_monitor_poll_errors_total[5m]) > 0.1
         for: 5m
         labels:
           severity: warning
@@ -53,7 +53,7 @@ groups:
     rules:
       # Warning: High prefill latency P95
       - alert: VLLMPrefillLatencyHigh
-        expr: gpu_agent_vllm_phase_duration_seconds_p95{phase="prefill"} > 0.5
+        expr: loxilb_agent_vllm_phase_duration_seconds_p95{phase="prefill"} > 0.5
         for: 5m
         labels:
           severity: warning
@@ -73,7 +73,7 @@ groups:
 
       # Critical: Very high prefill latency P99
       - alert: VLLMPrefillLatencyCritical
-        expr: gpu_agent_vllm_phase_duration_seconds_p99{phase="prefill"} > 2
+        expr: loxilb_agent_vllm_phase_duration_seconds_p99{phase="prefill"} > 2
         for: 2m
         labels:
           severity: critical
@@ -95,9 +95,9 @@ groups:
       # Warning: High prefill duration in >100ms bucket
       - alert: VLLMPrefillSlowRequests
         expr: |
-          (gpu_agent_vllm_phase_duration_histogram_bucket{phase="prefill",bucket="100ms_plus"}
+          (loxilb_agent_vllm_phase_duration_histogram_bucket{phase="prefill",bucket="100ms_plus"}
           / ignoring(bucket)
-          sum without(bucket) (gpu_agent_vllm_phase_duration_histogram_bucket{phase="prefill"})) > 0.1
+          sum without(bucket) (loxilb_agent_vllm_phase_duration_histogram_bucket{phase="prefill"})) > 0.1
         for: 10m
         labels:
           severity: warning
@@ -118,7 +118,7 @@ groups:
     rules:
       # Warning: High decode latency P95
       - alert: VLLMDecodeLatencyHigh
-        expr: gpu_agent_vllm_phase_duration_seconds_p95{phase="decode"} > 0.05
+        expr: loxilb_agent_vllm_phase_duration_seconds_p95{phase="decode"} > 0.05
         for: 5m
         labels:
           severity: warning
@@ -138,7 +138,7 @@ groups:
 
       # Critical: Very high decode latency P99
       - alert: VLLMDecodeLatencyCritical
-        expr: gpu_agent_vllm_phase_duration_seconds_p99{phase="decode"} > 0.2
+        expr: loxilb_agent_vllm_phase_duration_seconds_p99{phase="decode"} > 0.2
         for: 2m
         labels:
           severity: critical
@@ -159,7 +159,7 @@ groups:
 
       # Info: Low decode rate (possible idle)
       - alert: VLLMDecodeRateLow
-        expr: gpu_agent_vllm_phase_rate_per_second{phase="decode"} < 1 and gpu_agent_vllm_phase_detection_enabled == 1
+        expr: loxilb_agent_vllm_phase_rate_per_second{phase="decode"} < 1 and loxilb_agent_vllm_phase_detection_enabled == 1
         for: 15m
         labels:
           severity: info
@@ -183,8 +183,8 @@ groups:
       # Warning: Phase imbalance (too much time in prefill)
       - alert: VLLMPrefillDominant
         expr: |
-          (gpu_agent_vllm_phase_duration_seconds_total{phase="prefill"}
-          / (gpu_agent_vllm_phase_duration_seconds_total{phase="prefill"} + gpu_agent_vllm_phase_duration_seconds_total{phase="decode"})) > 0.7
+          (loxilb_agent_vllm_phase_duration_seconds_total{phase="prefill"}
+          / (loxilb_agent_vllm_phase_duration_seconds_total{phase="prefill"} + loxilb_agent_vllm_phase_duration_seconds_total{phase="decode"})) > 0.7
         for: 10m
         labels:
           severity: warning
@@ -205,8 +205,8 @@ groups:
       # Info: High decode-to-prefill ratio (good for streaming)
       - alert: VLLMDecodeDominant
         expr: |
-          (gpu_agent_vllm_phase_duration_seconds_total{phase="decode"}
-          / (gpu_agent_vllm_phase_duration_seconds_total{phase="prefill"} + gpu_agent_vllm_phase_duration_seconds_total{phase="decode"})) > 0.9
+          (loxilb_agent_vllm_phase_duration_seconds_total{phase="decode"}
+          / (loxilb_agent_vllm_phase_duration_seconds_total{phase="prefill"} + loxilb_agent_vllm_phase_duration_seconds_total{phase="decode"})) > 0.9
         for: 10m
         labels:
           severity: info
@@ -232,9 +232,9 @@ groups:
       # Warning: Unusual prefill grid size
       - alert: VLLMPrefillGridSizeAnomaly
         expr: |
-          (gpu_agent_vllm_phase_grid_size_avg{phase="prefill"} < 32
-          or gpu_agent_vllm_phase_grid_size_avg{phase="prefill"} > 4096)
-          and gpu_agent_vllm_phase_invocations_total{phase="prefill"} > 100
+          (loxilb_agent_vllm_phase_grid_size_avg{phase="prefill"} < 32
+          or loxilb_agent_vllm_phase_grid_size_avg{phase="prefill"} > 4096)
+          and loxilb_agent_vllm_phase_invocations_total{phase="prefill"} > 100
         for: 10m
         labels:
           severity: warning
@@ -254,7 +254,7 @@ groups:
 
       # Info: Small grid sizes detected (possible misclassification)
       - alert: VLLMDecodeGridSizeLarge
-        expr: gpu_agent_vllm_phase_grid_size_avg{phase="decode"} > 128
+        expr: loxilb_agent_vllm_phase_grid_size_avg{phase="decode"} > 128
         for: 10m
         labels:
           severity: info
@@ -266,7 +266,7 @@ groups:
             of {{ $value | printf "%.0f" }} blocks, which is larger than expected.
 
             Consider increasing the grid threshold for better phase classification.
-            Current threshold: Check gpu_agent_vllm_phase_grid_threshold metric.
+            Current threshold: Check loxilb_agent_vllm_phase_grid_threshold metric.
 
   # ============================================================================
   # vLLM SLO Alerts
@@ -275,7 +275,7 @@ groups:
     rules:
       # Critical: TTFT SLO breach (prefill latency drives TTFT)
       - alert: VLLMTTFTSLOBreach
-        expr: gpu_agent_vllm_phase_duration_seconds_p95{phase="prefill"} > 1
+        expr: loxilb_agent_vllm_phase_duration_seconds_p95{phase="prefill"} > 1
         for: 5m
         labels:
           severity: critical
@@ -297,8 +297,8 @@ groups:
       # Warning: Token throughput degradation
       - alert: VLLMThroughputDegraded
         expr: |
-          rate(gpu_agent_vllm_phase_invocations_total{phase="decode"}[5m]) <
-          (0.5 * avg_over_time(rate(gpu_agent_vllm_phase_invocations_total{phase="decode"}[5m])[1h:5m]))
+          rate(loxilb_agent_vllm_phase_invocations_total{phase="decode"}[5m]) <
+          (0.5 * avg_over_time(rate(loxilb_agent_vllm_phase_invocations_total{phase="decode"}[5m])[1h:5m]))
         for: 10m
         labels:
           severity: warning

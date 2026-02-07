@@ -14,7 +14,7 @@ groups:
     rules:
       # Critical: GPU health score dropped below threshold
       - alert: GPUHealthCritical
-        expr: gpu_agent_gpu_health_score_overall < 0.4
+        expr: loxilb_agent_gpu_health_score_overall < 0.4
         for: 2m
         labels:
           severity: critical
@@ -32,7 +32,7 @@ groups:
 
       # Warning: GPU health degraded
       - alert: GPUHealthDegraded
-        expr: gpu_agent_gpu_health_score_overall < 0.7 and gpu_agent_gpu_health_score_overall >= 0.4
+        expr: loxilb_agent_gpu_health_score_overall < 0.7 and loxilb_agent_gpu_health_score_overall >= 0.4
         for: 5m
         labels:
           severity: warning
@@ -53,7 +53,7 @@ groups:
     rules:
       # Critical: GPU temperature exceeds shutdown threshold
       - alert: GPUTemperatureCritical
-        expr: gpu_agent_gpu_temperature_celsius > 90
+        expr: loxilb_agent_gpu_temperature_celsius > 90
         for: 1m
         labels:
           severity: critical
@@ -72,7 +72,7 @@ groups:
 
       # Warning: GPU temperature high
       - alert: GPUTemperatureHigh
-        expr: gpu_agent_gpu_temperature_celsius > 80 and gpu_agent_gpu_temperature_celsius <= 90
+        expr: loxilb_agent_gpu_temperature_celsius > 80 and loxilb_agent_gpu_temperature_celsius <= 90
         for: 5m
         labels:
           severity: warning
@@ -96,7 +96,7 @@ groups:
     rules:
       # Critical: GPU memory exhausted
       - alert: GPUMemoryExhausted
-        expr: (gpu_agent_gpu_memory_free_bytes / gpu_agent_gpu_memory_total_bytes) < 0.05
+        expr: (loxilb_agent_gpu_memory_free_bytes / loxilb_agent_gpu_memory_total_bytes) < 0.05
         for: 1m
         labels:
           severity: critical
@@ -107,15 +107,15 @@ groups:
             GPU {{ $labels.device_id }} ({{ $labels.device_name }}) on {{ $labels.instance }}
             has less than 5% memory free.
 
-            Used: {{ with printf "gpu_agent_gpu_memory_used_bytes{device_id='%s'}" $labels.device_id | query }}{{ . | first | value | humanize1024 }}B{{ end }}
-            Total: {{ with printf "gpu_agent_gpu_memory_total_bytes{device_id='%s'}" $labels.device_id | query }}{{ . | first | value | humanize1024 }}B{{ end }}
+            Used: {{ with printf "loxilb_agent_gpu_memory_used_bytes{device_id='%s'}" $labels.device_id | query }}{{ . | first | value | humanize1024 }}B{{ end }}
+            Total: {{ with printf "loxilb_agent_gpu_memory_total_bytes{device_id='%s'}" $labels.device_id | query }}{{ . | first | value | humanize1024 }}B{{ end }}
 
             Risk of OOM errors for running workloads.
           runbook_url: "https://docs.loxilb.io/runbooks/gpu-memory-exhausted"
 
       # Warning: GPU memory high usage
       - alert: GPUMemoryHigh
-        expr: (gpu_agent_gpu_memory_used_bytes / gpu_agent_gpu_memory_total_bytes) > 0.85
+        expr: (loxilb_agent_gpu_memory_used_bytes / loxilb_agent_gpu_memory_total_bytes) > 0.85
         for: 5m
         labels:
           severity: warning
@@ -141,7 +141,7 @@ groups:
     rules:
       # Warning: GPU is throttling
       - alert: GPUThrottling
-        expr: gpu_agent_gpu_throttling == 1
+        expr: loxilb_agent_gpu_throttling == 1
         for: 2m
         labels:
           severity: warning
@@ -152,7 +152,7 @@ groups:
             GPU {{ $labels.device_id }} ({{ $labels.device_name }}) on {{ $labels.instance }}
             is experiencing thermal or power throttling.
 
-            Current temperature: {{ with printf "gpu_agent_gpu_temperature_celsius{device_id='%s'}" $labels.device_id | query }}{{ . | first | value | printf "%.0f" }}C{{ end }}
+            Current temperature: {{ with printf "loxilb_agent_gpu_temperature_celsius{device_id='%s'}" $labels.device_id | query }}{{ . | first | value | printf "%.0f" }}C{{ end }}
 
             Performance is degraded. Check:
             - Cooling system
@@ -162,7 +162,7 @@ groups:
 
       # Critical: Multiple GPUs throttling
       - alert: MultipleGPUsThrottling
-        expr: count(gpu_agent_gpu_throttling == 1) by (instance) > 1
+        expr: count(loxilb_agent_gpu_throttling == 1) by (instance) > 1
         for: 2m
         labels:
           severity: critical
@@ -183,7 +183,7 @@ groups:
     rules:
       # Info: GPU underutilized (cost optimization)
       - alert: GPUUnderutilized
-        expr: avg_over_time(gpu_agent_gpu_utilization_percent[1h]) < 20
+        expr: avg_over_time(loxilb_agent_gpu_utilization_percent[1h]) < 20
         for: 30m
         labels:
           severity: info
@@ -207,7 +207,7 @@ groups:
     rules:
       # Warning: ECC errors detected
       - alert: GPUECCErrors
-        expr: increase(gpu_agent_gpu_ecc_errors_total[1h]) > 0
+        expr: increase(loxilb_agent_gpu_ecc_errors_total[1h]) > 0
         for: 0m
         labels:
           severity: warning
@@ -229,7 +229,7 @@ groups:
 
       # Critical: High ECC error rate
       - alert: GPUECCErrorsHigh
-        expr: increase(gpu_agent_gpu_ecc_errors_total[1h]) > 100
+        expr: increase(loxilb_agent_gpu_ecc_errors_total[1h]) > 100
         for: 0m
         labels:
           severity: critical
@@ -273,7 +273,7 @@ groups:
 
       # Warning: Agent collection errors
       - alert: GPUAgentCollectionErrors
-        expr: rate(gpu_agent_collection_errors_total[5m]) > 0.1
+        expr: rate(loxilb_agent_collection_errors_total[5m]) > 0.1
         for: 5m
         labels:
           severity: warning

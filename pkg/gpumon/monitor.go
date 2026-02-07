@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/loxilb-io/loxilb-ebpf-agent/options"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/sirupsen/logrus"
 )
 
@@ -106,6 +107,22 @@ func NewGPUMonitor(opts *options.Options) (*GPUMonitor, error) {
 		} else {
 			monitor.vllmMarkerMon = vllmMarkerMon
 			logrus.Info("vLLM production monitoring initialized")
+
+			// Register vLLM marker metrics with Prometheus
+			vllmMetrics := vllmMarkerMon.GetMetrics()
+			if vllmMetrics != nil && len(vllmMetrics) > 0 {
+				for _, collector := range vllmMetrics {
+					if err := prometheus.Register(collector); err != nil {
+						// Ignore already registered errors (may happen in tests)
+						if _, ok := err.(prometheus.AlreadyRegisteredError); !ok {
+							logrus.Warnf("[GPU-Monitor] Failed to register vLLM metric: %v", err)
+						}
+					}
+				}
+				logrus.Infof("[GPU-Monitor] vLLM marker metrics registered with Prometheus (%d collectors)", len(vllmMetrics))
+			} else {
+				logrus.Warn("[GPU-Monitor] No vLLM marker metrics available to register")
+			}
 		}
 	} else if opts.EnableVLLMHelloTracing {
 		logrus.Info("[GPU-Monitor] Creating vLLM hello monitor...")
@@ -139,7 +156,7 @@ func NewGPUMonitor(opts *options.Options) (*GPUMonitor, error) {
 
 				// Create and register metrics exporter
 				vllmMetrics := NewVLLMMetricsExporter(vllmPhaseMon, &VLLMMetricsConfig{
-					Namespace: "gpu_agent",
+					Namespace: "loxilb_agent",
 				})
 				if err := vllmMetrics.Register(); err != nil {
 					logrus.Warnf("[GPU-Monitor] Failed to register vLLM metrics: %v", err)

@@ -72,8 +72,8 @@ type VLLMMetricsExporter struct {
 	phaseThreshold prometheus.Gauge
 
 	// Monitor health metrics
-	monitorPollCount   prometheus.Gauge
-	monitorPollErrors  prometheus.Gauge
+	monitorPollCount     prometheus.Gauge
+	monitorPollErrors    prometheus.Gauge
 	monitorConfigUpdates prometheus.Gauge
 
 	// Track registration state
@@ -87,7 +87,7 @@ type VLLMMetricsConfig struct {
 
 // NewVLLMMetricsExporter creates a new vLLM metrics exporter
 func NewVLLMMetricsExporter(monitor *VLLMPhaseMonitor, cfg *VLLMMetricsConfig) *VLLMMetricsExporter {
-	namespace := "gpu_agent"
+	namespace := "loxilb_agent"
 	if cfg != nil && cfg.Namespace != "" {
 		namespace = cfg.Namespace
 	}
@@ -509,7 +509,7 @@ type VLLMHelloMetrics struct {
 // NewVLLMHelloMetrics creates a new hello world metrics exporter
 func NewVLLMHelloMetrics(namespace string) *VLLMHelloMetrics {
 	if namespace == "" {
-		namespace = "gpu_agent"
+		namespace = "loxilb_agent"
 	}
 
 	m := &VLLMHelloMetrics{

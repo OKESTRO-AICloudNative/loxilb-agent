@@ -41,7 +41,7 @@ scrape_configs:
 
     static_configs:
       - targets:
-          - '172.31.43.237:9090'           # Docker Linux (bridge network)
+          - '172.31.43.237:11111'           # Docker Linux (bridge network)
           # - 'host.docker.internal:9090'  # Docker for Mac/Windows
           # - '172.17.0.1:9090'           # Docker Linux (bridge network)
           # - 'gpu-agent:9090'            # In Kubernetes
@@ -59,15 +59,15 @@ scrape_configs:
       # - target_label: __address__
       #   replacement: 'host.docker.internal:9090'
       - target_label: __address__
-        replacement: '172.31.43.237:9090'
+        replacement: '172.31.43.237:11111'
 
     # Metric relabeling (filter/modify metrics)
-    # Note: GPU agent already exports metrics with 'gpu_agent_' prefix
+    # Note: GPU agent already exports metrics with 'loxilb_agent_' prefix
     # Add custom relabeling rules here if needed, e.g.:
     # metric_relabel_configs:
     #   # Drop high-cardinality metrics if needed
     #   - source_labels: [__name__]
-    #     regex: 'gpu_agent_kernel_thread_.*'
+    #     regex: 'loxilb_agent_kernel_thread_.*'
     #     action: drop
 
   # ============================================================================
@@ -84,13 +84,13 @@ scrape_configs:
   # ============================================================================
   # Node Exporter - Host system metrics (optional)
   # ============================================================================
-  - job_name: 'node-exporter'
-    scrape_interval: 30s
-    static_configs:
-      - targets:
-          - '172.31.43.237:9100'
-        labels:
-          service: 'node-exporter'
+  # - job_name: 'node-exporter'
+  #   scrape_interval: 30s
+  #   static_configs:
+  #     - targets:
+  #         - '172.31.43.237:9100'
+  #       labels:
+  #         service: 'node-exporter'
 
   # ============================================================================
   # Kubernetes Service Discovery (for K8s deployments)

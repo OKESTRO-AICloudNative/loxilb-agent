@@ -28,6 +28,7 @@ import (
 	"fmt"
 
 	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/aimon/vllm"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/sirupsen/logrus"
 )
 
@@ -61,6 +62,11 @@ func NewVLLMMarkerMonitor(config *VLLMMarkerMonitorConfig) (*VLLMMarkerMonitor, 
 
 	aimonMonitor := vllm.NewVLLMMarkerMonitor(aimonConfig)
 
+	// Initialize immediately so metrics are available for registration
+	if err := aimonMonitor.Initialize(context.Background()); err != nil {
+		return nil, fmt.Errorf("failed to initialize vLLM marker monitor: %w", err)
+	}
+
 	wrapper := &VLLMMarkerMonitor{
 		monitor: aimonMonitor,
 		config:  config,
@@ -74,6 +80,7 @@ func NewVLLMMarkerMonitor(config *VLLMMarkerMonitorConfig) (*VLLMMarkerMonitor, 
 func (v *VLLMMarkerMonitor) Start(ctx context.Context) error {
 	logrus.Info("[vllm-marker] Starting vLLM production marker monitor...")
 
+	// Start event processing (Initialize was already called in NewVLLMMarkerMonitor)
 	if err := v.monitor.Start(ctx); err != nil {
 		return fmt.Errorf("failed to start vLLM marker monitor: %w", err)
 	}
@@ -99,4 +106,12 @@ func (v *VLLMMarkerMonitor) Close(ctx context.Context) error {
 		return v.monitor.Stop(ctx)
 	}
 	return nil
+}
+
+// GetMetrics returns Prometheus collectors for vLLM marker metrics
+func (v *VLLMMarkerMonitor) GetMetrics() []prometheus.Collector {
+	if v.monitor == nil {
+		return nil
+	}
+	return v.monitor.GetMetrics()
 }

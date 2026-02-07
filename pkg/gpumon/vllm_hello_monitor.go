@@ -369,7 +369,7 @@ func NewVLLMHelloMonitor(config *VLLMHelloMonitorConfig) (*VLLMHelloMonitor, err
 func (m *VLLMHelloMonitor) initMetrics() {
 	m.eventsCounter = prometheus.NewCounter(
 		prometheus.CounterOpts{
-			Namespace: "gpu_agent",
+			Namespace: "loxilb_agent",
 			Subsystem: "vllm",
 			Name:      "hello_events_total",
 			Help:      "Total number of hello marker events received",
@@ -378,7 +378,7 @@ func (m *VLLMHelloMonitor) initMetrics() {
 
 	m.lastSeqGauge = prometheus.NewGauge(
 		prometheus.GaugeOpts{
-			Namespace: "gpu_agent",
+			Namespace: "loxilb_agent",
 			Subsystem: "vllm",
 			Name:      "hello_last_sequence",
 			Help:      "Sequence number of the last hello event",
@@ -387,7 +387,7 @@ func (m *VLLMHelloMonitor) initMetrics() {
 
 	m.lastPIDGauge = prometheus.NewGauge(
 		prometheus.GaugeOpts{
-			Namespace: "gpu_agent",
+			Namespace: "loxilb_agent",
 			Subsystem: "vllm",
 			Name:      "hello_last_pid",
 			Help:      "PID of the last hello event",

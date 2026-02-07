@@ -858,7 +858,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum(increase(gpu_agent_collection_errors_total[1h])) or vector(0)",
+          "expr": "sum(increase(loxilb_agent_collection_errors_total[1h])) or vector(0)",
           "legendFormat": "Collection Errors (1h)",
           "range": true,
           "refId": "A"
@@ -869,7 +869,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "count(gpu_agent_gpu_throttling == 1) or vector(0)",
+          "expr": "count(loxilb_agent_gpu_throttling == 1) or vector(0)",
           "legendFormat": "Throttling Events",
           "range": true,
           "refId": "B"
@@ -880,7 +880,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum(rate(gpu_agent_gpu_ecc_errors_total[5m])) * 300 or vector(0)",
+          "expr": "sum(rate(loxilb_agent_gpu_ecc_errors_total[5m])) * 300 or vector(0)",
           "legendFormat": "ECC Errors (5m)",
           "range": true,
           "refId": "C"
@@ -1132,7 +1132,7 @@
           },
           "editorMode": "code",
           "exemplar": false,
-          "expr": "gpu_agent_gpu_health_score_overall",
+          "expr": "loxilb_agent_gpu_health_score_overall",
           "format": "table",
           "instant": true,
           "legendFormat": "__auto",
@@ -1146,7 +1146,7 @@
           },
           "editorMode": "code",
           "exemplar": false,
-          "expr": "(gpu_agent_gpu_memory_free_bytes / gpu_agent_gpu_memory_total_bytes) * 100",
+          "expr": "(loxilb_agent_gpu_memory_free_bytes / loxilb_agent_gpu_memory_total_bytes) * 100",
           "format": "table",
           "hide": false,
           "instant": true,
@@ -1161,7 +1161,7 @@
           },
           "editorMode": "code",
           "exemplar": false,
-          "expr": "(1 - gpu_agent_gpu_temperature_celsius / 100) * 100",
+          "expr": "(1 - loxilb_agent_gpu_temperature_celsius / 100) * 100",
           "format": "table",
           "hide": false,
           "instant": true,
@@ -1176,7 +1176,7 @@
           },
           "editorMode": "code",
           "exemplar": false,
-          "expr": "gpu_agent_gpu_throttling",
+          "expr": "loxilb_agent_gpu_throttling",
           "format": "table",
           "hide": false,
           "instant": true,
@@ -1331,7 +1331,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "avg(gpu_agent_gpu_health_score_overall) by (device_id)",
+          "expr": "avg(loxilb_agent_gpu_health_score_overall) by (device_id)",
           "legendFormat": "GPU {{device_id}}",
           "range": true,
           "refId": "A"
@@ -1467,7 +1467,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "count_over_time((gpu_agent_gpu_health_score_overall > 0.7)[1h:1m])",
+          "expr": "count_over_time((loxilb_agent_gpu_health_score_overall > 0.7)[1h:1m])",
           "legendFormat": "Healthy",
           "range": true,
           "refId": "A"
@@ -1478,7 +1478,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "count_over_time((gpu_agent_gpu_health_score_overall > 0.4 and gpu_agent_gpu_health_score_overall <= 0.7)[1h:1m])",
+          "expr": "count_over_time((loxilb_agent_gpu_health_score_overall > 0.4 and loxilb_agent_gpu_health_score_overall <= 0.7)[1h:1m])",
           "legendFormat": "Degraded",
           "range": true,
           "refId": "B"
@@ -1489,7 +1489,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "count_over_time((gpu_agent_gpu_health_score_overall <= 0.4)[1h:1m])",
+          "expr": "count_over_time((loxilb_agent_gpu_health_score_overall <= 0.4)[1h:1m])",
           "legendFormat": "Critical",
           "range": true,
           "refId": "C"
@@ -1607,7 +1607,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.99, rate(gpu_agent_collection_duration_seconds_bucket[5m]))",
+          "expr": "histogram_quantile(0.99, rate(loxilb_agent_collection_duration_seconds_bucket[5m]))",
           "legendFormat": "Collection P99",
           "range": true,
           "refId": "B"
@@ -1697,7 +1697,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum(rate(gpu_agent_ebpf_kernel_launches[5m])) by (device_id)",
+          "expr": "sum(rate(loxilb_agent_ebpf_kernel_launches[5m])) by (device_id)",
           "legendFormat": "GPU {{device_id}} Kernel Launches/s",
           "range": true,
           "refId": "A"
