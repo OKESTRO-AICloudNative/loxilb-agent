@@ -1,8 +1,21 @@
 # SPDX-License-Identifier: (GPL-2.0 OR BSD-2-Clause)
 # GPU eBPF subsystem Makefile
 
+# Detect OS
+OS := $(shell uname -s)
+
+# Build both GPU monitoring (kernel*) and common probe (programs)
 KERN = $(wildcard kernel*)
-KERN_CLEAN = $(addsuffix _clean,$(KERN))
+PROGRAMS = programs
+
+# On macOS, skip kernel module (requires LLC, only needed on Linux)
+ifeq ($(OS),Darwin)
+	ALL_TARGETS = $(PROGRAMS)
+	KERN_CLEAN = $(PROGRAMS)_clean
+else
+	ALL_TARGETS = $(KERN) $(PROGRAMS)
+	KERN_CLEAN = $(addsuffix _clean,$(KERN)) $(PROGRAMS)_clean
+endif
 KERN_INST = $(addsuffix _install,$(KERN))
 
 kerninstalldir = $(shell pwd)/gpu-ebpf-kern
@@ -27,9 +40,9 @@ BPFTIME_ACTUAL_LIB = $(shell [ -f $(BPFTIME_USER_LIB) ] && echo "$(BPFTIME_USER_
 # Enable GPU device monitoring (requires bpftime)
 ENABLE_GPU_DEVICE ?= 0
 
-.PHONY: clean $(KERN) $(KERN_CLEAN) $(KERN_INST) check-submodule check-bpftime
+.PHONY: clean $(ALL_TARGETS) $(KERN_CLEAN) $(KERN_INST) check-submodule check-bpftime
 
-all: check-submodule $(KERN)
+all: check-submodule $(ALL_TARGETS)
 clean: $(KERN_CLEAN)
 install: $(KERN_INST)
 
@@ -42,7 +55,9 @@ check-submodule:
 
 # Check bpftime installation for GPU device monitoring
 check-bpftime:
-	@if [ "$(ENABLE_GPU_DEVICE)" = "1" ]; then \
+	@if [ "$(OS)" = "Darwin" ]; then \
+		echo "ℹ️  Building on macOS - skipping GPU kernel module (build on Ubuntu 22.04 for deployment)"; \
+	elif [ "$(ENABLE_GPU_DEVICE)" = "1" ]; then \
 		if [ -f $(BPFTIME_USER_LIB) ]; then \
 			echo "bpftime found at $(BPFTIME_USER_DIR)"; \
 			echo "GPU device monitoring: ENABLED"; \
@@ -61,6 +76,10 @@ $(KERN): check-submodule check-bpftime
 	$(MAKE) -C $@ ENABLE_GPU_DEVICE=$(ENABLE_GPU_DEVICE) \
 		BPFTIME_INCLUDE=$(BPFTIME_ACTUAL_INCLUDE) \
 		BPFTIME_LIB=$(BPFTIME_ACTUAL_LIB)
+
+# Build common probe programs (Tier 1)
+$(PROGRAMS): check-submodule
+	$(MAKE) -C $@
 
 $(KERN_CLEAN):
 	$(MAKE) -C $(subst _clean,,$@) clean

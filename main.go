@@ -65,6 +65,10 @@ Provides real-time GPU resource monitoring and intelligent endpoint health manag
 	rootCmd.PersistentFlags().BoolVar(&opts.EnableVLLMPhaseTracing, "enable-vllm-phase-tracing", false, "Enable vLLM prefill/decode phase detection")
 	rootCmd.PersistentFlags().BoolVar(&opts.EnableVLLMMonitoring, "enable-vllm-monitoring", false, "Enable full vLLM production monitoring (20+ markers)")
 
+	// Common Probe (Tier 1) monitoring flags
+	rootCmd.PersistentFlags().BoolVar(&opts.EnableCommonProbe, "enable-common-probe", false, "Enable Tier 1 Common Probe monitoring (framework-agnostic)")
+	rootCmd.PersistentFlags().StringSliceVar(&opts.ProbeCategories, "probe-categories", []string{"network"}, "Probe categories: network, scheduler, memory, thermal (comma-separated)")
+
 	// Production monitoring flags
 	rootCmd.PersistentFlags().StringVar(&opts.ProbeStrategy, "probe-strategy", "auto", "eBPF probe strategy (auto, kprobe-only, uprobe-only, hybrid)")
 	rootCmd.PersistentFlags().BoolVar(&opts.HealthCheck, "health-check", true, "Enable probe health monitoring")

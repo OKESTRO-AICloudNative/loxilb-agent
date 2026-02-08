@@ -44,6 +44,9 @@ type GPUMonitor struct {
 	vllmMetrics      *VLLMMetricsExporter
 	vllmHelloMetrics *VLLMHelloMetrics
 
+	// Common Probe (Tier 1) monitoring
+	commonProbeMon *CommonProbeMonitor
+
 	mu      sync.RWMutex
 	running bool
 	stopCh  chan struct{}
@@ -181,6 +184,70 @@ func NewGPUMonitor(opts *options.Options) (*GPUMonitor, error) {
 		}
 	}
 
+	// Initialize Common Probe (Tier 1) monitoring if enabled
+	if opts.EnableCommonProbe {
+		logrus.Info("[GPU-Monitor] Initializing Tier 1 Common Probe monitor...")
+
+		// Parse probe categories
+		commonProbeConfig := &CommonProbeMonitorConfig{
+			EnableNetwork:      false,
+			EnableScheduler:    false,
+			EnableMemory:       false,
+			EnableThermal:      false,
+			RingBufferSizeMB:   8,
+			MetricsNamespace:   "loxilb_agent",
+			NetworkKprobePath:  "gpu-ebpf/programs/network_kprobe.o",
+			NetworkSockopsPath: "gpu-ebpf/programs/network_sockops.o",
+		}
+
+		for _, category := range opts.ProbeCategories {
+			switch category {
+			case "network":
+				commonProbeConfig.EnableNetwork = true
+			case "scheduler":
+				commonProbeConfig.EnableScheduler = true
+			case "memory":
+				commonProbeConfig.EnableMemory = true
+			case "thermal":
+				commonProbeConfig.EnableThermal = true
+			default:
+				logrus.Warnf("[GPU-Monitor] Unknown probe category: %s", category)
+			}
+		}
+
+		commonProbeMon, err := NewCommonProbeMonitor(commonProbeConfig, opts)
+		if err != nil {
+			logrus.Warnf("Failed to create Common Probe monitor: %v", err)
+		} else {
+			monitor.commonProbeMon = commonProbeMon
+			logrus.Info("Common Probe (Tier 1) monitoring initialized")
+
+			// Register Common Probe metrics with Prometheus
+			commonProbeMetrics := commonProbeMon.GetMetrics()
+			if commonProbeMetrics != nil && len(commonProbeMetrics) > 0 {
+				logrus.Infof("[GPU-Monitor] Attempting to register %d Common Probe collectors", len(commonProbeMetrics))
+				registeredCount := 0
+				for i, collector := range commonProbeMetrics {
+					if err := prometheus.Register(collector); err != nil {
+						// Ignore already registered errors
+						if _, ok := err.(prometheus.AlreadyRegisteredError); !ok {
+							logrus.Warnf("[GPU-Monitor] Failed to register Common Probe metric #%d: %v", i, err)
+						} else {
+							logrus.Debugf("[GPU-Monitor] Metric #%d already registered (OK)", i)
+							registeredCount++
+						}
+					} else {
+						logrus.Debugf("[GPU-Monitor] Successfully registered metric #%d", i)
+						registeredCount++
+					}
+				}
+				logrus.Infof("[GPU-Monitor] Common Probe metrics registered with Prometheus (%d/%d collectors)", registeredCount, len(commonProbeMetrics))
+			} else {
+				logrus.Warn("[GPU-Monitor] No Common Probe metrics to register!")
+			}
+		}
+	}
+
 	return monitor, nil
 }
 
@@ -236,6 +303,15 @@ func (g *GPUMonitor) Start(ctx context.Context) error {
 			logrus.Warnf("Failed to start vLLM phase polling: %v", err)
 		} else {
 			logrus.Info("vLLM phase detection polling started")
+		}
+	}
+
+	// Start Common Probe monitoring if enabled
+	if g.commonProbeMon != nil {
+		if err := g.commonProbeMon.Start(ctx); err != nil {
+			logrus.Warnf("Failed to start Common Probe monitor: %v", err)
+		} else {
+			logrus.Info("Common Probe (Tier 1) monitoring enabled")
 		}
 	}
 

@@ -52,6 +52,10 @@ type Options struct {
 	EnableVLLMPhaseTracing bool `yaml:"enable_vllm_phase_tracing"` // Enable vLLM phase detection
 	EnableVLLMMonitoring   bool `yaml:"enable_vllm_monitoring"`    // Enable full vLLM production monitoring
 
+	// Common Probe (Tier 1) monitoring configuration
+	EnableCommonProbe bool     `yaml:"enable_common_probe"` // Enable Tier 1 Common Probe monitoring
+	ProbeCategories   []string `yaml:"probe_categories"`   // Probe categories (network, scheduler, memory, thermal)
+
 	// NVML configuration
 	NVML NVMLConfig `yaml:"nvml"`
 
@@ -139,6 +143,10 @@ func DefaultOptions() *Options {
 			HealthCheckInterval: 100 * time.Millisecond,
 			Enabled:             true,
 		},
+
+		// Common Probe (Tier 1) defaults
+		EnableCommonProbe: false,          // Disabled by default
+		ProbeCategories:   []string{"network"}, // Network only by default
 	}
 }
 
@@ -166,6 +174,8 @@ func (o *Options) LoadConfigWithOverrides(cliOverrides map[string]bool) error {
 	cmdLineEnableVLLMHelloTracing := o.EnableVLLMHelloTracing
 	cmdLineEnableVLLMPhaseTracing := o.EnableVLLMPhaseTracing
 	cmdLineEnableVLLMMonitoring := o.EnableVLLMMonitoring
+	cmdLineEnableCommonProbe := o.EnableCommonProbe
+	cmdLineProbeCategories := o.ProbeCategories
 
 	// Start with defaults
 	defaults := DefaultOptions()
@@ -225,6 +235,12 @@ func (o *Options) LoadConfigWithOverrides(cliOverrides map[string]bool) error {
 	if wasSet("enable-vllm-monitoring") {
 		o.EnableVLLMMonitoring = cmdLineEnableVLLMMonitoring
 	}
+	if wasSet("enable-common-probe") {
+		o.EnableCommonProbe = cmdLineEnableCommonProbe
+	}
+	if wasSet("probe-categories") {
+		o.ProbeCategories = cmdLineProbeCategories
+	}
 
 	// Load from config file if exists
 	if o.ConfigFile != "" {
@@ -281,6 +297,12 @@ func (o *Options) LoadConfigWithOverrides(cliOverrides map[string]bool) error {
 			if wasSet("enable-vllm-monitoring") {
 				o.EnableVLLMMonitoring = cmdLineEnableVLLMMonitoring
 			}
+			if wasSet("enable-common-probe") {
+				o.EnableCommonProbe = cmdLineEnableCommonProbe
+			}
+			if wasSet("probe-categories") {
+				o.ProbeCategories = cmdLineProbeCategories
+			}
 		}
 	}
 
@@ -330,6 +352,22 @@ func (o *Options) Validate() error {
 	}
 	if !validTraceLevels[o.TraceLevel] {
 		return fmt.Errorf("trace_level must be one of: error, warn, info, debug")
+	}
+
+	// Validate probe categories
+	if o.EnableCommonProbe && len(o.ProbeCategories) > 0 {
+		validCategories := map[string]bool{
+			"network":   true,
+			"scheduler": true,
+			"memory":    true,
+			"thermal":   true,
+			"all":       true,
+		}
+		for _, cat := range o.ProbeCategories {
+			if !validCategories[cat] {
+				return fmt.Errorf("invalid probe category '%s': must be one of network, scheduler, memory, thermal, all", cat)
+			}
+		}
 	}
 
 	return nil

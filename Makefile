@@ -116,12 +116,24 @@ subsys:
 	fi
 	@echo "Using bpftime from: $(BPFTIME_DIR)"
 	cd gpu-ebpf && $(MAKE) ENABLE_GPU_DEVICE=$(ENABLE_GPU_DEVICE)
+	@echo ""
+	@echo "✅ eBPF subsystem built:"
+	@if [ "$$(uname -s)" = "Darwin" ]; then \
+		echo "   - Tier 1 common probe programs (gpu-ebpf/programs/)"; \
+		echo "     * network_kprobe.bpf.o (TCP/IP monitoring)"; \
+		echo "     * network_sockops.bpf.o (socket operations)"; \
+		echo "   ℹ️  GPU kernel module skipped on macOS (build on Ubuntu 22.04)"; \
+	else \
+		echo "   - GPU monitoring programs (gpu-ebpf/kernel/)"; \
+		echo "   - Tier 1 common probe programs (gpu-ebpf/programs/)"; \
+		echo "     * network_kprobe.bpf.o (TCP/IP monitoring)"; \
+		echo "     * network_sockops.bpf.o (socket operations)"; \
+	fi
+	@echo ""
 
 # Generate eBPF Go bindings using bpf2go
 .PHONY: generate-ebpf
 generate-ebpf: subsys
-	@echo "Generating vmlinux.h for eBPF compilation..."
-	cd gpu-ebpf/programs && $(MAKE) vmlinux.h
 	@echo "Generating eBPF Go bindings with bpf2go..."
 	cd pkg/gpumon && go generate ./cuda_uprobe.go
 
@@ -140,6 +152,11 @@ clean: subsys-clean
 
 test:
 	go test ./...
+
+# Run common probe tests (Tier 1)
+test-commonmon:
+	@echo "Running Tier 1 Common Probe tests..."
+	go test -v ./pkg/commonmon/...
 
 # Test eBPF loading without running full agent
 test-ebpf:

@@ -5,8 +5,9 @@
 #
 
 # Compiler toolchain
-CLANG := $(shell if [ -f /usr/bin/clang-14 ]; then echo clang-14; else echo clang; fi)
-LLC := llc
+# Try versioned tools first (clang-17, llc-17), then fall back to generic names
+CLANG := $(shell command -v clang-17 2>/dev/null || command -v clang-14 2>/dev/null || command -v clang || echo clang)
+LLC := $(shell command -v llc-17 2>/dev/null || command -v llc-14 2>/dev/null || command -v llc || echo llc)
 CC ?= gcc
 BPFTOOL ?= bpftool
 AR ?= ar
