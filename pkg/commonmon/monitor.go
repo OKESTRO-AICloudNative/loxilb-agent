@@ -296,8 +296,8 @@ type CommonMonitor struct {
 	kprobeClose      *C.struct_bpf_link
 
 	// BPF links for kretprobes (for latency measurement)
-	kretprobeSendMsg    *C.struct_bpf_link
-	kretprobeConnect    *C.struct_bpf_link
+	kretprobeSendMsg *C.struct_bpf_link
+	kretprobeConnect *C.struct_bpf_link
 
 	// Ring buffer for event delivery
 	ringbuf   *C.struct_ring_buffer
@@ -307,9 +307,9 @@ type CommonMonitor struct {
 	handle uintptr
 
 	// BPF map file descriptors
-	statsMapFD       int
-	connTrackerFD    int
-	pidFilterFD      int
+	statsMapFD    int
+	connTrackerFD int
+	pidFilterFD   int
 
 	// Sub-monitors for each probe category
 	networkCollector *NetworkCollector
@@ -344,14 +344,14 @@ func NewCommonMonitor(config *CommonMonitorConfig, opts *options.Options) (*Comm
 	ctx, cancel := context.WithCancel(context.Background())
 
 	m := &CommonMonitor{
-		config:    config,
-		opts:      opts,
-		ctx:       ctx,
-		cancel:    cancel,
-		ringbufFD: -1,
-		statsMapFD: -1,
+		config:        config,
+		opts:          opts,
+		ctx:           ctx,
+		cancel:        cancel,
+		ringbufFD:     -1,
+		statsMapFD:    -1,
 		connTrackerFD: -1,
-		pidFilterFD: -1,
+		pidFilterFD:   -1,
 	}
 
 	// Initialize metrics
@@ -526,11 +526,11 @@ func (m *CommonMonitor) loadNetworkProbes() error {
 		// Don't fail - connection tracking is optional
 	} else {
 		logrus.Info("[CommonMon] ✅ Attached kprobe to tcp_v4_connect")
-		
+
 		// Attach kretprobe for connection success
 		cProgConnectRet := C.CString("tier1_tcp_v4_connect_ret")
 		defer C.free(unsafe.Pointer(cProgConnectRet))
-		
+
 		m.kretprobeConnect = C.attach_kretprobe(m.networkKprobeObj, cProgConnectRet, cFuncConnect)
 		if m.kretprobeConnect == nil {
 			logrus.Warn("[CommonMon] ⚠️  Failed to attach kretprobe to tcp_v4_connect")
@@ -606,13 +606,13 @@ func (m *CommonMonitor) detachNetworkProbes() {
 		C.close_common_probe_ringbuf(m.ringbuf)
 		m.ringbuf = nil
 	}
-	
+
 	// Unregister monitor handle
 	if m.handle != 0 {
 		unregisterCommonMonitor(m.handle)
 		m.handle = 0
 	}
-	
+
 	if m.kprobeRetransmit != nil {
 		C.close_bpf_link(m.kprobeRetransmit)
 		m.kprobeRetransmit = nil

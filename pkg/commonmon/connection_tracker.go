@@ -70,18 +70,18 @@ func (s *RTTStats) UpdateRTT(rttUs, varUs uint32) {
 
 // ConnectionInfo tracks statistics for a single TCP connection
 type ConnectionInfo struct {
-	Key         ConnectionKey
-	RTT         RTTStats
-	BytesSent   uint64
-	BytesRecv   uint64
-	PacketsSent uint64
-	PacketsRecv uint64
-	RetransCount uint32
+	Key           ConnectionKey
+	RTT           RTTStats
+	BytesSent     uint64
+	BytesRecv     uint64
+	PacketsSent   uint64
+	PacketsRecv   uint64
+	RetransCount  uint32
 	EstablishedAt time.Time
 	LastActivity  time.Time
-	State        string
-	CWND         uint32  // Congestion window
-	SSThresh     uint32  // Slow start threshold
+	State         string
+	CWND          uint32 // Congestion window
+	SSThresh      uint32 // Slow start threshold
 }
 
 // ThroughputBps calculates current throughput in bits per second
@@ -105,9 +105,9 @@ func (c *ConnectionInfo) RetransRate() float64 {
 
 // ConnectionTracker manages TCP connection state and statistics
 type ConnectionTracker struct {
-	mu          sync.RWMutex
-	connections map[ConnectionKey]*ConnectionInfo
-	maxConns    int
+	mu           sync.RWMutex
+	connections  map[ConnectionKey]*ConnectionInfo
+	maxConns     int
 	staleTimeout time.Duration
 }
 
@@ -137,7 +137,7 @@ func (t *ConnectionTracker) GetOrCreate(key ConnectionKey) *ConnectionInfo {
 		if len(t.connections) >= t.maxConns {
 			// Try to clean up stale connections first
 			t.cleanupStaleLocked()
-			
+
 			// If still at limit, drop oldest connection
 			if len(t.connections) >= t.maxConns {
 				var oldestKey ConnectionKey

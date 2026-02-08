@@ -1,4 +1,5 @@
 // go:build linux
+//go:build linux
 // +build linux
 
 /*
@@ -46,14 +47,14 @@ type CommonProbeMonitorConfig struct {
 	PIDs []uint32
 
 	// eBPF configuration
-	RingBufferSizeMB  int
-	EventChannelSize  int
-	SafetyRateLimit   int           // Events per second before safety breaker triggers
-	SafetyCooldown    time.Duration // Cooldown period after breaker triggers
-	MetricsNamespace  string        // Prometheus namespace
+	RingBufferSizeMB int
+	EventChannelSize int
+	SafetyRateLimit  int           // Events per second before safety breaker triggers
+	SafetyCooldown   time.Duration // Cooldown period after breaker triggers
+	MetricsNamespace string        // Prometheus namespace
 
 	// Paths
-	NetworkKprobePath string
+	NetworkKprobePath  string
 	NetworkSockopsPath string
 	// Future: scheduler, memory, thermal BPF paths
 }
@@ -130,7 +131,7 @@ func NewCommonProbeMonitor(config *CommonProbeMonitorConfig, opts *options.Optio
 		MaxEventsPerSec:    10000,
 		MaxProbeRuntimeNs:  50000, // 50 microseconds
 		MetricsNamespace:   config.MetricsNamespace,
-		NetworkKprobePath:  config.NetworkKprobePath,  // Pass eBPF paths
+		NetworkKprobePath:  config.NetworkKprobePath, // Pass eBPF paths
 		NetworkSockopsPath: config.NetworkSockopsPath,
 	}
 

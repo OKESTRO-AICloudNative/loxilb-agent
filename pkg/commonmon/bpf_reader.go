@@ -25,11 +25,11 @@ import (
 
 // bpfAttr is the union for BPF syscall attributes
 type bpfAttr struct {
-	mapFd   uint32
-	key     uint64
-	value   uint64 // also used for nextKey in get_next_key
-	flags   uint32
-	_       [16]byte // padding to match kernel struct size
+	mapFd uint32
+	key   uint64
+	value uint64 // also used for nextKey in get_next_key
+	flags uint32
+	_     [16]byte // padding to match kernel struct size
 }
 
 // BPFMapReader provides utilities for reading BPF map data

@@ -54,7 +54,7 @@ type Options struct {
 
 	// Common Probe (Tier 1) monitoring configuration
 	EnableCommonProbe bool     `yaml:"enable_common_probe"` // Enable Tier 1 Common Probe monitoring
-	ProbeCategories   []string `yaml:"probe_categories"`   // Probe categories (network, scheduler, memory, thermal)
+	ProbeCategories   []string `yaml:"probe_categories"`    // Probe categories (network, scheduler, memory, thermal)
 
 	// NVML configuration
 	NVML NVMLConfig `yaml:"nvml"`
@@ -145,7 +145,7 @@ func DefaultOptions() *Options {
 		},
 
 		// Common Probe (Tier 1) defaults
-		EnableCommonProbe: false,          // Disabled by default
+		EnableCommonProbe: false,               // Disabled by default
 		ProbeCategories:   []string{"network"}, // Network only by default
 	}
 }

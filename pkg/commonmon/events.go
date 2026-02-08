@@ -46,11 +46,11 @@ const (
 	EventTypeProcessExit      = 0x25
 
 	// Memory events (0x30-0x3F)
-	EventTypeOOMKill          = 0x30
-	EventTypePageFaultUser    = 0x31
-	EventTypePageFaultKernel  = 0x32
-	EventTypeAllocFailure     = 0x33
-	EventTypeMemoryPressure   = 0x34
+	EventTypeOOMKill         = 0x30
+	EventTypePageFaultUser   = 0x31
+	EventTypePageFaultKernel = 0x32
+	EventTypeAllocFailure    = 0x33
+	EventTypeMemoryPressure  = 0x34
 
 	// Thermal/power events (0x40-0x4F)
 	EventTypeCPUFreq          = 0x40
@@ -418,9 +418,9 @@ func ParseEvent(data []byte) (interface{}, error) {
 	if len(data) < 32 {
 		return nil, fmt.Errorf("data too short for event header")
 	}
-	
+
 	eventType := data[17] // EventType is at offset 17
-	
+
 	// Network events
 	switch eventType {
 	case EventTypeTCPSendMsg, EventTypeTCPRecvMsg:
@@ -438,22 +438,22 @@ func ParseEvent(data []byte) (interface{}, error) {
 	case EventTypeConnEstablished, EventTypeConnClosed:
 		evt := &NetConnEvent{}
 		return evt, evt.Parse(data)
-	
+
 	// Scheduler events
 	case EventTypeSchedSwitch:
 		evt := &SchedSwitchEvent{}
 		return evt, evt.Parse(data)
-	
+
 	// Memory events
 	case EventTypeOOMKill:
 		evt := &MemOOMEvent{}
 		return evt, evt.Parse(data)
-	
+
 	// Thermal events
 	case EventTypeCPUFreq:
 		evt := &ThermalCPUFreqEvent{}
 		return evt, evt.Parse(data)
-	
+
 	default:
 		return nil, fmt.Errorf("unknown event type: 0x%02x", eventType)
 	}

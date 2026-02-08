@@ -70,27 +70,27 @@ type CommonProbeMetrics struct {
 	// ============================================================
 	// Detailed Network Metrics
 	// ============================================================
-	networkBytesSent          *prometheus.CounterVec
-	networkBytesReceived      *prometheus.CounterVec
+	networkBytesSent            *prometheus.CounterVec
+	networkBytesReceived        *prometheus.CounterVec
 	networkRetransmissionsTotal *prometheus.CounterVec
-	networkRTTMicroseconds    *prometheus.HistogramVec
-	
+	networkRTTMicroseconds      *prometheus.HistogramVec
+
 	// Connection lifecycle tracking
-	networkConnectionsTotal          *prometheus.CounterVec // Total connections seen
-	networkConnectionsEstablished    *prometheus.CounterVec // New connections established
-	networkConnectionsClosed          *prometheus.CounterVec // Connections closed
-	
+	networkConnectionsTotal       *prometheus.CounterVec // Total connections seen
+	networkConnectionsEstablished *prometheus.CounterVec // New connections established
+	networkConnectionsClosed      *prometheus.CounterVec // Connections closed
+
 	// Throughput (instantaneous rates)
-	networkThroughputBytesSent       *prometheus.GaugeVec // Current send rate
-	networkThroughputBytesReceived   *prometheus.GaugeVec // Current receive rate
-	
+	networkThroughputBytesSent     *prometheus.GaugeVec // Current send rate
+	networkThroughputBytesReceived *prometheus.GaugeVec // Current receive rate
+
 	// Retransmission rate
-	networkRetransmissionRate        *prometheus.GaugeVec // Retransmission rate per connection
-	
+	networkRetransmissionRate *prometheus.GaugeVec // Retransmission rate per connection
+
 	// RTT statistics (complementing histogram)
-	networkRTTAvgMs                  *prometheus.GaugeVec // Average RTT
-	networkRTTMinMs                  *prometheus.GaugeVec // Minimum RTT
-	networkRTTMaxMs                  *prometheus.GaugeVec // Maximum RTT
+	networkRTTAvgMs *prometheus.GaugeVec // Average RTT
+	networkRTTMinMs *prometheus.GaugeVec // Minimum RTT
+	networkRTTMaxMs *prometheus.GaugeVec // Maximum RTT
 
 	// ============================================================
 	// Detailed Scheduler Metrics
@@ -621,24 +621,24 @@ func NewCommonProbeMetrics(namespace string) (*CommonProbeMetrics, error) {
 	m.networkBytesReceived.WithLabelValues("0").Add(0)
 	m.networkConnectionsActive.WithLabelValues("0", "tcp").Set(0)
 	m.networkRetransmissionsTotal.WithLabelValues("0").Add(0)
-	
+
 	// Initialize latency metrics (need 3 labels: pid, sport, dport)
 	m.networkLatencyP99Ms.WithLabelValues("0", "0", "0").Set(0)
 	m.networkLatencyP95Ms.WithLabelValues("0", "0", "0").Set(0)
 	m.networkLatencyP50Ms.WithLabelValues("0", "0", "0").Set(0)
-	
+
 	// Initialize new connection lifecycle metrics
 	m.networkConnectionsTotal.WithLabelValues("0").Add(0)
 	m.networkConnectionsEstablished.WithLabelValues("0").Add(0)
 	m.networkConnectionsClosed.WithLabelValues("0").Add(0)
-	
+
 	// Initialize throughput gauges
 	m.networkThroughputBytesSent.WithLabelValues("0").Set(0)
 	m.networkThroughputBytesReceived.WithLabelValues("0").Set(0)
-	
+
 	// Initialize retransmission rate gauge
 	m.networkRetransmissionRate.WithLabelValues("0").Set(0)
-	
+
 	// Initialize RTT statistics gauges
 	m.networkRTTAvgMs.WithLabelValues().Set(0)
 	m.networkRTTMinMs.WithLabelValues().Set(0)
@@ -683,19 +683,19 @@ func (m *CommonProbeMetrics) Collectors() []prometheus.Collector {
 		m.networkBytesReceived,
 		m.networkRetransmissionsTotal,
 		m.networkRTTMicroseconds,
-		
+
 		// New connection lifecycle metrics
 		m.networkConnectionsTotal,
 		m.networkConnectionsEstablished,
 		m.networkConnectionsClosed,
-		
+
 		// Throughput gauges
 		m.networkThroughputBytesSent,
 		m.networkThroughputBytesReceived,
-		
+
 		// Retransmission rate
 		m.networkRetransmissionRate,
-		
+
 		// RTT statistics
 		m.networkRTTAvgMs,
 		m.networkRTTMinMs,
