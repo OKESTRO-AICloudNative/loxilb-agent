@@ -291,7 +291,8 @@ func NewVLLMMetrics() *VLLMMetrics {
 				Namespace: "loxilb_agent",
 				Name:      "prefill_duration_seconds",
 				Help:      "Prefill duration in seconds",
-				Buckets:   prometheus.ExponentialBuckets(0.001, 2, 15),
+				// Extended buckets: 0.001s to 32.768s (covers slow/CPU fallback scenarios)
+				Buckets: prometheus.ExponentialBuckets(0.001, 2, 16),
 			},
 			labels,
 		),
@@ -319,7 +320,8 @@ func NewVLLMMetrics() *VLLMMetrics {
 				Namespace: "loxilb_agent",
 				Name:      "decode_duration_seconds",
 				Help:      "Decode iteration duration in seconds",
-				Buckets:   prometheus.ExponentialBuckets(0.0001, 2, 15),
+				// Extended buckets: 0.0001s to 3.2768s (covers pathological cases)
+				Buckets: prometheus.ExponentialBuckets(0.0001, 2, 16),
 			},
 			labels,
 		),
@@ -347,7 +349,8 @@ func NewVLLMMetrics() *VLLMMetrics {
 				Namespace: "loxilb_agent",
 				Name:      "forward_duration_seconds",
 				Help:      "Forward pass duration in seconds",
-				Buckets:   prometheus.ExponentialBuckets(0.0001, 2, 15),
+				// Extended buckets: 0.0001s to 3.2768s
+				Buckets: prometheus.ExponentialBuckets(0.0001, 2, 16),
 			},
 			labels,
 		),

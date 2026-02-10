@@ -54,12 +54,13 @@ type CommonProbeMetrics struct {
 	// ============================================================
 	// Network Health Metrics (Golden Signals #9-11)
 	// ============================================================
-	networkLatencyP99Ms      *prometheus.GaugeVec // From sockops RTT
-	networkLatencyP95Ms      *prometheus.GaugeVec
-	networkLatencyP50Ms      *prometheus.GaugeVec
-	networkErrorsTotal       *prometheus.CounterVec // TCP retransmissions
-	networkTimeoutsTotal     *prometheus.CounterVec // TCP timeouts
-	networkConnectionsActive *prometheus.GaugeVec   // Active connections
+	networkLatencyHistogram  *prometheus.HistogramVec // From sockops RTT (proper percentile calculation)
+	networkLatencyP99Ms      *prometheus.GaugeVec     // Deprecated: Use histogram_quantile() instead
+	networkLatencyP95Ms      *prometheus.GaugeVec     // Deprecated: Use histogram_quantile() instead
+	networkLatencyP50Ms      *prometheus.GaugeVec     // Deprecated: Use histogram_quantile() instead
+	networkErrorsTotal       *prometheus.CounterVec   // TCP retransmissions
+	networkTimeoutsTotal     *prometheus.CounterVec   // TCP timeouts
+	networkConnectionsActive *prometheus.GaugeVec     // Active connections
 
 	// ============================================================
 	// System Health Metrics (Golden Signals #12-13)
@@ -231,7 +232,23 @@ func NewCommonProbeMetrics(namespace string) (*CommonProbeMetrics, error) {
 		prometheus.GaugeOpts{
 			Namespace: namespace,
 			Name:      "network_latency_p99_ms",
-			Help:      "P99 network latency in milliseconds",
+			Help:      "DEPRECATED: P99 network latency in milliseconds. Use histogram_quantile(0.99, loxilb_agent_network_latency_seconds_bucket) instead.",
+		},
+		[]string{"pid", "sport", "dport"},
+	)
+
+	// Histogram for proper percentile calculation
+	m.networkLatencyHistogram = prometheus.NewHistogramVec(
+		prometheus.HistogramOpts{
+			Namespace: namespace,
+			Name:      "network_latency_seconds",
+			Help:      "Network latency distribution in seconds (use histogram_quantile for percentiles)",
+			// Buckets: 10µs to ~10s, optimized for sub-millisecond to second range
+			Buckets: []float64{
+				0.00001, 0.00002, 0.00005, 0.0001, 0.0002, 0.0005, // 10µs - 500µs
+				0.001, 0.002, 0.005, 0.01, 0.02, 0.05, // 1ms - 50ms
+				0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, // 100ms - 10s
+			},
 		},
 		[]string{"pid", "sport", "dport"},
 	)
@@ -240,7 +257,7 @@ func NewCommonProbeMetrics(namespace string) (*CommonProbeMetrics, error) {
 		prometheus.GaugeOpts{
 			Namespace: namespace,
 			Name:      "network_latency_p95_ms",
-			Help:      "P95 network latency in milliseconds",
+			Help:      "DEPRECATED: P95 network latency in milliseconds. Use histogram_quantile(0.95, loxilb_agent_network_latency_seconds_bucket) instead.",
 		},
 		[]string{"pid", "sport", "dport"},
 	)
@@ -249,7 +266,7 @@ func NewCommonProbeMetrics(namespace string) (*CommonProbeMetrics, error) {
 		prometheus.GaugeOpts{
 			Namespace: namespace,
 			Name:      "network_latency_p50_ms",
-			Help:      "P50 network latency in milliseconds",
+			Help:      "DEPRECATED: P50 network latency in milliseconds. Use histogram_quantile(0.50, loxilb_agent_network_latency_seconds_bucket) instead.",
 		},
 		[]string{"pid", "sport", "dport"},
 	)
@@ -667,6 +684,7 @@ func (m *CommonProbeMetrics) Collectors() []prometheus.Collector {
 		m.memoryAvailableMB,
 
 		// Network Health
+		m.networkLatencyHistogram,
 		m.networkLatencyP99Ms,
 		m.networkLatencyP95Ms,
 		m.networkLatencyP50Ms,

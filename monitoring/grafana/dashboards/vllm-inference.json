@@ -233,9 +233,9 @@
       "id": 20,
       "options": { "legend": { "calcs": ["mean", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
       "targets": [
-        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "histogram_quantile(0.99, sum(rate(loxilb_agent_schedule_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le))", "legendFormat": "P99", "refId": "A" },
-        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "histogram_quantile(0.95, sum(rate(loxilb_agent_schedule_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le))", "legendFormat": "P95", "refId": "B" },
-        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "histogram_quantile(0.50, sum(rate(loxilb_agent_schedule_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le))", "legendFormat": "P50 (median)", "refId": "C" }
+        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "histogram_quantile(0.99, sum(rate(loxilb_agent_schedule_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le)) and sum(increase(loxilb_agent_schedule_duration_seconds_count{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[30s])) > 0", "legendFormat": "P99", "refId": "A" },
+        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "histogram_quantile(0.95, sum(rate(loxilb_agent_schedule_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le)) and sum(increase(loxilb_agent_schedule_duration_seconds_count{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[30s])) > 0", "legendFormat": "P95", "refId": "B" },
+        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "histogram_quantile(0.50, sum(rate(loxilb_agent_schedule_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le)) and sum(increase(loxilb_agent_schedule_duration_seconds_count{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[30s])) > 0", "legendFormat": "P50 (median)", "refId": "C" }
       ],
       "title": "📅 Schedule Latency",
       "type": "timeseries"
@@ -256,9 +256,9 @@
       "id": 21,
       "options": { "legend": { "calcs": ["mean", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
       "targets": [
-        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "histogram_quantile(0.99, sum(rate(loxilb_agent_prefill_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le))", "legendFormat": "P99", "refId": "A" },
-        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "histogram_quantile(0.95, sum(rate(loxilb_agent_prefill_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le))", "legendFormat": "P95 (SLO target)", "refId": "B" },
-        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "histogram_quantile(0.50, sum(rate(loxilb_agent_prefill_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le))", "legendFormat": "P50 (median)", "refId": "C" }
+        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "histogram_quantile(0.99, sum(rate(loxilb_agent_prefill_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le)) and sum(increase(loxilb_agent_prefill_duration_seconds_count{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[30s])) > 0", "legendFormat": "P99", "refId": "A" },
+        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "histogram_quantile(0.95, sum(rate(loxilb_agent_prefill_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le)) and sum(increase(loxilb_agent_prefill_duration_seconds_count{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[30s])) > 0", "legendFormat": "P95 (SLO target)", "refId": "B" },
+        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "histogram_quantile(0.50, sum(rate(loxilb_agent_prefill_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le)) and sum(increase(loxilb_agent_prefill_duration_seconds_count{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[30s])) > 0", "legendFormat": "P50 (median)", "refId": "C" }
       ],
       "title": "🔵 Prefill Latency (TTFT Driver)",
       "type": "timeseries"
@@ -279,9 +279,9 @@
       "id": 22,
       "options": { "legend": { "calcs": ["mean", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
       "targets": [
-        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "histogram_quantile(0.99, sum(rate(loxilb_agent_decode_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le))", "legendFormat": "P99", "refId": "A" },
-        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "histogram_quantile(0.95, sum(rate(loxilb_agent_decode_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le))", "legendFormat": "P95 (SLO target)", "refId": "B" },
-        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "histogram_quantile(0.50, sum(rate(loxilb_agent_decode_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le))", "legendFormat": "P50 (median)", "refId": "C" }
+        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "histogram_quantile(0.99, sum(rate(loxilb_agent_decode_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le)) and sum(increase(loxilb_agent_decode_duration_seconds_count{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[30s])) > 0", "legendFormat": "P99", "refId": "A" },
+        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "histogram_quantile(0.95, sum(rate(loxilb_agent_decode_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le)) and sum(increase(loxilb_agent_decode_duration_seconds_count{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[30s])) > 0", "legendFormat": "P95 (SLO target)", "refId": "B" },
+        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "histogram_quantile(0.50, sum(rate(loxilb_agent_decode_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le)) and sum(increase(loxilb_agent_decode_duration_seconds_count{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[30s])) > 0", "legendFormat": "P50 (median)", "refId": "C" }
       ],
       "title": "🟡 Decode Latency (ITL Driver)",
       "type": "timeseries"
@@ -302,9 +302,9 @@
       "id": 23,
       "options": { "legend": { "calcs": ["mean", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
       "targets": [
-        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "histogram_quantile(0.99, sum(rate(loxilb_agent_forward_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le))", "legendFormat": "P99", "refId": "A" },
-        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "histogram_quantile(0.95, sum(rate(loxilb_agent_forward_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le))", "legendFormat": "P95", "refId": "B" },
-        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "histogram_quantile(0.50, sum(rate(loxilb_agent_forward_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le))", "legendFormat": "P50 (median)", "refId": "C" }
+        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "histogram_quantile(0.99, sum(rate(loxilb_agent_forward_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le)) and sum(increase(loxilb_agent_forward_duration_seconds_count{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[30s])) > 0", "legendFormat": "P99", "refId": "A" },
+        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "histogram_quantile(0.95, sum(rate(loxilb_agent_forward_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le)) and sum(increase(loxilb_agent_forward_duration_seconds_count{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[30s])) > 0", "legendFormat": "P95", "refId": "B" },
+        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "histogram_quantile(0.50, sum(rate(loxilb_agent_forward_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le)) and sum(increase(loxilb_agent_forward_duration_seconds_count{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[30s])) > 0", "legendFormat": "P50 (median)", "refId": "C" }
       ],
       "title": "⚡ Forward Pass Latency",
       "type": "timeseries"
@@ -325,9 +325,9 @@
       "id": 24,
       "options": { "legend": { "calcs": ["mean", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
       "targets": [
-        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "histogram_quantile(0.99, sum(rate(loxilb_agent_sample_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le))", "legendFormat": "P99", "refId": "A" },
-        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "histogram_quantile(0.95, sum(rate(loxilb_agent_sample_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le))", "legendFormat": "P95", "refId": "B" },
-        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "histogram_quantile(0.50, sum(rate(loxilb_agent_sample_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le))", "legendFormat": "P50 (median)", "refId": "C" }
+        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "histogram_quantile(0.99, sum(rate(loxilb_agent_sample_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le)) and sum(increase(loxilb_agent_sample_duration_seconds_count{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[30s])) > 0", "legendFormat": "P99", "refId": "A" },
+        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "histogram_quantile(0.95, sum(rate(loxilb_agent_sample_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le)) and sum(increase(loxilb_agent_sample_duration_seconds_count{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[30s])) > 0", "legendFormat": "P95", "refId": "B" },
+        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "histogram_quantile(0.50, sum(rate(loxilb_agent_sample_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le)) and sum(increase(loxilb_agent_sample_duration_seconds_count{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[30s])) > 0", "legendFormat": "P50 (median)", "refId": "C" }
       ],
       "title": "🎲 Sampling Latency",
       "type": "timeseries"

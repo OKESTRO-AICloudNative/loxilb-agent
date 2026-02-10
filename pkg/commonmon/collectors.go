@@ -273,7 +273,11 @@ func (c *NetworkCollector) processTCPSend(data []byte) error {
 			uint32ToIP(evt.Saddr), evt.Sport, uint32ToIP(evt.Daddr), evt.Dport,
 			evt.LatencyNs, latencyMs, evt.Bytes)
 
-		// Update latency percentile gauges
+		// Update latency histogram (NEW: Correct implementation for percentiles)
+		latencySec := float64(evt.LatencyNs) / 1e9 // Convert to seconds for histogram
+		c.metrics.networkLatencyHistogram.WithLabelValues("0", sportStr, dportStr).Observe(latencySec)
+
+		// Update deprecated gauge metrics (kept for backward compatibility)
 		c.metrics.networkLatencyP99Ms.WithLabelValues("0", sportStr, dportStr).Set(latencyMs)
 		c.metrics.networkLatencyP95Ms.WithLabelValues("0", sportStr, dportStr).Set(latencyMs)
 		c.metrics.networkLatencyP50Ms.WithLabelValues("0", sportStr, dportStr).Set(latencyMs)
@@ -313,7 +317,11 @@ func (c *NetworkCollector) processTCPRecv(data []byte) error {
 			uint32ToIP(evt.Saddr), evt.Sport, uint32ToIP(evt.Daddr), evt.Dport,
 			evt.LatencyNs, latencyMs, evt.Bytes)
 
-		// Update latency percentile gauges
+		// Update latency histogram (NEW: Correct implementation for percentiles)
+		latencySec := float64(evt.LatencyNs) / 1e9 // Convert to seconds for histogram
+		c.metrics.networkLatencyHistogram.WithLabelValues("0", sportStr, dportStr).Observe(latencySec)
+
+		// Update deprecated gauge metrics (kept for backward compatibility)
 		c.metrics.networkLatencyP99Ms.WithLabelValues("0", sportStr, dportStr).Set(latencyMs)
 		c.metrics.networkLatencyP95Ms.WithLabelValues("0", sportStr, dportStr).Set(latencyMs)
 		c.metrics.networkLatencyP50Ms.WithLabelValues("0", sportStr, dportStr).Set(latencyMs)
@@ -355,6 +363,12 @@ func (c *NetworkCollector) processRTTUpdate(data []byte) error {
 	latencyMs := float64(evt.RTTUs) / 1000.0
 	sportStr := fmt.Sprintf("%d", evt.Sport)
 	dportStr := fmt.Sprintf("%d", evt.Dport)
+
+	// Update latency histogram (NEW: Correct implementation for percentiles)
+	latencySec := float64(evt.RTTUs) / 1e6 // Convert microseconds to seconds
+	c.metrics.networkLatencyHistogram.WithLabelValues("0", sportStr, dportStr).Observe(latencySec)
+
+	// Update deprecated gauge metrics (kept for backward compatibility)
 	c.metrics.networkLatencyP99Ms.WithLabelValues("0", sportStr, dportStr).Set(latencyMs)
 	c.metrics.networkLatencyP95Ms.WithLabelValues("0", sportStr, dportStr).Set(latencyMs)
 	c.metrics.networkLatencyP50Ms.WithLabelValues("0", sportStr, dportStr).Set(latencyMs)

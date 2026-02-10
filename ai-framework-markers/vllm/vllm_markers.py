@@ -219,7 +219,7 @@ def mark_hello(magic: int = 0xDEADBEEF, sequence: int = 0) -> bool:
 # Request Lifecycle Markers
 # ============================================================
 
-def mark_request_arrive(request_id: str, prompt_tokens: int) -> bool:
+def mark_request_arrive(request_id: str, prompt_tokens: int = 0, **kwargs) -> bool:
     """Mark request arrival in the engine."""
     lib = _get_marker_lib()
     if lib is None:
@@ -233,7 +233,7 @@ def mark_request_arrive(request_id: str, prompt_tokens: int) -> bool:
     return True
 
 
-def mark_request_complete(request_id: str, total_tokens: int, status: int = 0) -> bool:
+def mark_request_complete(request_id: str, total_tokens: int = 0, status: int = 0, **kwargs) -> bool:
     """Mark request completion."""
     lib = _get_marker_lib()
     if lib is None:
@@ -248,7 +248,7 @@ def mark_request_complete(request_id: str, total_tokens: int, status: int = 0) -
     return True
 
 
-def mark_request_preempt(request_id: str) -> bool:
+def mark_request_preempt(request_id: str, tokens_generated: int = 0, **kwargs) -> bool:
     """Mark request preemption."""
     lib = _get_marker_lib()
     if lib is None:
@@ -265,7 +265,7 @@ def mark_request_preempt(request_id: str) -> bool:
 # Scheduling Markers (v1.1.0 updated signatures)
 # ============================================================
 
-def mark_schedule_start(running_requests: int, waiting_requests: int) -> bool:
+def mark_schedule_start(running_requests: int = 0, waiting_requests: int = 0, **kwargs) -> bool:
     """
     Mark start of scheduling phase.
 
@@ -286,9 +286,9 @@ def mark_schedule_start(running_requests: int, waiting_requests: int) -> bool:
     return True
 
 
-def mark_schedule_end(batch_size: int, scheduled_tokens: int,
-                      prefill_tokens: int, decode_tokens: int,
-                      preempted_requests: int = 0) -> bool:
+def mark_schedule_end(batch_size: int = 0, scheduled_tokens: int = 0,
+                      prefill_tokens: int = 0, decode_tokens: int = 0,
+                      preempted_requests: int = 0, **kwargs) -> bool:
     """
     Mark end of scheduling phase.
 
@@ -316,37 +316,95 @@ def mark_schedule_end(batch_size: int, scheduled_tokens: int,
 # Execution Phase Markers
 # ============================================================
 
-def mark_prefill_start(request_id: str, num_tokens: int) -> bool:
-    """Mark start of prefill phase."""
+def mark_prefill_start(request_id: str = None, num_tokens: int = 0, batch_size: int = None, **kwargs) -> bool:
+    """
+    Mark start of prefill phase.
+    
+    HYBRID SIGNATURE: Supports both per-request and batch-level calls.
+    
+    Per-request usage (scheduler-level):
+        mark_prefill_start(request_id="uuid-123", num_tokens=100)
+    
+    Batch-level usage (GPU runner-level):
+        mark_prefill_start(batch_size=4, num_tokens=400)
+    """
     lib = _get_marker_lib()
     if lib is None:
         return False
-    high, low = _uuid_to_high_low(request_id)
-    lib.vllm_mark_prefill_start(
-        ctypes.c_uint64(high),
-        ctypes.c_uint64(low),
-        ctypes.c_uint32(num_tokens)
-    )
-    return True
+    
+    # Batch-level call from GPU runner - use synthetic batch UUID
+    if batch_size is not None:
+        # Use batch_size in high 32 bits, 0xBA7C0000 as batch marker
+        # Low UUID = 0x01 identifies prefill operation
+        high = (batch_size << 32) | 0xBA7C0000
+        low = 0x01
+        lib.vllm_mark_prefill_start(
+            ctypes.c_uint64(high),
+            ctypes.c_uint64(low),
+            ctypes.c_uint32(num_tokens)
+        )
+        return True
+    
+    # Per-request call from scheduler
+    if request_id is not None:
+        high, low = _uuid_to_high_low(request_id)
+        lib.vllm_mark_prefill_start(
+            ctypes.c_uint64(high),
+            ctypes.c_uint64(low),
+            ctypes.c_uint32(num_tokens)
+        )
+        return True
+    
+    return False
 
 
-def mark_prefill_end(request_id: str, num_tokens: int, duration_ns: int) -> bool:
-    """Mark end of prefill phase."""
+def mark_prefill_end(request_id: str = None, num_tokens: int = 0, duration_ns: int = 0, batch_size: int = None, **kwargs) -> bool:
+    """
+    Mark end of prefill phase.
+    
+    HYBRID SIGNATURE: Supports both per-request and batch-level calls.
+    """
     lib = _get_marker_lib()
     if lib is None:
         return False
-    high, low = _uuid_to_high_low(request_id)
-    lib.vllm_mark_prefill_end(
-        ctypes.c_uint64(high),
-        ctypes.c_uint64(low),
-        ctypes.c_uint32(num_tokens),
-        ctypes.c_uint64(duration_ns)
-    )
-    return True
+    
+    # Batch-level call from GPU runner - use synthetic batch UUID
+    if batch_size is not None:
+        # Use batch_size in high 32 bits, 0xBA7C0000 as batch marker
+        # Low UUID = 0x01 identifies prefill operation
+        high = (batch_size << 32) | 0xBA7C0000
+        low = 0x01
+        lib.vllm_mark_prefill_end(
+            ctypes.c_uint64(high),
+            ctypes.c_uint64(low),
+            ctypes.c_uint32(num_tokens),
+            ctypes.c_uint64(duration_ns)
+        )
+        return True
+    
+    # Per-request call from scheduler
+    if request_id is not None:
+        high, low = _uuid_to_high_low(request_id)
+        lib.vllm_mark_prefill_end(
+            ctypes.c_uint64(high),
+            ctypes.c_uint64(low),
+            ctypes.c_uint32(num_tokens),
+            ctypes.c_uint64(duration_ns)
+        )
+        return True
+    
+    return False
 
 
-def mark_decode_start(batch_size: int, iteration: int) -> bool:
-    """Mark start of decode iteration."""
+def mark_decode_start(batch_size: int, iteration: int = 0, **kwargs) -> bool:
+    """
+    Mark start of decode iteration.
+    
+    Args:
+        batch_size: Number of requests in batch
+        iteration: Decode iteration number (defaults to 0)
+        **kwargs: Accept extra parameters for forward compatibility
+    """
     lib = _get_marker_lib()
     if lib is None:
         return False
@@ -357,21 +415,33 @@ def mark_decode_start(batch_size: int, iteration: int) -> bool:
     return True
 
 
-def mark_decode_end(batch_size: int, tokens_generated: int, duration_ns: int) -> bool:
+def mark_decode_end(batch_size: int, tokens_decoded: int = 0, tokens_generated: int = None, duration_ns: int = 0, **kwargs) -> bool:
     """Mark end of decode iteration."""
     lib = _get_marker_lib()
     if lib is None:
         return False
+    
+    # vLLM uses tokens_generated parameter
+    if tokens_generated is not None:
+        tokens_decoded = tokens_generated
+    
     lib.vllm_mark_decode_end(
         ctypes.c_uint32(batch_size),
-        ctypes.c_uint32(tokens_generated),
+        ctypes.c_uint32(tokens_decoded),
         ctypes.c_uint64(duration_ns)
     )
     return True
 
 
-def mark_forward_start(batch_size: int, num_tokens: int) -> bool:
-    """Mark start of model forward pass."""
+def mark_forward_start(batch_size: int, num_tokens: int, **kwargs) -> bool:
+    """
+    Mark start of model forward pass.
+    
+    Args:
+        batch_size: Batch size
+        num_tokens: Total tokens in forward pass
+        **kwargs: Accept extra parameters like device_id for forward compatibility
+    """
     lib = _get_marker_lib()
     if lib is None:
         return False
@@ -382,7 +452,7 @@ def mark_forward_start(batch_size: int, num_tokens: int) -> bool:
     return True
 
 
-def mark_forward_end(batch_size: int, num_tokens: int, duration_ns: int) -> bool:
+def mark_forward_end(batch_size: int, num_tokens: int, duration_ns: int = 0, **kwargs) -> bool:
     """Mark end of model forward pass."""
     lib = _get_marker_lib()
     if lib is None:
@@ -424,11 +494,16 @@ def mark_attention_end(batch_size: int, seq_len: int, duration_ns: int) -> bool:
 # KV Cache Markers
 # ============================================================
 
-def mark_kv_cache_alloc(request_id: str, blocks_allocated: int, bytes_allocated: int) -> bool:
+def mark_kv_cache_alloc(request_id: str, blocks_allocated: int = 0, bytes_allocated: int = 0, num_blocks: int = None, **kwargs) -> bool:
     """Mark KV cache block allocation."""
     lib = _get_marker_lib()
     if lib is None:
         return False
+    
+    # vLLM v1 uses num_blocks parameter
+    if num_blocks is not None:
+        blocks_allocated = num_blocks
+    
     high, low = _uuid_to_high_low(request_id)
     lib.vllm_mark_kv_cache_alloc(
         ctypes.c_uint64(high),
@@ -439,11 +514,16 @@ def mark_kv_cache_alloc(request_id: str, blocks_allocated: int, bytes_allocated:
     return True
 
 
-def mark_kv_cache_free(request_id: str, blocks_freed: int, bytes_freed: int) -> bool:
+def mark_kv_cache_free(request_id: str, blocks_freed: int = 0, bytes_freed: int = 0, num_blocks: int = None, **kwargs) -> bool:
     """Mark KV cache block deallocation."""
     lib = _get_marker_lib()
     if lib is None:
         return False
+    
+    # vLLM v1 uses num_blocks parameter
+    if num_blocks is not None:
+        blocks_freed = num_blocks
+    
     high, low = _uuid_to_high_low(request_id)
     lib.vllm_mark_kv_cache_free(
         ctypes.c_uint64(high),
@@ -454,11 +534,16 @@ def mark_kv_cache_free(request_id: str, blocks_freed: int, bytes_freed: int) -> 
     return True
 
 
-def mark_kv_cache_hit(request_id: str, blocks_hit: int) -> bool:
+def mark_kv_cache_hit(request_id: str, blocks_hit: int = 0, blocks_reused: int = None, prefix_tokens: int = None, **kwargs) -> bool:
     """Mark KV cache prefix hit."""
     lib = _get_marker_lib()
     if lib is None:
         return False
+    
+    # vLLM uses blocks_reused parameter
+    if blocks_reused is not None:
+        blocks_hit = blocks_reused
+    
     high, low = _uuid_to_high_low(request_id)
     lib.vllm_mark_kv_cache_hit(
         ctypes.c_uint64(high),
@@ -472,7 +557,7 @@ def mark_kv_cache_hit(request_id: str, blocks_hit: int) -> bool:
 # Sampling Markers
 # ============================================================
 
-def mark_sample_start(batch_size: int) -> bool:
+def mark_sample_start(batch_size: int, **kwargs) -> bool:
     """Mark start of sampling phase."""
     lib = _get_marker_lib()
     if lib is None:
@@ -481,7 +566,7 @@ def mark_sample_start(batch_size: int) -> bool:
     return True
 
 
-def mark_sample_end(batch_size: int, tokens_sampled: int, duration_ns: int) -> bool:
+def mark_sample_end(batch_size: int, tokens_sampled: int = 0, duration_ns: int = 0, **kwargs) -> bool:
     """Mark end of sampling phase."""
     lib = _get_marker_lib()
     if lib is None:

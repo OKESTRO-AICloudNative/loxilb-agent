@@ -168,6 +168,54 @@ func (m *VLLMMarkerMonitor) Initialize(ctx context.Context) error {
 	// Initialize metrics
 	m.metrics = common.NewVLLMMetrics()
 
+	// Initialize all metrics with default values so they appear in Prometheus
+	// even before any events are received
+	labelValues := []string{m.node, m.deviceID}
+
+	// Schedule metrics (2 labels: node, device_id)
+	m.metrics.SchedulePreemptions.WithLabelValues(labelValues...).Add(0)
+	m.metrics.ScheduleRunning.WithLabelValues(labelValues...).Set(0)
+	m.metrics.ScheduleWaiting.WithLabelValues(labelValues...).Set(0)
+	m.metrics.ScheduleBatchSize.WithLabelValues(labelValues...).Set(0)
+	// Initialize histogram so it appears in metrics even before first observation
+	m.metrics.ScheduleDuration.WithLabelValues(labelValues...)
+
+	// ScheduleTokens has 3 labels: node, device_id, type
+	for _, tokenType := range []string{"prompt", "generation"} {
+		m.metrics.ScheduleTokens.WithLabelValues(m.node, m.deviceID, tokenType).Set(0)
+	}
+
+	// Prefill metrics (2 labels: node, device_id)
+	m.metrics.PrefillRequests.WithLabelValues(labelValues...).Add(0)
+	m.metrics.PrefillTokens.WithLabelValues(labelValues...).Add(0)
+	// Initialize histogram so it appears in metrics even before first observation
+	m.metrics.PrefillDuration.WithLabelValues(labelValues...)
+
+	// Decode metrics (2 labels: node, device_id)
+	m.metrics.DecodeIterations.WithLabelValues(labelValues...).Add(0)
+	m.metrics.DecodeTokensPerSec.WithLabelValues(labelValues...).Set(0)
+	// Initialize histogram so it appears in metrics even before first observation
+	m.metrics.DecodeDuration.WithLabelValues(labelValues...)
+
+	// Forward metrics (2 labels: node, device_id)
+	m.metrics.ForwardBatchSize.WithLabelValues(labelValues...).Set(0)
+	// Initialize histogram so it appears in metrics even before first observation
+	m.metrics.ForwardDuration.WithLabelValues(labelValues...)
+
+	// Sample metrics (2 labels: node, device_id)
+	m.metrics.SampleTokens.WithLabelValues(labelValues...).Add(0)
+	// Initialize histogram so it appears in metrics even before first observation
+	m.metrics.SampleDuration.WithLabelValues(labelValues...)
+
+	// KV Cache metrics
+	// KVCacheBlocks has 3 labels: node, device_id, state
+	for _, state := range []string{"free", "used"} {
+		m.metrics.KVCacheBlocks.WithLabelValues(m.node, m.deviceID, state).Set(0)
+	}
+	// KVCacheBytes and KVCacheHitRatio have 2 labels: node, device_id
+	m.metrics.KVCacheBytes.WithLabelValues(labelValues...).Set(0)
+	m.metrics.KVCacheHitRatio.WithLabelValues(labelValues...).Set(0)
+
 	m.initialized = true
 	log.Printf("[vllm-marker-monitor] Initialized (lib=%s)", m.markerLibPath)
 	return nil
@@ -545,7 +593,8 @@ func (m *VLLMMarkerMonitor) parseEvent(data []byte) (*common.AIFrameworkEvent, e
 	}
 
 	// Parse event-specific data based on type
-	payloadOffset := 32 // Size of header
+	// Header is 24 bytes: 8+4+4+1+1+1+1+4 = 24
+	payloadOffset := 24
 	payload := data[payloadOffset:]
 
 	switch header.EventType {
@@ -583,7 +632,16 @@ func (m *VLLMMarkerMonitor) parseEvent(data []byte) (*common.AIFrameworkEvent, e
 			event.PrefillTokens = binary.LittleEndian.Uint32(payload[8:12])
 			event.DecodeTokens = binary.LittleEndian.Uint32(payload[12:16])
 			event.PreemptedRequests = binary.LittleEndian.Uint32(payload[16:20])
+			// Validate preemption counter - if suspiciously high, likely garbage
+			if event.PreemptedRequests > 10000 {
+				log.Printf("[WARN] Suspicious preemption count detected: %d (likely uninitialized memory or wrong register)",
+					event.PreemptedRequests)
+				event.PreemptedRequests = 0
+			}
 			event.DurationNs = binary.LittleEndian.Uint64(payload[24:32])
+			log.Printf("[DEBUG] ScheduleEnd: batch=%d tokens=%d duration_ns=%d payload_len=%d",
+				event.BatchSize, event.ScheduledTokens, event.DurationNs, len(payload))
+			log.Printf("[DEBUG] ScheduleEnd RAW bytes[20:32]: %v", payload[20:32])
 		}
 
 	case AIEventPrefillStart, AIEventPrefillEnd:
@@ -689,22 +747,53 @@ func (m *VLLMMarkerMonitor) ProcessEvent(ctx context.Context, event *common.AIFr
 
 	case common.EventType(AIEventScheduleEnd):
 		durationSec := float64(event.DurationNs) / 1e9
-		m.metrics.ScheduleDuration.WithLabelValues(m.node, m.deviceID).Observe(durationSec)
+		if durationSec > 0 && durationSec < 60 {
+			m.metrics.ScheduleDuration.WithLabelValues(m.node, m.deviceID).Observe(durationSec)
+		} else if durationSec >= 60 {
+			log.Printf("[WARN] Abnormally high schedule duration: %.2fs (likely vLLM performance degradation)",
+				durationSec)
+		}
 		m.metrics.ScheduleBatchSize.WithLabelValues(m.node, m.deviceID).Set(float64(event.BatchSize))
-		if event.PreemptedRequests > 0 {
+		// Only record valid preemption counts (already validated during parsing)
+		if event.PreemptedRequests > 0 && event.PreemptedRequests < 10000 {
 			m.metrics.SchedulePreemptions.WithLabelValues(m.node, m.deviceID).Add(float64(event.PreemptedRequests))
 		}
 
 	case common.EventType(AIEventPrefillEnd):
 		durationSec := float64(event.DurationNs) / 1e9
+		if durationSec <= 0 {
+			log.Printf("[WARN] Invalid prefill duration: %d ns (timestamp not captured or event correlation failed)",
+				event.DurationNs)
+			return nil
+		}
+		if durationSec > 30 {
+			log.Printf("[WARN] Abnormally high prefill duration: %.2fs (GPU not utilized or CPU fallback)",
+				durationSec)
+		}
 		m.metrics.PrefillDuration.WithLabelValues(m.node, m.deviceID).Observe(durationSec)
 
 	case common.EventType(AIEventDecodeEnd):
 		durationSec := float64(event.DurationNs) / 1e9
+		if durationSec <= 0 {
+			log.Printf("[WARN] Invalid decode duration: %d ns", event.DurationNs)
+			return nil
+		}
+		if durationSec > 1.0 {
+			log.Printf("[WARN] Abnormally high decode duration: %.2fs (expected 0.01-0.1s, likely GPU not utilized or extreme batch size)",
+				durationSec)
+		}
 		m.metrics.DecodeDuration.WithLabelValues(m.node, m.deviceID).Observe(durationSec)
 
 	case common.EventType(AIEventForwardEnd):
 		durationSec := float64(event.DurationNs) / 1e9
+		if durationSec <= 0 {
+			log.Printf("[WARN] Invalid forward pass duration: %d ns", event.DurationNs)
+			return nil
+		}
+		if durationSec > 1.0 {
+			log.Printf("[WARN] Abnormally high forward pass duration: %.2fs (expected 0.01-0.1s, likely GPU not utilized)",
+				durationSec)
+		}
 		m.metrics.ForwardDuration.WithLabelValues(m.node, m.deviceID).Observe(durationSec)
 
 	case common.EventType(AIEventSampleEnd):
@@ -735,24 +824,9 @@ func (m *VLLMMarkerMonitor) GetMetrics() []prometheus.Collector {
 		return nil
 	}
 
-	return []prometheus.Collector{
-		m.metrics.RequestsTotal,
-		m.metrics.RequestsActive,
-		m.metrics.RequestDuration,
-		m.metrics.BatchSize,
-		m.metrics.InferenceDuration,
-		m.metrics.MemoryFreed,
-		m.metrics.ErrorsTotal,
-		m.metrics.ScheduleDuration,
-		m.metrics.ScheduleRunning,
-		m.metrics.ScheduleWaiting,
-		m.metrics.SchedulePreemptions,
-		m.metrics.PrefillDuration,
-		m.metrics.DecodeDuration,
-		m.metrics.ForwardDuration,
-		m.metrics.SampleDuration,
-		m.metrics.KVCacheBlocks,
-	}
+	// Return all collectors from metrics registry (common + vLLM-specific)
+	// This ensures all defined metrics including histograms are properly registered
+	return m.metrics.AllCollectors()
 }
 
 // Stop stops event processing

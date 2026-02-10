@@ -70,6 +70,9 @@ struct {
 /* ============================================================
  * Batch-Level In-Flight Tracking
  * For schedule/forward/sample which are batch-level operations
+ * 
+ * Uses HASH map to support thread-local keys (tid << 32 | operation_type).
+ * This prevents race conditions in multi-threaded vLLM scheduler.
  * ============================================================ */
 
 struct batch_flight_ctx {
@@ -79,9 +82,9 @@ struct batch_flight_ctx {
 };
 
 struct {
-    __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
-    __uint(max_entries, 4);  /* 0=schedule, 1=forward, 2=sample, 3=decode */
-    __type(key, __u32);
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __uint(max_entries, 10240);  /* Support many concurrent threads/operations */
+    __type(key, __u64);  /* Thread-local key: (tid << 32) | operation_type */
     __type(value, struct batch_flight_ctx);
 } vllm_batch_flight_map SEC(".maps");
 
@@ -132,7 +135,9 @@ int uprobe_schedule_start(struct pt_regs *ctx)
 {
     struct ai_framework_event *event;
     struct batch_flight_ctx flight_ctx;
-    __u32 key = BATCH_OP_SCHEDULE;
+    /* Use thread ID to make key thread-local (prevents race conditions) */
+    __u64 tid = bpf_get_current_pid_tgid();
+    __u64 key = (tid << 32) | BATCH_OP_SCHEDULE;
 
     /* v1.1.0: Parameters are running_requests, waiting_requests */
     __u32 running_requests = PT_REGS_PARM1(ctx);
@@ -142,7 +147,10 @@ int uprobe_schedule_start(struct pt_regs *ctx)
     flight_ctx.start_ts = bpf_ktime_get_ns();
     flight_ctx.batch_size = running_requests;  /* Store for correlation */
     flight_ctx.scheduled_tokens = waiting_requests;
-    bpf_map_update_elem(&vllm_batch_flight_map, &key, &flight_ctx, BPF_ANY);
+    
+    int ret = bpf_map_update_elem(&vllm_batch_flight_map, &key, &flight_ctx, BPF_ANY);
+    bpf_printk("schedule_start: tid=%llu key=%llx ret=%d start_ts=%llu\n", 
+               tid, key, ret, flight_ctx.start_ts);
 
     /* Send event */
     event = get_scratch_event();
@@ -164,7 +172,9 @@ int uprobe_schedule_end(struct pt_regs *ctx)
 {
     struct ai_framework_event *event;
     struct batch_flight_ctx *flight_ctx;
-    __u32 key = BATCH_OP_SCHEDULE;
+    /* Use thread ID to match schedule_start (thread-local key) */
+    __u64 tid = bpf_get_current_pid_tgid();
+    __u64 key = (tid << 32) | BATCH_OP_SCHEDULE;
 
     /* v1.1.0: Parameters are batch_size, scheduled_tokens, prefill_tokens,
      *         decode_tokens, preempted_requests */
@@ -174,11 +184,24 @@ int uprobe_schedule_end(struct pt_regs *ctx)
     __u32 decode_tokens = PT_REGS_PARM4(ctx);
     __u32 preempted_requests = PT_REGS_PARM5(ctx);
 
+    /* Validate preempted_requests - if suspiciously high, likely garbage from wrong register */
+    if (preempted_requests > 10000) {
+        bpf_printk("vllm: Invalid preempted_requests=%u (likely uninitialized), zeroing\\n", 
+                   preempted_requests);
+        preempted_requests = 0;
+    }
+
     /* Get flight context for duration */
     flight_ctx = bpf_map_lookup_elem(&vllm_batch_flight_map, &key);
 
+    bpf_printk("schedule_end: tid=%llu key=%llx found=%d\n", 
+               tid, key, flight_ctx ? 1 : 0);
+
     event = get_scratch_event();
     if (!event) return 0;
+
+    /* Zero out the entire event structure to ensure clean state */
+    __builtin_memset(event, 0, sizeof(*event));
 
     init_event_header(&event->header, AI_EVENT_SCHEDULE_END);
 
@@ -186,6 +209,9 @@ int uprobe_schedule_end(struct pt_regs *ctx)
     __u64 duration_ns = 0;
     if (flight_ctx) {
         duration_ns = bpf_ktime_get_ns() - flight_ctx->start_ts;
+        bpf_printk("schedule_end: duration_ns=%llu\n", duration_ns);
+    } else {
+        bpf_printk("schedule_end: WARNING - no flight_ctx found!\n");
     }
 
     /* Store in schedule_end specific fields */
@@ -195,6 +221,14 @@ int uprobe_schedule_end(struct pt_regs *ctx)
     event->schedule_end.decode_tokens = decode_tokens;
     event->schedule_end.preempted_requests = preempted_requests;
     event->schedule_end.duration_ns = duration_ns;
+    
+    bpf_printk("schedule_end: BEFORE ringbuf - duration_ns=%llu struct.duration_ns=%llu\n", 
+               duration_ns, event->schedule_end.duration_ns);
+    
+    /* Debug: check what's at the memory address */
+    __u64 *duration_ptr = &event->schedule_end.duration_ns;
+    bpf_printk("schedule_end: duration_ptr address offset=%llu value=%llu\n",
+               (__u64)duration_ptr - (__u64)event, *duration_ptr);
 
     bpf_ringbuf_output(&vllm_marker_events, event, sizeof(*event), 0);
 
@@ -296,7 +330,9 @@ int uprobe_decode_start(struct pt_regs *ctx)
 {
     struct ai_framework_event *event;
     struct batch_flight_ctx flight_ctx;
-    __u32 key = BATCH_OP_DECODE;
+    /* Use thread ID to make key thread-local (prevents race conditions) */
+    __u64 tid = bpf_get_current_pid_tgid();
+    __u64 key = (tid << 32) | BATCH_OP_DECODE;
 
     __u32 batch_size = PT_REGS_PARM1(ctx);
     __u32 iteration = PT_REGS_PARM2(ctx);
@@ -325,7 +361,9 @@ int uprobe_decode_end(struct pt_regs *ctx)
 {
     struct ai_framework_event *event;
     struct batch_flight_ctx *flight_ctx;
-    __u32 key = BATCH_OP_DECODE;
+    /* Use thread ID to match decode_start (thread-local key) */
+    __u64 tid = bpf_get_current_pid_tgid();
+    __u64 key = (tid << 32) | BATCH_OP_DECODE;
 
     __u32 batch_size = PT_REGS_PARM1(ctx);
     __u32 tokens_generated = PT_REGS_PARM2(ctx);
@@ -368,7 +406,9 @@ int uprobe_forward_start(struct pt_regs *ctx)
 {
     struct ai_framework_event *event;
     struct batch_flight_ctx flight_ctx;
-    __u32 key = BATCH_OP_FORWARD;
+    /* Use thread ID to make key thread-local (prevents race conditions) */
+    __u64 tid = bpf_get_current_pid_tgid();
+    __u64 key = (tid << 32) | BATCH_OP_FORWARD;
 
     __u32 batch_size = PT_REGS_PARM1(ctx);
     __u32 num_tokens = PT_REGS_PARM2(ctx);
@@ -396,7 +436,9 @@ int uprobe_forward_end(struct pt_regs *ctx)
 {
     struct ai_framework_event *event;
     struct batch_flight_ctx *flight_ctx;
-    __u32 key = BATCH_OP_FORWARD;
+    /* Use thread ID to match forward_start (thread-local key) */
+    __u64 tid = bpf_get_current_pid_tgid();
+    __u64 key = (tid << 32) | BATCH_OP_FORWARD;
 
     __u32 batch_size = PT_REGS_PARM1(ctx);
     __u32 num_tokens = PT_REGS_PARM2(ctx);
@@ -439,7 +481,9 @@ int uprobe_sample_start(struct pt_regs *ctx)
 {
     struct ai_framework_event *event;
     struct batch_flight_ctx flight_ctx;
-    __u32 key = BATCH_OP_SAMPLE;
+    /* Use thread ID to make key thread-local (prevents race conditions) */
+    __u64 tid = bpf_get_current_pid_tgid();
+    __u64 key = (tid << 32) | BATCH_OP_SAMPLE;
 
     __u32 batch_size = PT_REGS_PARM1(ctx);
 
@@ -465,7 +509,9 @@ int uprobe_sample_end(struct pt_regs *ctx)
 {
     struct ai_framework_event *event;
     struct batch_flight_ctx *flight_ctx;
-    __u32 key = BATCH_OP_SAMPLE;
+    /* Use thread ID to match sample_start (thread-local key) */
+    __u64 tid = bpf_get_current_pid_tgid();
+    __u64 key = (tid << 32) | BATCH_OP_SAMPLE;
 
     __u32 batch_size = PT_REGS_PARM1(ctx);
     __u32 tokens_sampled = PT_REGS_PARM2(ctx);

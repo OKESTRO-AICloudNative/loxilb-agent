@@ -284,7 +284,7 @@
       },
       "targets": [
         {
-          "expr": "gpu_agent:gpus_throttling:count or vector(0)",
+          "expr": "count(loxilb_agent_gpu_throttling > 0) or vector(0)",
           "legendFormat": "Throttling",
           "refId": "A"
         }
@@ -425,12 +425,60 @@
       ],
       "title": "GPU Health Status",
       "transformations": [
-        { "id": "merge", "options": {} },
+        {
+          "id": "joinByField",
+          "options": {
+            "byField": "device_id",
+            "mode": "outer"
+          }
+        },
         {
           "id": "organize",
           "options": {
-            "excludeByName": { "Time": true, "instance": true, "__name__": true },
-            "indexByName": {},
+            "excludeByName": { 
+              "Time": true, 
+              "Time 1": true,
+              "Time 2": true,
+              "Time 3": true,
+              "Time 4": true,
+              "instance": true,
+              "instance 1": true,
+              "instance 2": true,
+              "instance 3": true,
+              "instance 4": true,
+              "__name__": true,
+              "__name__ 1": true,
+              "__name__ 2": true,
+              "__name__ 3": true,
+              "__name__ 4": true,
+              "datacenter 1": true,
+              "datacenter 2": true,
+              "datacenter 3": true,
+              "device_name 1": true,
+              "device_name 2": true,
+              "device_name 3": true,
+              "job 1": true,
+              "job 2": true,
+              "job 3": true,
+              "recommendation 1": true,
+              "recommendation 2": true,
+              "recommendation 3": true,
+              "region 1": true,
+              "region 2": true,
+              "region 3": true
+            },
+            "indexByName": {
+              "datacenter": 0,
+              "device_id": 1,
+              "device_name": 2,
+              "job": 3,
+              "recommendation": 4,
+              "region": 5,
+              "Value #A": 6,
+              "Value #B": 7,
+              "Value #C": 8,
+              "Value #D": 9
+            },
             "renameByName": {
               "Value #A": "Health Score",
               "Value #B": "Temp (°C)",
