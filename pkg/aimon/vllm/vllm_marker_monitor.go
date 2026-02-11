@@ -105,7 +105,7 @@ type VLLMMarkerMonitor struct {
 
 	// Metrics
 	metrics        *common.VLLMMetrics
-	node           string
+	instance       string
 	deviceID       string
 	eventsReceived uint64
 	eventsDropped  uint64
@@ -147,13 +147,20 @@ func NewVLLMMarkerMonitor(cfg *VLLMMarkerMonitorConfig) *VLLMMarkerMonitor {
 		doneCh:        make(chan struct{}),
 		eventCh:       make(chan *common.AIFrameworkEvent, eventChanSize),
 		correlator:    common.NewEventCorrelator(5*time.Minute, 10000),
-		attachedPIDs:  make(map[int]struct{}), node: "localhost",
+		attachedPIDs:  make(map[int]struct{}), instance: "localhost",
 		deviceID: "0"}
 }
 
 // GetFrameworkName returns the framework name
 func (m *VLLMMarkerMonitor) GetFrameworkName() string {
 	return "vllm"
+}
+
+// SetInstanceID sets the instance identifier for this monitor
+func (m *VLLMMarkerMonitor) SetInstanceID(instanceID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.instance = instanceID
 }
 
 // Initialize prepares the monitor for operation
@@ -170,9 +177,17 @@ func (m *VLLMMarkerMonitor) Initialize(ctx context.Context) error {
 
 	// Initialize all metrics with default values so they appear in Prometheus
 	// even before any events are received
-	labelValues := []string{m.node, m.deviceID}
+	labelValues := []string{m.instance, m.deviceID}
 
-	// Schedule metrics (2 labels: node, device_id)
+	// Request metrics (3 labels: instance, device_id, status)
+	m.metrics.RequestsTotal.WithLabelValues(m.instance, m.deviceID, "success").Add(0)
+	m.metrics.RequestsTotal.WithLabelValues(m.instance, m.deviceID, "failed").Add(0)
+	m.metrics.RequestsActive.WithLabelValues(labelValues...).Set(0)
+
+	// Error metrics (3 labels: instance, device_id, type)
+	m.metrics.ErrorsTotal.WithLabelValues(m.instance, m.deviceID, "request_failed").Add(0)
+
+	// Schedule metrics (2 labels: instance, device_id)
 	m.metrics.SchedulePreemptions.WithLabelValues(labelValues...).Add(0)
 	m.metrics.ScheduleRunning.WithLabelValues(labelValues...).Set(0)
 	m.metrics.ScheduleWaiting.WithLabelValues(labelValues...).Set(0)
@@ -180,39 +195,38 @@ func (m *VLLMMarkerMonitor) Initialize(ctx context.Context) error {
 	// Initialize histogram so it appears in metrics even before first observation
 	m.metrics.ScheduleDuration.WithLabelValues(labelValues...)
 
-	// ScheduleTokens has 3 labels: node, device_id, type
+	// ScheduleTokens has 3 labels: instance, device_id, type
 	for _, tokenType := range []string{"prompt", "generation"} {
-		m.metrics.ScheduleTokens.WithLabelValues(m.node, m.deviceID, tokenType).Set(0)
+		m.metrics.ScheduleTokens.WithLabelValues(m.instance, m.deviceID, tokenType).Set(0)
 	}
 
-	// Prefill metrics (2 labels: node, device_id)
+	// Prefill metrics (2 labels: instance, device_id)
 	m.metrics.PrefillRequests.WithLabelValues(labelValues...).Add(0)
 	m.metrics.PrefillTokens.WithLabelValues(labelValues...).Add(0)
 	// Initialize histogram so it appears in metrics even before first observation
 	m.metrics.PrefillDuration.WithLabelValues(labelValues...)
 
-	// Decode metrics (2 labels: node, device_id)
+	// Decode metrics (2 labels: instance, device_id)
 	m.metrics.DecodeIterations.WithLabelValues(labelValues...).Add(0)
 	m.metrics.DecodeTokensPerSec.WithLabelValues(labelValues...).Set(0)
 	// Initialize histogram so it appears in metrics even before first observation
 	m.metrics.DecodeDuration.WithLabelValues(labelValues...)
 
-	// Forward metrics (2 labels: node, device_id)
+	// Forward metrics (2 labels: instance, device_id)
 	m.metrics.ForwardBatchSize.WithLabelValues(labelValues...).Set(0)
 	// Initialize histogram so it appears in metrics even before first observation
 	m.metrics.ForwardDuration.WithLabelValues(labelValues...)
 
-	// Sample metrics (2 labels: node, device_id)
+	// Sample metrics (2 labels: instance, device_id)
 	m.metrics.SampleTokens.WithLabelValues(labelValues...).Add(0)
 	// Initialize histogram so it appears in metrics even before first observation
 	m.metrics.SampleDuration.WithLabelValues(labelValues...)
 
 	// KV Cache metrics
-	// KVCacheBlocks has 3 labels: node, device_id, state
-	for _, state := range []string{"free", "used"} {
-		m.metrics.KVCacheBlocks.WithLabelValues(m.node, m.deviceID, state).Set(0)
-	}
-	// KVCacheBytes and KVCacheHitRatio have 2 labels: node, device_id
+	// KVCacheBlocks has 3 labels: instance, device_id, state
+	// Only track 'allocated' - we don't know total capacity to track 'free'
+	m.metrics.KVCacheBlocks.WithLabelValues(m.instance, m.deviceID, "allocated").Set(0)
+	// KVCacheBytes and KVCacheHitRatio have 2 labels: instance, device_id
 	m.metrics.KVCacheBytes.WithLabelValues(labelValues...).Set(0)
 	m.metrics.KVCacheHitRatio.WithLabelValues(labelValues...).Set(0)
 
@@ -592,6 +606,9 @@ func (m *VLLMMarkerMonitor) parseEvent(data []byte) (*common.AIFrameworkEvent, e
 		EventType:     common.EventType(header.EventType),
 	}
 
+	// Debug: Log every event type received
+	log.Printf("[vllm-marker-monitor] 📥 Received event: type=%d pid=%d tid=%d", header.EventType, header.PID, header.TID)
+
 	// Parse event-specific data based on type
 	// Header is 24 bytes: 8+4+4+1+1+1+1+4 = 24
 	payloadOffset := 24
@@ -609,6 +626,8 @@ func (m *VLLMMarkerMonitor) parseEvent(data []byte) (*common.AIFrameworkEvent, e
 			event.RequestIDHigh = binary.LittleEndian.Uint64(payload[0:8])
 			event.RequestIDLow = binary.LittleEndian.Uint64(payload[8:16])
 			event.PromptTokens = binary.LittleEndian.Uint32(payload[16:20])
+			log.Printf("[vllm-marker-monitor] 🟢 RequestArrive: reqID=%d-%d tokens=%d",
+				event.RequestIDHigh, event.RequestIDLow, event.PromptTokens)
 		}
 
 	case AIEventRequestComplete:
@@ -617,6 +636,8 @@ func (m *VLLMMarkerMonitor) parseEvent(data []byte) (*common.AIFrameworkEvent, e
 			event.RequestIDLow = binary.LittleEndian.Uint64(payload[8:16])
 			event.TotalTokens = binary.LittleEndian.Uint32(payload[16:20])
 			event.Status = binary.LittleEndian.Uint32(payload[20:24])
+			log.Printf("[vllm-marker-monitor] ✅ RequestComplete: reqID=%d-%d tokens=%d status=%d",
+				event.RequestIDHigh, event.RequestIDLow, event.TotalTokens, event.Status)
 		}
 
 	case AIEventScheduleStart:
@@ -648,6 +669,8 @@ func (m *VLLMMarkerMonitor) parseEvent(data []byte) (*common.AIFrameworkEvent, e
 		if len(payload) >= 32 {
 			event.RequestIDHigh = binary.LittleEndian.Uint64(payload[0:8])
 			event.RequestIDLow = binary.LittleEndian.Uint64(payload[8:16])
+			log.Printf("[vllm-marker-monitor] 🔵 Prefill event: type=%d reqID=%d-%d",
+				header.EventType, event.RequestIDHigh, event.RequestIDLow)
 			event.NumTokens = binary.LittleEndian.Uint32(payload[16:20])
 			if header.EventType == AIEventPrefillEnd && len(payload) >= 32 {
 				event.DurationNs = binary.LittleEndian.Uint64(payload[24:32])
@@ -728,35 +751,53 @@ func (m *VLLMMarkerMonitor) ProcessEvent(ctx context.Context, event *common.AIFr
 		return nil
 	}
 
+	log.Printf("[vllm-marker-monitor] 🔄 ProcessEvent: type=%d", event.EventType)
+
 	switch event.EventType {
 	case common.EventType(AIEventRequestArrive):
-		m.metrics.RequestsTotal.WithLabelValues(m.node, m.deviceID, "success").Inc()
-		m.metrics.RequestsActive.WithLabelValues(m.node, m.deviceID).Inc()
+		log.Printf("[vllm-marker-monitor] 🟢 INCREMENTING RequestsActive")
+		m.metrics.RequestsActive.WithLabelValues(m.instance, m.deviceID).Inc()
 
 	case common.EventType(AIEventRequestComplete):
-		m.metrics.RequestsActive.WithLabelValues(m.node, m.deviceID).Dec()
-		if event.Status == 0 {
-			// Success
+		log.Printf("[vllm-marker-monitor] ✅ DECREMENTING RequestsActive (status=%d)", event.Status)
+		m.metrics.RequestsActive.WithLabelValues(m.instance, m.deviceID).Dec()
+
+		// Status codes from vLLM v1 marker implementation (output_processor.py):
+		// 0 = success (generic)
+		// 1 = stopped (success - hit stop token)
+		// 2 = length limit (success - hit max tokens)
+		// 3 = error (abort/error)
+		if event.Status == 0 || event.Status == 1 || event.Status == 2 {
+			// Success completion (generic, stopped, or length-capped)
+			log.Printf("[vllm-marker-monitor] 📊 INCREMENTING RequestsTotal (success)")
+			m.metrics.RequestsTotal.WithLabelValues(m.instance, m.deviceID, "success").Inc()
+		} else if event.Status == 3 {
+			// Error or abort
+			log.Printf("[vllm-marker-monitor] 📊 INCREMENTING RequestsTotal (failed)")
+			m.metrics.RequestsTotal.WithLabelValues(m.instance, m.deviceID, "failed").Inc()
+			m.metrics.ErrorsTotal.WithLabelValues(m.instance, m.deviceID, "request_failed").Inc()
 		} else {
-			m.metrics.ErrorsTotal.WithLabelValues(m.node, m.deviceID, "request_failed").Inc()
+			// Unknown status - log but count as success to avoid losing metrics
+			log.Printf("[vllm-marker-monitor] ⚠️  Unknown request completion status: %d (counting as success)", event.Status)
+			m.metrics.RequestsTotal.WithLabelValues(m.instance, m.deviceID, "success").Inc()
 		}
 
 	case common.EventType(AIEventScheduleStart):
-		m.metrics.ScheduleRunning.WithLabelValues(m.node, m.deviceID).Set(float64(event.RunningRequests))
-		m.metrics.ScheduleWaiting.WithLabelValues(m.node, m.deviceID).Set(float64(event.WaitingRequests))
+		m.metrics.ScheduleRunning.WithLabelValues(m.instance, m.deviceID).Set(float64(event.RunningRequests))
+		m.metrics.ScheduleWaiting.WithLabelValues(m.instance, m.deviceID).Set(float64(event.WaitingRequests))
 
 	case common.EventType(AIEventScheduleEnd):
 		durationSec := float64(event.DurationNs) / 1e9
 		if durationSec > 0 && durationSec < 60 {
-			m.metrics.ScheduleDuration.WithLabelValues(m.node, m.deviceID).Observe(durationSec)
+			m.metrics.ScheduleDuration.WithLabelValues(m.instance, m.deviceID).Observe(durationSec)
 		} else if durationSec >= 60 {
 			log.Printf("[WARN] Abnormally high schedule duration: %.2fs (likely vLLM performance degradation)",
 				durationSec)
 		}
-		m.metrics.ScheduleBatchSize.WithLabelValues(m.node, m.deviceID).Set(float64(event.BatchSize))
+		m.metrics.ScheduleBatchSize.WithLabelValues(m.instance, m.deviceID).Set(float64(event.BatchSize))
 		// Only record valid preemption counts (already validated during parsing)
 		if event.PreemptedRequests > 0 && event.PreemptedRequests < 10000 {
-			m.metrics.SchedulePreemptions.WithLabelValues(m.node, m.deviceID).Add(float64(event.PreemptedRequests))
+			m.metrics.SchedulePreemptions.WithLabelValues(m.instance, m.deviceID).Add(float64(event.PreemptedRequests))
 		}
 
 	case common.EventType(AIEventPrefillEnd):
@@ -770,7 +811,7 @@ func (m *VLLMMarkerMonitor) ProcessEvent(ctx context.Context, event *common.AIFr
 			log.Printf("[WARN] Abnormally high prefill duration: %.2fs (GPU not utilized or CPU fallback)",
 				durationSec)
 		}
-		m.metrics.PrefillDuration.WithLabelValues(m.node, m.deviceID).Observe(durationSec)
+		m.metrics.PrefillDuration.WithLabelValues(m.instance, m.deviceID).Observe(durationSec)
 
 	case common.EventType(AIEventDecodeEnd):
 		durationSec := float64(event.DurationNs) / 1e9
@@ -782,7 +823,7 @@ func (m *VLLMMarkerMonitor) ProcessEvent(ctx context.Context, event *common.AIFr
 			log.Printf("[WARN] Abnormally high decode duration: %.2fs (expected 0.01-0.1s, likely GPU not utilized or extreme batch size)",
 				durationSec)
 		}
-		m.metrics.DecodeDuration.WithLabelValues(m.node, m.deviceID).Observe(durationSec)
+		m.metrics.DecodeDuration.WithLabelValues(m.instance, m.deviceID).Observe(durationSec)
 
 	case common.EventType(AIEventForwardEnd):
 		durationSec := float64(event.DurationNs) / 1e9
@@ -794,17 +835,21 @@ func (m *VLLMMarkerMonitor) ProcessEvent(ctx context.Context, event *common.AIFr
 			log.Printf("[WARN] Abnormally high forward pass duration: %.2fs (expected 0.01-0.1s, likely GPU not utilized)",
 				durationSec)
 		}
-		m.metrics.ForwardDuration.WithLabelValues(m.node, m.deviceID).Observe(durationSec)
+		m.metrics.ForwardDuration.WithLabelValues(m.instance, m.deviceID).Observe(durationSec)
 
 	case common.EventType(AIEventSampleEnd):
 		durationSec := float64(event.DurationNs) / 1e9
-		m.metrics.SampleDuration.WithLabelValues(m.node, m.deviceID).Observe(durationSec)
+		m.metrics.SampleDuration.WithLabelValues(m.instance, m.deviceID).Observe(durationSec)
 
 	case common.EventType(AIEventKVCacheAlloc):
-		m.metrics.KVCacheBlocks.WithLabelValues(m.node, m.deviceID, "allocated").Add(float64(event.Blocks))
+		log.Printf("[vllm-marker-monitor] 🔓 KV Cache Alloc: %d blocks (reqID=%d-%d)",
+			event.Blocks, event.RequestIDHigh, event.RequestIDLow)
+		m.metrics.KVCacheBlocks.WithLabelValues(m.instance, m.deviceID, "allocated").Add(float64(event.Blocks))
 
 	case common.EventType(AIEventKVCacheFree):
-		m.metrics.KVCacheBlocks.WithLabelValues(m.node, m.deviceID, "free").Sub(float64(event.Blocks))
+		log.Printf("[vllm-marker-monitor] 🔒 KV Cache Free: %d blocks (reqID=%d-%d)",
+			event.Blocks, event.RequestIDHigh, event.RequestIDLow)
+		m.metrics.KVCacheBlocks.WithLabelValues(m.instance, m.deviceID, "allocated").Sub(float64(event.Blocks))
 
 	case common.EventType(AIEventKVCacheHit):
 		// KVCache hit tracking - not available in current metrics

@@ -25,7 +25,7 @@ import (
 
 // TestNewCommonProbeMetrics tests metrics creation
 func TestNewCommonProbeMetrics(t *testing.T) {
-	metrics, err := NewCommonProbeMetrics("test_namespace")
+	metrics, err := NewCommonProbeMetrics("test_namespace", "test-instance")
 	require.NoError(t, err)
 	require.NotNil(t, metrics)
 
@@ -41,7 +41,7 @@ func TestNewCommonProbeMetrics(t *testing.T) {
 
 // TestNewCommonProbeMetricsDefaultNamespace tests default namespace
 func TestNewCommonProbeMetricsDefaultNamespace(t *testing.T) {
-	metrics, err := NewCommonProbeMetrics("")
+	metrics, err := NewCommonProbeMetrics("", "")
 	require.NoError(t, err)
 	require.NotNil(t, metrics)
 
@@ -50,7 +50,7 @@ func TestNewCommonProbeMetricsDefaultNamespace(t *testing.T) {
 
 // TestMetricsCollectors tests collector retrieval
 func TestMetricsCollectors(t *testing.T) {
-	metrics, err := NewCommonProbeMetrics("test")
+	metrics, err := NewCommonProbeMetrics("test", "test-instance")
 	require.NoError(t, err)
 
 	collectors := metrics.Collectors()
@@ -65,7 +65,7 @@ func TestMetricsCollectors(t *testing.T) {
 
 // TestMetricsLabels tests that metrics have correct labels
 func TestMetricsLabels(t *testing.T) {
-	metrics, err := NewCommonProbeMetrics("test")
+	metrics, err := NewCommonProbeMetrics("test", "test-instance")
 	require.NoError(t, err)
 
 	// Test network latency metric labels

@@ -111,8 +111,8 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "avg(gpu_agent:sli_gpu_availability) * 100",
-          "legendFormat": "GPU Availability",
+          "expr": "avg(gpu_agent:sli_gpu_availability{instance=~\"$instance\",device_id=~\"$device_id\"}) * 100",
+          "legendFormat": "[{{ instance }}] GPU Availability",
           "range": true,
           "refId": "A"
         }
@@ -184,8 +184,8 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "avg(gpu_agent:sli_memory_availability) * 100",
-          "legendFormat": "Memory Availability",
+          "expr": "avg(gpu_agent:sli_memory_availability{instance=~\"$instance\",device_id=~\"$device_id\"}) * 100",
+          "legendFormat": "[{{ instance }}] Memory Availability",
           "range": true,
           "refId": "A"
         }
@@ -257,8 +257,8 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "avg(gpu_agent:sli_thermal_headroom) * 100",
-          "legendFormat": "Thermal Headroom",
+          "expr": "avg(gpu_agent:sli_thermal_headroom{instance=~\"$instance\",device_id=~\"$device_id\"}) * 100",
+          "legendFormat": "[{{ instance }}] Thermal Headroom",
           "range": true,
           "refId": "A"
         }
@@ -345,8 +345,8 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum(ALERTS{alertstate=\"firing\", severity=\"critical\"})",
-          "legendFormat": "Critical Alerts",
+          "expr": "sum(ALERTS{alertstate=\"firing\", severity=\"critical\", instance=~\"$instance\", device_id=~\"$device_id\"})",
+          "legendFormat": "🚨 [{{ instance }}] Critical Alerts",
           "range": true,
           "refId": "A"
         }
@@ -454,8 +454,8 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "avg(gpu_agent:sli_gpu_availability) * 100",
-          "legendFormat": "GPU Availability",
+          "expr": "avg(gpu_agent:sli_gpu_availability{instance=~\"$instance\",device_id=~\"$device_id\"}) * 100",
+          "legendFormat": "[{{ instance }}] GPU Availability",
           "range": true,
           "refId": "A"
         },
@@ -586,8 +586,8 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "avg(gpu_agent:sli_memory_availability) * 100",
-          "legendFormat": "Memory Availability",
+          "expr": "avg(gpu_agent:sli_memory_availability{instance=~\"$instance\",device_id=~\"$device_id\"}) * 100",
+          "legendFormat": "[{{ instance }}] Memory Availability",
           "range": true,
           "refId": "A"
         },
@@ -597,8 +597,8 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "avg(gpu_agent:sli_thermal_headroom) * 100",
-          "legendFormat": "Thermal Headroom",
+          "expr": "avg(gpu_agent:sli_thermal_headroom{instance=~\"$instance\",device_id=~\"$device_id\"}) * 100",
+          "legendFormat": "[{{ instance }}] Thermal Headroom",
           "range": true,
           "refId": "B"
         }
@@ -746,8 +746,8 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum(gpu_agent:gpus_healthy:count) or vector(0)",
-          "legendFormat": "Healthy GPUs",
+          "expr": "sum(gpu_agent:gpus_healthy:count{instance=~\"$instance\",device_id=~\"$device_id\"}) or vector(0)",
+          "legendFormat": "✅ [{{ instance }}] Healthy GPUs",
           "range": true,
           "refId": "A"
         },
@@ -757,8 +757,8 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum(gpu_agent:gpus_degraded:count) or vector(0)",
-          "legendFormat": "Degraded GPUs",
+          "expr": "sum(gpu_agent:gpus_degraded:count{instance=~\"$instance\",device_id=~\"$device_id\"}) or vector(0)",
+          "legendFormat": "⚠️ [{{ instance }}] Degraded GPUs",
           "range": true,
           "refId": "B"
         },
@@ -768,8 +768,8 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum(gpu_agent:gpus_critical:count) or vector(0)",
-          "legendFormat": "Critical GPUs",
+          "expr": "sum(gpu_agent:gpus_critical:count{instance=~\"$instance\",device_id=~\"$device_id\"}) or vector(0)",
+          "legendFormat": "🚨 [{{ instance }}] Critical GPUs",
           "range": true,
           "refId": "C"
         }
@@ -858,8 +858,8 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum(increase(loxilb_agent_collection_errors_total[1h])) or vector(0)",
-          "legendFormat": "Collection Errors (1h)",
+          "expr": "sum(increase(loxilb_agent_collection_errors_total{instance=~\"$instance\",device_id=~\"$device_id\"}[1h])) or vector(0)",
+          "legendFormat": "❌ [{{ instance }}] Collection Errors (1h)",
           "range": true,
           "refId": "A"
         },
@@ -869,8 +869,8 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "count(loxilb_agent_gpu_throttling == 1) or vector(0)",
-          "legendFormat": "Throttling Events",
+          "expr": "count(loxilb_agent_gpu_throttling{instance=~\"$instance\",device_id=~\"$device_id\"} == 1) or vector(0)",
+          "legendFormat": "🌡️ [{{ instance }}] Throttling Events",
           "range": true,
           "refId": "B"
         },
@@ -880,8 +880,8 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum(rate(loxilb_agent_gpu_ecc_errors_total[5m])) * 300 or vector(0)",
-          "legendFormat": "ECC Errors (5m)",
+          "expr": "sum(rate(loxilb_agent_gpu_ecc_errors_total{instance=~\"$instance\",device_id=~\"$device_id\"}[5m])) * 300 or vector(0)",
+          "legendFormat": "🔧 [{{ instance }}] ECC Errors (5m)",
           "range": true,
           "refId": "C"
         }
@@ -1132,7 +1132,7 @@
           },
           "editorMode": "code",
           "exemplar": false,
-          "expr": "loxilb_agent_gpu_health_score_overall",
+          "expr": "loxilb_agent_gpu_health_score_overall{instance=~\"$instance\",device_id=~\"$device_id\"}",
           "format": "table",
           "instant": true,
           "legendFormat": "__auto",
@@ -1146,7 +1146,7 @@
           },
           "editorMode": "code",
           "exemplar": false,
-          "expr": "(loxilb_agent_gpu_memory_free_bytes / loxilb_agent_gpu_memory_total_bytes) * 100",
+          "expr": "(loxilb_agent_gpu_memory_free_bytes{instance=~\"$instance\",device_id=~\"$device_id\"} / loxilb_agent_gpu_memory_total_bytes{instance=~\"$instance\",device_id=~\"$device_id\"}) * 100",
           "format": "table",
           "hide": false,
           "instant": true,
@@ -1161,7 +1161,7 @@
           },
           "editorMode": "code",
           "exemplar": false,
-          "expr": "(1 - loxilb_agent_gpu_temperature_celsius / 100) * 100",
+          "expr": "(1 - loxilb_agent_gpu_temperature_celsius{instance=~\"$instance\",device_id=~\"$device_id\"} / 100) * 100",
           "format": "table",
           "hide": false,
           "instant": true,
@@ -1176,7 +1176,7 @@
           },
           "editorMode": "code",
           "exemplar": false,
-          "expr": "loxilb_agent_gpu_throttling",
+          "expr": "loxilb_agent_gpu_throttling{instance=~\"$instance\",device_id=~\"$device_id\"}",
           "format": "table",
           "hide": false,
           "instant": true,
@@ -1331,8 +1331,8 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "avg(loxilb_agent_gpu_health_score_overall) by (device_id)",
-          "legendFormat": "GPU {{device_id}}",
+          "expr": "avg(loxilb_agent_gpu_health_score_overall{instance=~\"$instance\",device_id=~\"$device_id\"}) by (device_id, instance)",
+          "legendFormat": "[{{ instance }}] GPU{{device_id}}",
           "range": true,
           "refId": "A"
         }
@@ -1467,8 +1467,8 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "count_over_time((loxilb_agent_gpu_health_score_overall > 0.7)[1h:1m])",
-          "legendFormat": "Healthy",
+          "expr": "count_over_time((loxilb_agent_gpu_health_score_overall{instance=~\"$instance\",device_id=~\"$device_id\"} > 0.7)[1h:1m])",
+          "legendFormat": "✅ [{{ instance }}] Healthy",
           "range": true,
           "refId": "A"
         },
@@ -1478,8 +1478,8 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "count_over_time((loxilb_agent_gpu_health_score_overall > 0.4 and loxilb_agent_gpu_health_score_overall <= 0.7)[1h:1m])",
-          "legendFormat": "Degraded",
+          "expr": "count_over_time((loxilb_agent_gpu_health_score_overall{instance=~\"$instance\",device_id=~\"$device_id\"} > 0.4 and loxilb_agent_gpu_health_score_overall{instance=~\"$instance\",device_id=~\"$device_id\"} <= 0.7)[1h:1m])",
+          "legendFormat": "⚠️ [{{ instance }}] Degraded",
           "range": true,
           "refId": "B"
         },
@@ -1489,8 +1489,8 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "count_over_time((loxilb_agent_gpu_health_score_overall <= 0.4)[1h:1m])",
-          "legendFormat": "Critical",
+          "expr": "count_over_time((loxilb_agent_gpu_health_score_overall{instance=~\"$instance\",device_id=~\"$device_id\"} <= 0.4)[1h:1m])",
+          "legendFormat": "🚨 [{{ instance }}] Critical",
           "range": true,
           "refId": "C"
         }
@@ -1596,8 +1596,8 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "gpu_agent:collection_duration_seconds:p95",
-          "legendFormat": "Collection P95",
+          "expr": "gpu_agent:collection_duration_seconds:p95{instance=~\"$instance\"}",
+          "legendFormat": "[{{ instance }}] Collection P95",
           "range": true,
           "refId": "A"
         },
@@ -1607,8 +1607,8 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.99, rate(loxilb_agent_collection_duration_seconds_bucket[5m]))",
-          "legendFormat": "Collection P99",
+          "expr": "histogram_quantile(0.99, rate(loxilb_agent_collection_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\"}[5m]))",
+          "legendFormat": "[{{ instance }}] Collection P99",
           "range": true,
           "refId": "B"
         }
@@ -1697,8 +1697,8 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum(rate(loxilb_agent_ebpf_kernel_launches[5m])) by (device_id)",
-          "legendFormat": "GPU {{device_id}} Kernel Launches/s",
+          "expr": "sum(rate(loxilb_agent_ebpf_kernel_launches{instance=~\"$instance\",device_id=~\"$device_id\"}[5m])) by (device_id, instance)",
+          "legendFormat": "[{{ instance }}] GPU{{device_id}} Kernel Launches/s",
           "range": true,
           "refId": "A"
         }
@@ -1784,8 +1784,8 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "(1 - avg_over_time(gpu_agent:sli_gpu_availability[1h])) / (1 - 0.999) or vector(0)",
-          "legendFormat": "1h Burn Rate",
+          "expr": "(1 - avg_over_time(gpu_agent:sli_gpu_availability{instance=~\"$instance\",device_id=~\"$device_id\"}[1h])) / (1 - 0.999) or vector(0)",
+          "legendFormat": "🔥 [{{ instance }}] 1h Burn Rate",
           "range": true,
           "refId": "A"
         }
@@ -1857,8 +1857,8 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "(1 - avg_over_time(gpu_agent:sli_gpu_availability[6h])) / (1 - 0.999) or vector(0)",
-          "legendFormat": "6h Burn Rate",
+          "expr": "(1 - avg_over_time(gpu_agent:sli_gpu_availability{instance=~\"$instance\",device_id=~\"$device_id\"}[6h])) / (1 - 0.999) or vector(0)",
+          "legendFormat": "🔥 [{{ instance }}] 6h Burn Rate",
           "range": true,
           "refId": "A"
         }
@@ -1930,8 +1930,8 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "clamp_min(100 * (1 - ((1 - avg_over_time(gpu_agent:sli_gpu_availability[24h])) / (1 - 0.999)) * (24/720)), 0)",
-          "legendFormat": "Budget Remaining",
+          "expr": "clamp_min(100 * (1 - ((1 - avg_over_time(gpu_agent:sli_gpu_availability{instance=~\"$instance\",device_id=~\"$device_id\"}[24h])) / (1 - 0.999)) * (24/720)), 0)",
+          "legendFormat": "[{{ instance }}] Budget Remaining",
           "range": true,
           "refId": "A"
         }
@@ -2054,8 +2054,8 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "(1 - avg_over_time(gpu_agent:sli_gpu_availability[1h])) / (1 - 0.999) or vector(0)",
-          "legendFormat": "1h Burn Rate",
+          "expr": "(1 - avg_over_time(gpu_agent:sli_gpu_availability{instance=~\"$instance\",device_id=~\"$device_id\"}[1h])) / (1 - 0.999) or vector(0)",
+          "legendFormat": "🔥 [{{ instance }}] 1h Burn Rate",
           "range": true,
           "refId": "A"
         },
@@ -2065,8 +2065,8 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "(1 - avg_over_time(gpu_agent:sli_gpu_availability[6h])) / (1 - 0.999) or vector(0)",
-          "legendFormat": "6h Burn Rate",
+          "expr": "(1 - avg_over_time(gpu_agent:sli_gpu_availability{instance=~\"$instance\",device_id=~\"$device_id\"}[6h])) / (1 - 0.999) or vector(0)",
+          "legendFormat": "🔥 [{{ instance }}] 6h Burn Rate",
           "range": true,
           "refId": "B"
         }
@@ -2081,7 +2081,42 @@
   "style": "dark",
   "tags": ["gpu-monitoring", "slo", "sli", "reliability"],
   "templating": {
-    "list": []
+    "list": [
+      {
+        "current": { "selected": false, "text": "All", "value": "$__all" },
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "definition": "label_values(loxilb_agent_gpu_utilization_percent, instance)",
+        "hide": 0,
+        "includeAll": true,
+        "label": "Instance",
+        "multi": true,
+        "name": "instance",
+        "options": [],
+        "query": { "query": "label_values(loxilb_agent_gpu_utilization_percent, instance)" },
+        "refresh": 2,
+        "regex": "",
+        "skipUrlSync": false,
+        "sort": 1,
+        "type": "query"
+      },
+      {
+        "current": { "selected": false, "text": "All", "value": "$__all" },
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "definition": "label_values(loxilb_agent_gpu_utilization_percent{instance=~\"$instance\"}, device_id)",
+        "hide": 0,
+        "includeAll": true,
+        "label": "GPU Device",
+        "multi": true,
+        "name": "device_id",
+        "options": [],
+        "query": { "query": "label_values(loxilb_agent_gpu_utilization_percent{instance=~\"$instance\"}, device_id)" },
+        "refresh": 2,
+        "regex": "",
+        "skipUrlSync": false,
+        "sort": 1,
+        "type": "query"
+      }
+    ]
   },
   "time": {
     "from": "now-24h",

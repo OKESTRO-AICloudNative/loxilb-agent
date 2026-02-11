@@ -70,7 +70,7 @@
       "targets": [
         {
           "expr": "count(loxilb_agent_process_gpu_memory_bytes > 0)",
-          "legendFormat": "Active Processes",
+          "legendFormat": "[{{ instance }}] Active Processes",
           "refId": "A"
         }
       ],
@@ -108,7 +108,7 @@
       "targets": [
         {
           "expr": "sum(loxilb_agent_process_gpu_memory_bytes)",
-          "legendFormat": "Total Memory",
+          "legendFormat": "[{{ instance }}] Total Memory",
           "refId": "A"
         }
       ],
@@ -144,7 +144,7 @@
       "targets": [
         {
           "expr": "sum(loxilb_agent_ebpf_kernel_launches)",
-          "legendFormat": "Kernel Launches",
+          "legendFormat": "[{{ instance }}] Kernel Launches",
           "refId": "A"
         }
       ],
@@ -183,7 +183,7 @@
       "targets": [
         {
           "expr": "loxilb_agent_device_monitoring_enabled",
-          "legendFormat": "Status",
+          "legendFormat": "[{{ instance }}] Status",
           "refId": "A"
         }
       ],
@@ -238,7 +238,7 @@
       "targets": [
         {
           "expr": "topk(10, loxilb_agent_process_gpu_memory_bytes)",
-          "legendFormat": "PID {{ pid }} ({{ pod_name }}/{{ namespace }})",
+          "legendFormat": "[{{ instance }}] GPU{{ device_id }} - PID{{ pid }} {{ pod_name }}",
           "refId": "A"
         }
       ],
@@ -285,7 +285,7 @@
       "targets": [
         {
           "expr": "sum by (namespace) (loxilb_agent_process_gpu_memory_bytes)",
-          "legendFormat": "{{ namespace }}",
+          "legendFormat": "[{{ instance }}] {{ namespace }}",
           "refId": "A"
         }
       ],
@@ -340,7 +340,7 @@
       "targets": [
         {
           "expr": "topk(10, loxilb_agent_ebpf_kernel_launches)",
-          "legendFormat": "PID {{ pid }} - Device {{ device_id }}",
+          "legendFormat": "[{{ instance }}] GPU{{ device_id }} - PID{{ pid }}",
           "refId": "A"
         }
       ],
@@ -386,22 +386,590 @@
       },
       "targets": [
         {
-          "expr": "histogram_quantile(0.95, rate(loxilb_agent_kernel_execution_time_seconds_bucket[5m]))",
-          "legendFormat": "p95 {{ kernel_name }}",
+          "expr": "rate(loxilb_agent_cuda_sync_duration_total_ns{instance=~\"$instance\",device_id=~\"$device_id\"}[5m]) / rate(loxilb_agent_cuda_sync_count{instance=~\"$instance\",device_id=~\"$device_id\"}[5m]) / 1e9",
+          "legendFormat": "[{{ instance }}] Avg Sync - PID{{ pid }}",
           "refId": "A"
-        },
-        {
-          "expr": "histogram_quantile(0.50, rate(loxilb_agent_kernel_execution_time_seconds_bucket[5m]))",
-          "legendFormat": "p50 {{ kernel_name }}",
-          "refId": "B"
         }
       ],
-      "title": "Kernel Execution Time",
+      "title": "Avg CUDA Sync Latency (proxy for kernel time)",
       "type": "timeseries"
     },
     {
       "collapsed": false,
       "gridPos": { "h": 1, "w": 24, "x": 0, "y": 27 },
+      "id": 350,
+      "panels": [],
+      "title": "🔄 CUDA Operations & Synchronization",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "CUDA synchronization operations per process",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": { "legend": false, "tooltip": false, "viz": false },
+            "insertNulls": false,
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": { "type": "linear" },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": { "group": "A", "mode": "none" },
+            "thresholdsStyle": { "mode": "off" }
+          },
+          "mappings": [],
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }] },
+          "unit": "short"
+        }
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 28 },
+      "id": 13,
+      "options": {
+        "legend": { "calcs": ["mean", "last"], "displayMode": "table", "placement": "bottom", "showLegend": true },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "expr": "topk(10, loxilb_agent_cuda_syncs)",
+          "legendFormat": "[{{ instance }}] GPU{{ device_id }} - PID{{ pid }}",
+          "refId": "A"
+        }
+      ],
+      "title": "CUDA Synchronization Operations",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Memory copy operations (cudaMemcpy) per process",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": { "legend": false, "tooltip": false, "viz": false },
+            "insertNulls": false,
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": { "type": "linear" },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": { "group": "A", "mode": "none" },
+            "thresholdsStyle": { "mode": "off" }
+          },
+          "mappings": [],
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }] },
+          "unit": "bytes"
+        }
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 28 },
+      "id": 14,
+      "options": {
+        "legend": { "calcs": ["mean", "last", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "expr": "topk(10, loxilb_agent_cuda_memcpy_bytes)",
+          "legendFormat": "[{{ instance }}] GPU{{ device_id }} - PID{{ pid }}",
+          "refId": "A"
+        }
+      ],
+      "title": "Memory Copy Operations (cudaMemcpy)",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 36 },
+      "id": 360,
+      "panels": [],
+      "title": "📈 Resource Activity Rates",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Rate of kernel launches per second per process",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 20,
+            "gradientMode": "opacity",
+            "hideFrom": { "legend": false, "tooltip": false, "viz": false },
+            "insertNulls": false,
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": { "type": "linear" },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": { "group": "A", "mode": "none" },
+            "thresholdsStyle": { "mode": "off" }
+          },
+          "mappings": [],
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }] },
+          "unit": "ops"
+        }
+      },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 37 },
+      "id": 15,
+      "options": {
+        "legend": { "calcs": ["mean", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "expr": "topk(5, rate(loxilb_agent_ebpf_kernel_launches[1m]))",
+          "legendFormat": "[{{ instance }}] GPU{{ device_id }} - PID{{ pid }}",
+          "refId": "A"
+        }
+      ],
+      "title": "Kernel Launch Rate",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Rate of memory allocation changes per process",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 20,
+            "gradientMode": "opacity",
+            "hideFrom": { "legend": false, "tooltip": false, "viz": false },
+            "insertNulls": false,
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": { "type": "linear" },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": { "group": "A", "mode": "none" },
+            "thresholdsStyle": { "mode": "off" }
+          },
+          "mappings": [],
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }] },
+          "unit": "Bps"
+        }
+      },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 37 },
+      "id": 16,
+      "options": {
+        "legend": { "calcs": ["mean", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "expr": "topk(5, rate(loxilb_agent_process_gpu_memory_bytes[1m]))",
+          "legendFormat": "[{{ instance }}] GPU{{ device_id }} - PID{{ pid }}",
+          "refId": "A"
+        }
+      ],
+      "title": "Memory Allocation Rate",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Rate of CUDA synchronization operations per second",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 20,
+            "gradientMode": "opacity",
+            "hideFrom": { "legend": false, "tooltip": false, "viz": false },
+            "insertNulls": false,
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": { "type": "linear" },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": { "group": "A", "mode": "none" },
+            "thresholdsStyle": { "mode": "off" }
+          },
+          "mappings": [],
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }] },
+          "unit": "ops"
+        }
+      },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 37 },
+      "id": 17,
+      "options": {
+        "legend": { "calcs": ["mean", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "expr": "topk(5, rate(loxilb_agent_cuda_syncs[1m]))",
+          "legendFormat": "[{{ instance }}] GPU{{ device_id }} - PID{{ pid }}",
+          "refId": "A"
+        }
+      ],
+      "title": "CUDA Sync Rate",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 45 },
+      "id": 370,
+      "panels": [],
+      "title": "🎯 Resource Efficiency Metrics",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Memory allocated per kernel launch (efficiency indicator)",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "custom": {
+            "align": "auto",
+            "cellOptions": { "type": "color-background" },
+            "inspect": false
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 1000000000 },
+              { "color": "red", "value": 5000000000 }
+            ]
+          },
+          "unit": "bytes"
+        }
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 46 },
+      "id": 18,
+      "options": {
+        "cellHeight": "sm",
+        "footer": { "countRows": false, "fields": "", "reducer": ["sum"], "show": false },
+        "showHeader": true,
+        "sortBy": [{ "desc": true, "displayName": "Memory per Kernel" }]
+      },
+      "targets": [
+        {
+          "expr": "loxilb_agent_process_gpu_memory_bytes{instance=~\"$instance\",device_id=~\"$device_id\",namespace=~\"$namespace\"}",
+          "format": "table",
+          "instant": true,
+          "refId": "A"
+        },
+        {
+          "expr": "loxilb_agent_ebpf_kernel_launches{instance=~\"$instance\",device_id=~\"$device_id\",namespace=~\"$namespace\"}",
+          "format": "table",
+          "instant": true,
+          "refId": "B"
+        }
+      ],
+      "title": "Memory Efficiency (MB per Kernel)",
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "instance": true,
+              "job": true,
+              "datacenter": true,
+              "region": true
+            },
+            "indexByName": {
+              "pid": 0,
+              "pod_name": 1,
+              "namespace": 2,
+              "device_id": 3,
+              "Value #A": 4,
+              "Value #B": 5
+            },
+            "renameByName": {
+              "Value #A": "GPU Memory (bytes)",
+              "Value #B": "Kernel Launches",
+              "device_id": "GPU",
+              "namespace": "Namespace",
+              "pid": "PID",
+              "pod_name": "Pod"
+            }
+          }
+        },
+        {
+          "id": "calculateField",
+          "options": {
+            "alias": "Memory per Kernel",
+            "binary": {
+              "left": "GPU Memory (bytes)",
+              "operator": "/",
+              "reducer": "sum",
+              "right": "Kernel Launches"
+            },
+            "mode": "binary",
+            "reduce": {
+              "reducer": "sum"
+            },
+            "replaceFields": false
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "GPU Memory (bytes)": true,
+              "Kernel Launches": true
+            },
+            "indexByName": {
+              "PID": 0,
+              "Pod": 1,
+              "Namespace": 2,
+              "GPU": 3,
+              "Memory per Kernel": 4
+            }
+          }
+        }
+      ],
+      "type": "table"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Sync operations per kernel launch ratio",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "custom": {
+            "align": "auto",
+            "cellOptions": { "type": "color-background" },
+            "inspect": false
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 100 },
+              { "color": "red", "value": 1000 }
+            ]
+          },
+          "unit": "short"
+        }
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 46 },
+      "id": 19,
+      "options": {
+        "cellHeight": "sm",
+        "footer": { "countRows": false, "fields": "", "reducer": ["sum"], "show": false },
+        "showHeader": true,
+        "sortBy": [{ "desc": true, "displayName": "Sync Ratio" }]
+      },
+      "targets": [
+        {
+          "expr": "loxilb_agent_cuda_syncs{instance=~\"$instance\",device_id=~\"$device_id\"}",
+          "format": "table",
+          "instant": true,
+          "refId": "A"
+        },
+        {
+          "expr": "loxilb_agent_ebpf_kernel_launches{instance=~\"$instance\",device_id=~\"$device_id\"}",
+          "format": "table",
+          "instant": true,
+          "refId": "B"
+        }
+      ],
+      "title": "Sync Efficiency (Syncs per Kernel)",
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "instance": true,
+              "job": true,
+              "datacenter": true,
+              "region": true,
+              "namespace": true,
+              "pod_name": true
+            },
+            "indexByName": {
+              "pid": 0,
+              "device_id": 1,
+              "Value #A": 2,
+              "Value #B": 3
+            },
+            "renameByName": {
+              "Value #A": "CUDA Syncs",
+              "Value #B": "Kernel Launches",
+              "device_id": "GPU",
+              "pid": "PID"
+            }
+          }
+        },
+        {
+          "id": "calculateField",
+          "options": {
+            "alias": "Sync Ratio",
+            "binary": {
+              "left": "CUDA Syncs",
+              "operator": "/",
+              "reducer": "sum",
+              "right": "Kernel Launches"
+            },
+            "mode": "binary",
+            "reduce": {
+              "reducer": "sum"
+            },
+            "replaceFields": false
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "CUDA Syncs": true,
+              "Kernel Launches": true
+            },
+            "indexByName": {
+              "PID": 0,
+              "GPU": 1,
+              "Sync Ratio": 2
+            }
+          }
+        }
+      ],
+      "type": "table"
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 54 },
+      "id": 380,
+      "panels": [],
+      "title": "🔥 Top Resource Consumers",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Heatmap of top memory-consuming processes over time",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "hideFrom": { "legend": false, "tooltip": false, "viz": false },
+            "scaleDistribution": { "type": "linear" }
+          }
+        }
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 55 },
+      "id": 20,
+      "options": {
+        "calculate": false,
+        "cellGap": 2,
+        "cellValues": {},
+        "color": { "exponent": 0.5, "fill": "dark-orange", "mode": "scheme", "reverse": false, "scale": "exponential", "scheme": "Oranges", "steps": 128 },
+        "exemplars": { "color": "rgba(255,0,255,0.7)" },
+        "filterValues": { "le": 1e-9 },
+        "legend": { "show": true },
+        "rowsFrame": { "layout": "auto" },
+        "tooltip": { "show": true, "yHistogram": false },
+        "yAxis": { "axisPlacement": "left", "reverse": false }
+      },
+      "targets": [
+        {
+          "expr": "topk(10, loxilb_agent_process_gpu_memory_bytes)",
+          "format": "time_series",
+          "legendFormat": "[{{ instance }}] GPU{{ device_id }} - PID{{ pid }}",
+          "refId": "A"
+        }
+      ],
+      "title": "Memory Usage Heatmap (Top 10)",
+      "type": "heatmap"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Bar gauge of current resource usage rankings",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "mappings": [],
+          "max": 100,
+          "min": 0,
+          "thresholds": {
+            "mode": "percentage",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 50 },
+              { "color": "orange", "value": 75 },
+              { "color": "red", "value": 90 }
+            ]
+          },
+          "unit": "percent"
+        }
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 55 },
+      "id": 21,
+      "options": {
+        "displayMode": "gradient",
+        "minVizHeight": 10,
+        "minVizWidth": 0,
+        "orientation": "horizontal",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "showUnfilled": true,
+        "valueMode": "color"
+      },
+      "targets": [
+        {
+          "expr": "topk(10, (loxilb_agent_process_gpu_memory_bytes / ignoring(pid) group_left sum(loxilb_agent_process_gpu_memory_bytes)) * 100)",
+          "legendFormat": "[{{ instance }}] GPU{{ device_id }} - PID{{ pid }} {{ pod_name }}",
+          "refId": "A"
+        }
+      ],
+      "title": "Memory Share % (Top 10)",
+      "type": "bargauge"
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 63 },
       "id": 400,
       "panels": [],
       "title": "📋 Process Details Table",
@@ -437,7 +1005,7 @@
           }
         ]
       },
-      "gridPos": { "h": 10, "w": 24, "x": 0, "y": 28 },
+      "gridPos": { "h": 10, "w": 24, "x": 0, "y": 64 },
       "id": 9,
       "options": {
         "cellHeight": "sm",
@@ -447,13 +1015,13 @@
       },
       "targets": [
         {
-          "expr": "loxilb_agent_process_gpu_memory_bytes",
+          "expr": "loxilb_agent_process_gpu_memory_bytes{instance=~\"$instance\",device_id=~\"$device_id\",namespace=~\"$namespace\"}",
           "format": "table",
           "instant": true,
           "refId": "A"
         },
         {
-          "expr": "loxilb_agent_ebpf_kernel_launches",
+          "expr": "loxilb_agent_ebpf_kernel_launches{instance=~\"$instance\",device_id=~\"$device_id\"}",
           "format": "table",
           "instant": true,
           "refId": "B"
@@ -465,7 +1033,22 @@
         {
           "id": "organize",
           "options": {
-            "excludeByName": { "Time": true, "__name__": true, "instance": true },
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "instance": true,
+              "job": true,
+              "datacenter": true,
+              "region": true
+            },
+            "indexByName": {
+              "pid": 0,
+              "pod_name": 1,
+              "namespace": 2,
+              "device_id": 3,
+              "Value #A": 4,
+              "Value #B": 5
+            },
             "renameByName": {
               "Value #A": "GPU Memory",
               "Value #B": "Kernel Launches",
@@ -481,7 +1064,7 @@
     },
     {
       "collapsed": false,
-      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 38 },
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 74 },
       "id": 500,
       "panels": [],
       "title": "🔄 Per-GPU Process Distribution",
@@ -497,7 +1080,7 @@
           "mappings": []
         }
       },
-      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 39 },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 75 },
       "id": 10,
       "options": {
         "displayLabels": ["name", "value"],
@@ -509,7 +1092,7 @@
       "targets": [
         {
           "expr": "count by (device_id) (loxilb_agent_process_gpu_memory_bytes > 0)",
-          "legendFormat": "GPU {{ device_id }}",
+          "legendFormat": "[{{ instance }}] GPU{{ device_id }}",
           "refId": "A"
         }
       ],
@@ -527,7 +1110,7 @@
           "unit": "bytes"
         }
       },
-      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 39 },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 75 },
       "id": 11,
       "options": {
         "displayLabels": ["name", "percent"],
@@ -539,7 +1122,7 @@
       "targets": [
         {
           "expr": "sum by (device_id) (loxilb_agent_process_gpu_memory_bytes)",
-          "legendFormat": "GPU {{ device_id }}",
+          "legendFormat": "[{{ instance }}] GPU{{ device_id }}",
           "refId": "A"
         }
       ],
@@ -556,7 +1139,7 @@
           "mappings": []
         }
       },
-      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 39 },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 75 },
       "id": 12,
       "options": {
         "displayLabels": ["name", "percent"],
@@ -568,7 +1151,7 @@
       "targets": [
         {
           "expr": "sum by (device_id) (loxilb_agent_ebpf_kernel_launches)",
-          "legendFormat": "GPU {{ device_id }}",
+          "legendFormat": "[{{ instance }}] GPU{{ device_id }}",
           "refId": "A"
         }
       ],
@@ -585,14 +1168,14 @@
       {
         "current": { "selected": false, "text": "All", "value": "$__all" },
         "datasource": { "type": "prometheus", "uid": "prometheus" },
-        "definition": "label_values(loxilb_agent_process_gpu_memory_bytes, namespace)",
+        "definition": "label_values(loxilb_agent_process_gpu_memory_bytes, instance)",
         "hide": 0,
         "includeAll": true,
-        "label": "Namespace",
+        "label": "Instance",
         "multi": true,
-        "name": "namespace",
+        "name": "instance",
         "options": [],
-        "query": { "query": "label_values(loxilb_agent_process_gpu_memory_bytes, namespace)" },
+        "query": { "query": "label_values(loxilb_agent_process_gpu_memory_bytes, instance)" },
         "refresh": 2,
         "regex": "",
         "skipUrlSync": false,
@@ -602,14 +1185,31 @@
       {
         "current": { "selected": false, "text": "All", "value": "$__all" },
         "datasource": { "type": "prometheus", "uid": "prometheus" },
-        "definition": "label_values(loxilb_agent_process_gpu_memory_bytes{namespace=~\"$namespace\"}, device_id)",
+        "definition": "label_values(loxilb_agent_process_gpu_memory_bytes{instance=~\"$instance\"}, device_id)",
         "hide": 0,
         "includeAll": true,
         "label": "GPU Device",
         "multi": true,
         "name": "device_id",
         "options": [],
-        "query": { "query": "label_values(loxilb_agent_process_gpu_memory_bytes{namespace=~\"$namespace\"}, device_id)" },
+        "query": { "query": "label_values(loxilb_agent_process_gpu_memory_bytes{instance=~\"$instance\"}, device_id)" },
+        "refresh": 2,
+        "regex": "",
+        "skipUrlSync": false,
+        "sort": 1,
+        "type": "query"
+      },
+      {
+        "current": { "selected": false, "text": "All", "value": "$__all" },
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "definition": "label_values(loxilb_agent_process_gpu_memory_bytes{instance=~\"$instance\",device_id=~\"$device_id\"}, namespace)",
+        "hide": 0,
+        "includeAll": true,
+        "label": "Namespace",
+        "multi": true,
+        "name": "namespace",
+        "options": [],
+        "query": { "query": "label_values(loxilb_agent_process_gpu_memory_bytes{instance=~\"$instance\",device_id=~\"$device_id\"}, namespace)" },
         "refresh": 2,
         "regex": "",
         "skipUrlSync": false,

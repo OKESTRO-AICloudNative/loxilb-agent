@@ -198,6 +198,7 @@ type NVMLMonitor interface {
 	Stop() error
 	GetDeviceStats() map[int]*GPUMetrics
 	GetDeviceCount() int
+	GetProcessMetrics() map[uint32]*ProcessMetrics // Per-process GPU memory from NVML
 }
 
 // PrometheusExporter interface for metrics export
@@ -253,6 +254,10 @@ func (m *mockNVMLMonitor) Stop() error {
 
 func (m *mockNVMLMonitor) GetDeviceStats() map[int]*GPUMetrics {
 	return make(map[int]*GPUMetrics)
+}
+
+func (m *mockNVMLMonitor) GetProcessMetrics() map[uint32]*ProcessMetrics {
+	return make(map[uint32]*ProcessMetrics)
 }
 
 func (m *mockNVMLMonitor) GetDeviceCount() int {

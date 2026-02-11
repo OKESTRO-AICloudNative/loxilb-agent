@@ -100,7 +100,7 @@
         {
           "datasource": { "type": "prometheus", "uid": "prometheus" },
           "expr": "gpu_agent:sli_gpu_availability * 100",
-          "legendFormat": "GPU Availability",
+          "legendFormat": "[{{ instance }}] GPU Availability",
           "refId": "A"
         }
       ],
@@ -132,9 +132,9 @@
         "tooltip": { "mode": "single", "sort": "none" }
       },
       "targets": [
-        { "expr": "gpu_agent:gpus_healthy:count or vector(0)", "legendFormat": "Healthy", "refId": "A" },
-        { "expr": "gpu_agent:gpus_degraded:count or vector(0)", "legendFormat": "Degraded", "refId": "B" },
-        { "expr": "gpu_agent:gpus_critical:count or vector(0)", "legendFormat": "Critical", "refId": "C" }
+        { "expr": "gpu_agent:gpus_healthy:count or vector(0)", "legendFormat": "✅ [{{ instance }}] Healthy", "refId": "A" },
+        { "expr": "gpu_agent:gpus_degraded:count or vector(0)", "legendFormat": "⚠️ [{{ instance }}] Degraded", "refId": "B" },
+        { "expr": "gpu_agent:gpus_critical:count or vector(0)", "legendFormat": "🚨 [{{ instance }}] Critical", "refId": "C" }
       ],
       "title": "GPU Health Distribution",
       "type": "piechart"
@@ -170,7 +170,7 @@
       "targets": [
         {
           "expr": "(1 - gpu_agent:sli_memory_availability) * 100",
-          "legendFormat": "Memory Usage",
+          "legendFormat": "[{{ instance }}] Memory Usage",
           "refId": "A"
         }
       ],
@@ -208,7 +208,7 @@
       "targets": [
         {
           "expr": "gpu_agent:temperature_celsius:max",
-          "legendFormat": "Max Temp",
+          "legendFormat": "🌡️ [{{ instance }}] Max Temp",
           "refId": "A"
         }
       ],
@@ -246,7 +246,7 @@
       "targets": [
         {
           "expr": "gpu_agent:power_usage_watts:sum",
-          "legendFormat": "Total Power",
+          "legendFormat": "⚡ [{{ instance }}] Total Power",
           "refId": "A"
         }
       ],
@@ -285,7 +285,7 @@
       "targets": [
         {
           "expr": "count(loxilb_agent_gpu_throttling > 0) or vector(0)",
-          "legendFormat": "Throttling",
+          "legendFormat": "🔥 [{{ instance }}] Throttling",
           "refId": "A"
         }
       ],
@@ -446,6 +446,10 @@
               "instance 2": true,
               "instance 3": true,
               "instance 4": true,
+              "exported_instance 1": true,
+              "exported_instance 2": true,
+              "exported_instance 3": true,
+              "exported_instance 4": true,
               "__name__": true,
               "__name__ 1": true,
               "__name__ 2": true,
@@ -454,30 +458,40 @@
               "datacenter 1": true,
               "datacenter 2": true,
               "datacenter 3": true,
+              "datacenter 4": true,
+              "device_id 1": true,
+              "device_id 2": true,
+              "device_id 3": true,
+              "device_id 4": true,
               "device_name 1": true,
               "device_name 2": true,
               "device_name 3": true,
+              "device_name 4": true,
               "job 1": true,
               "job 2": true,
               "job 3": true,
+              "job 4": true,
               "recommendation 1": true,
               "recommendation 2": true,
               "recommendation 3": true,
+              "recommendation 4": true,
               "region 1": true,
               "region 2": true,
-              "region 3": true
+              "region 3": true,
+              "region 4": true
             },
             "indexByName": {
-              "datacenter": 0,
-              "device_id": 1,
-              "device_name": 2,
-              "job": 3,
-              "recommendation": 4,
-              "region": 5,
-              "Value #A": 6,
-              "Value #B": 7,
-              "Value #C": 8,
-              "Value #D": 9
+              "exported_instance": 0,
+              "datacenter": 1,
+              "device_id": 2,
+              "device_name": 3,
+              "job": 4,
+              "recommendation": 5,
+              "region": 6,
+              "Value #A": 7,
+              "Value #B": 8,
+              "Value #C": 9,
+              "Value #D": 10
             },
             "renameByName": {
               "Value #A": "Health Score",
@@ -486,7 +500,8 @@
               "Value #D": "Memory %",
               "device_id": "GPU ID",
               "device_name": "Device",
-              "recommendation": "Recommendation"
+              "recommendation": "Recommendation",
+              "exported_instance": "Instance"
             }
           }
         }
@@ -543,7 +558,7 @@
       "targets": [
         {
           "expr": "loxilb_agent_gpu_utilization_percent",
-          "legendFormat": "GPU {{ device_id }} - {{ device_name }}",
+          "legendFormat": "[{{ instance }}] GPU{{ device_id }} - {{ device_name }}",
           "refId": "A"
         }
       ],
@@ -599,7 +614,7 @@
       "targets": [
         {
           "expr": "(loxilb_agent_gpu_memory_used_bytes / loxilb_agent_gpu_memory_total_bytes) * 100",
-          "legendFormat": "GPU {{ device_id }} - {{ device_name }}",
+          "legendFormat": "[{{ instance }}] GPU{{ device_id }} - {{ device_name }}",
           "refId": "A"
         }
       ],
@@ -661,7 +676,7 @@
       "targets": [
         {
           "expr": "loxilb_agent_gpu_temperature_celsius",
-          "legendFormat": "GPU {{ device_id }} - {{ device_name }}",
+          "legendFormat": "🌡️ [{{ instance }}] GPU{{ device_id }} - {{ device_name }}",
           "refId": "A"
         }
       ],
@@ -763,7 +778,7 @@
       "targets": [
         {
           "expr": "loxilb_agent_gpu_clock_sm_mhz",
-          "legendFormat": "GPU {{ device_id }} SM Clock",
+          "legendFormat": "[{{ instance }}] GPU{{ device_id }} SM Clock",
           "refId": "A"
         }
       ],
@@ -810,7 +825,7 @@
       "targets": [
         {
           "expr": "loxilb_agent_gpu_clock_memory_mhz",
-          "legendFormat": "GPU {{ device_id }} Memory Clock",
+          "legendFormat": "[{{ instance }}] GPU{{ device_id }} Memory Clock",
           "refId": "A"
         }
       ],
@@ -871,12 +886,12 @@
       "targets": [
         {
           "expr": "histogram_quantile(0.95, rate(loxilb_agent_collection_duration_seconds_bucket[5m]))",
-          "legendFormat": "p95 {{ collector }}",
+          "legendFormat": "[{{ instance }}] p95 {{ collector }}",
           "refId": "A"
         },
         {
           "expr": "histogram_quantile(0.50, rate(loxilb_agent_collection_duration_seconds_bucket[5m]))",
-          "legendFormat": "p50 {{ collector }}",
+          "legendFormat": "[{{ instance }}] p50 {{ collector }}",
           "refId": "B"
         }
       ],
@@ -923,7 +938,7 @@
       "targets": [
         {
           "expr": "rate(loxilb_agent_collection_errors_total[5m])",
-          "legendFormat": "{{ collector }}",
+          "legendFormat": "❌ [{{ instance }}] {{ collector }}",
           "refId": "A"
         }
       ],

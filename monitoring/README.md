@@ -37,7 +37,7 @@ sudo ./loxilb-agent --prometheus-addr :9090
 | Service | URL | Credentials |
 |---------|-----|-------------|
 | **Grafana** | http://localhost:3000 | admin / admin |
-| **Prometheus** | http://localhost:9091 | - |
+| **Prometheus** | http://localhost:9090 | - |
 | **Alertmanager** | http://localhost:9093 | - |
 
 ## Architecture
@@ -59,7 +59,7 @@ sudo ./loxilb-agent --prometheus-addr :9090
                     │                                       │
                     │  ┌─────────────┐  ┌───────────────┐   │
                     │  │ Prometheus  │  │  Alertmanager │   │
-                    │  │   :9091     │──│     :9093     │   │
+                    │  │   :9090     │──│     :9093     │   │
                     │  └──────┬──────┘  └───────────────┘   │
                     │         │                             │
                     │  ┌──────▼──────┐                      │
@@ -71,7 +71,11 @@ sudo ./loxilb-agent --prometheus-addr :9090
 
 ## Dashboards
 
-The monitoring stack includes 5 production-ready dashboards for different operational scenarios:
+The monitoring stack includes **8 production-ready dashboards** (132 panels total) for comprehensive AI infrastructure monitoring.
+
+**Complete Documentation**: See [Operator Guides Index](../docs/GRAFANA_OPERATOR/OPERATOR_GUIDES_INDEX.md) for detailed dashboard usage guides.
+
+### Core GPU Monitoring Dashboards
 
 ### 1. GPU Fleet Overview (`gpu-overview.json`)
 **Use case**: Daily operations, NOC monitoring, executive visibility
@@ -82,6 +86,8 @@ The monitoring stack includes 5 production-ready dashboards for different operat
 - Agent health and collection metrics
 - Real-time GPU state visualization
 
+**📖 [Operator Guide](../docs/GRAFANA_OPERATOR/OPERATOR_GUIDE_GPU_Overview.md)**
+
 ### 2. GPU Process Metrics (`gpu-processes.json`)
 **Use case**: Application debugging, resource attribution, multi-tenant accounting
 
@@ -90,6 +96,8 @@ The monitoring stack includes 5 production-ready dashboards for different operat
 - Namespace-level GPU usage (Kubernetes workload attribution)
 - eBPF device monitoring status
 - Process-to-GPU correlation analysis
+
+**📖 [Operator Guide](../docs/GRAFANA_OPERATOR/OPERATOR_GUIDE_GPU_Processes.md)**
 
 ### 3. GPU Troubleshooting (`gpu-troubleshooting.json`)
 **Use case**: Root cause analysis, incident response, performance debugging
@@ -101,6 +109,8 @@ The monitoring stack includes 5 production-ready dashboards for different operat
 - **Process Trace View**: Per-process GPU activity timeline for debugging
 - **Error Correlation**: ECC errors, collection failures, and throttling events
 
+**📖 [Operator Guide](../docs/GRAFANA_OPERATOR/OPERATOR_GUIDE_GPU_Troubleshooting.md)**
+
 ### 4. GPU Capacity Planning (`gpu-capacity-planning.json`)
 **Use case**: Cost optimization, procurement planning, resource allocation
 
@@ -110,6 +120,8 @@ The monitoring stack includes 5 production-ready dashboards for different operat
 - **Fleet Utilization Heatmap**: Visual GPU efficiency across all devices
 - **Power Consumption Tracking**: Total fleet power usage for cost estimation
 - **Growth Planning Metrics**: Trend analysis for procurement decisions
+
+**📖 [Operator Guide](../docs/GRAFANA_OPERATOR/OPERATOR_GUIDE_GPU_Capacity_Planning.md)**
 
 ### 5. GPU SLO/SLI Dashboard (`gpu-slo.json`)
 **Use case**: SRE operations, SLA compliance, reliability engineering
@@ -121,6 +133,44 @@ The monitoring stack includes 5 production-ready dashboards for different operat
 - **Per-GPU SLI Breakdown**: Detailed health status table per device
 - **SLO Compliance Reports**: Hourly breakdown of time in each health state
 - **Latency SLIs**: Agent collection P95/P99 for data freshness monitoring
+
+**📖 [Operator Guide](../docs/GRAFANA_OPERATOR/OPERATOR_GUIDE_GPU_SLO.md)**
+
+### AI Framework Monitoring Dashboards
+
+### 6. CUDA Runtime Monitoring (`cuda-monitoring.json`)
+**Use case**: Native CUDA application monitoring, memory leak detection
+
+- CUDA API call tracking (cudaMalloc, cudaFree, cudaMemcpy)
+- Per-process memory allocation and leak detection
+- Memory transfer bandwidth (H2D, D2H, D2D)
+- Kernel launch rates and synchronization metrics
+- Process-level CUDA resource attribution
+
+**📖 [Operator Guide](../docs/GRAFANA_OPERATOR/OPERATOR_GUIDE_CUDA_Monitoring.md)**
+
+### 7. vLLM Inference Monitoring (`vllm-inference.json`)
+**Use case**: vLLM production operations, inference SLO tracking
+
+- **Complete inference pipeline**: Schedule → Prefill → Decode → Forward → Sample
+- **SLO compliance tracking**: TTFT P95 < 500ms, ITL P95 < 50ms
+- Request queue management (running/waiting/preempted)
+- Latency percentiles (P50/P95/P99) for all stages
+- KV cache utilization and resource monitoring
+- Error tracking and throughput analysis
+
+**📖 [Operator Guide](../docs/GRAFANA_OPERATOR/OPERATOR_GUIDE_vLLM_Inference.md)**
+
+### 8. vLLM Marker Monitoring (`vllm-markers.json`)
+**Use case**: vLLM request lifecycle debugging, phase-level analysis
+
+- Marker-based request lifecycle tracking
+- Prefill/decode phase duration analysis
+- Per-request trace visualization
+- Event correlation and timing analysis
+- Marker function call rates
+
+**📖 [Operator Guide](../docs/GRAFANA_OPERATOR/OPERATOR_GUIDE_vLLM_Markers.md)**
 
 ## Operational Scenarios
 
@@ -242,18 +292,34 @@ Pre-computed metrics for dashboard performance:
 | `gpu_agent:power_usage_watts:sum` | Total power consumption |
 | `gpu_agent:sli_gpu_availability` | SLO: GPU availability |
 
+## Documentation
+
+### Complete Documentation Structure
+
+For comprehensive implementation details and developer guides:
+
+- **[Operator Guides Index](../docs/GRAFANA_OPERATOR/OPERATOR_GUIDES_INDEX.md)** - Complete dashboard documentation
+- **[Monitoring Developer Reference](../docs/GRAFANA_OPERATOR/MONITORING_DEVELOPER_REFERENCE.md)** - How to add new metrics
+- **[Common Probe Guide](../docs/COMMON_PROBE/)** - Network monitoring implementation
+- **[CUDA Probe Guide](../docs/CUDA_PROBE/)** - CUDA Runtime API monitoring
+- **[vLLM Probe Guide](../docs/VLLM_PROBE/)** - vLLM inference monitoring
+- **[Metrics Reference](../docs/METRIC/METRICS_REFERENCE.md)** - Complete metric documentation
+- **[MCP Server Design](../docs/MCP/)** - AI workload analysis server
+
 ## Customization
 
 ### Adding Custom Dashboards
 
 Place JSON files in `grafana/dashboards/` and restart Grafana.
 
+**See**: [Monitoring Developer Reference](../docs/GRAFANA_OPERATOR/MONITORING_DEVELOPER_REFERENCE.md) for implementation patterns.
+
 ### Adding Custom Alerts
 
 Add YAML files to `prometheus/alerts/` and reload Prometheus:
 
 ```bash
-curl -X POST http://localhost:9091/-/reload
+curl -X POST http://localhost:9090/-/reload
 ```
 
 ### Extending Prometheus Config
@@ -261,7 +327,7 @@ curl -X POST http://localhost:9091/-/reload
 Edit `prometheus/prometheus.yml` and reload:
 
 ```bash
-curl -X POST http://localhost:9091/-/reload
+curl -X POST http://localhost:9090/-/reload
 ```
 
 ## Troubleshooting
@@ -269,13 +335,13 @@ curl -X POST http://localhost:9091/-/reload
 ### No Metrics in Grafana
 
 1. Check agent is running: `curl http://localhost:9090/metrics`
-2. Check Prometheus targets: http://localhost:9091/targets
+2. Check Prometheus targets: http://localhost:9090/targets
 3. Verify network connectivity between containers and host
 
 ### Alerts Not Firing
 
 1. Check Alertmanager config: http://localhost:9093/#/status
-2. Verify alert rules: http://localhost:9091/rules
+2. Verify alert rules: http://localhost:9090/rules
 3. Check inhibition rules in `alertmanager/alertmanager.yml`
 
 ### High Memory Usage

@@ -48,7 +48,7 @@ type CommonMetrics struct {
 
 // NewCommonMetrics creates metrics with the given namespace (framework name)
 func NewCommonMetrics(namespace string) *CommonMetrics {
-	labels := []string{"node", "device_id"}
+	labels := []string{"instance", "device_id"}
 
 	return &CommonMetrics{
 		FrameworkInfo: prometheus.NewGaugeVec(
@@ -57,7 +57,7 @@ func NewCommonMetrics(namespace string) *CommonMetrics {
 				Name:      "info",
 				Help:      "Framework information",
 			},
-			[]string{"version", "node", "cluster"},
+			[]string{"version", "instance", "cluster"},
 		),
 
 		RequestsTotal: prometheus.NewCounterVec(
@@ -226,7 +226,7 @@ type VLLMMetrics struct {
 
 // NewVLLMMetrics creates vLLM-specific metrics
 func NewVLLMMetrics() *VLLMMetrics {
-	labels := []string{"node", "device_id"}
+	labels := []string{"instance", "device_id"}
 
 	return &VLLMMetrics{
 		CommonMetrics: NewCommonMetrics("loxilb_agent"),

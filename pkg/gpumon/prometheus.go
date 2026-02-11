@@ -35,6 +35,7 @@ type PrometheusConfig struct {
 	ListenAddr string
 	MetricPath string
 	Namespace  string
+	InstanceID string // Node instance identifier
 }
 
 // DefaultPrometheusConfig returns default Prometheus configuration
@@ -52,6 +53,9 @@ type prometheusExporterImpl struct {
 	server  *http.Server
 	running bool
 	mu      sync.RWMutex
+
+	// Instance identifier
+	instanceID string
 
 	// Track active PIDs for cleanup
 	activePIDs map[string]bool // key: "pid_deviceid"
@@ -112,6 +116,7 @@ func NewPrometheusExporter(opts interface{}) (PrometheusExporter, error) {
 			ListenAddr: config.PrometheusAddr,
 			MetricPath: "/metrics",
 			Namespace:  "loxilb_agent",
+			InstanceID: config.InstanceID,
 		}
 		return NewPrometheusExporterReal(promConfig)
 	}
@@ -133,6 +138,7 @@ func NewPrometheusExporterReal(config *PrometheusConfig) (PrometheusExporter, er
 
 	e := &prometheusExporterImpl{
 		config:     config,
+		instanceID: config.InstanceID,
 		activePIDs: make(map[string]bool),
 	}
 
@@ -152,7 +158,7 @@ func (e *prometheusExporterImpl) initMetrics() {
 			Name:      "gpu_temperature_celsius",
 			Help:      "GPU temperature in Celsius",
 		},
-		[]string{"device_id", "device_name"},
+		[]string{"instance", "device_id", "device_name"},
 	)
 
 	e.gpuPowerUsage = prometheus.NewGaugeVec(
@@ -161,7 +167,7 @@ func (e *prometheusExporterImpl) initMetrics() {
 			Name:      "gpu_power_usage_milliwatts",
 			Help:      "GPU power usage in milliwatts",
 		},
-		[]string{"device_id", "device_name"},
+		[]string{"instance", "device_id", "device_name"},
 	)
 
 	e.gpuMemoryTotal = prometheus.NewGaugeVec(
@@ -170,7 +176,7 @@ func (e *prometheusExporterImpl) initMetrics() {
 			Name:      "gpu_memory_total_bytes",
 			Help:      "Total GPU memory in bytes",
 		},
-		[]string{"device_id", "device_name"},
+		[]string{"instance", "device_id", "device_name"},
 	)
 
 	e.gpuMemoryUsed = prometheus.NewGaugeVec(
@@ -179,7 +185,7 @@ func (e *prometheusExporterImpl) initMetrics() {
 			Name:      "gpu_memory_used_bytes",
 			Help:      "Used GPU memory in bytes",
 		},
-		[]string{"device_id", "device_name"},
+		[]string{"instance", "device_id", "device_name"},
 	)
 
 	e.gpuMemoryFree = prometheus.NewGaugeVec(
@@ -188,7 +194,7 @@ func (e *prometheusExporterImpl) initMetrics() {
 			Name:      "gpu_memory_free_bytes",
 			Help:      "Free GPU memory in bytes",
 		},
-		[]string{"device_id", "device_name"},
+		[]string{"instance", "device_id", "device_name"},
 	)
 
 	e.gpuUtilization = prometheus.NewGaugeVec(
@@ -197,7 +203,7 @@ func (e *prometheusExporterImpl) initMetrics() {
 			Name:      "gpu_utilization_percent",
 			Help:      "GPU utilization percentage",
 		},
-		[]string{"device_id", "device_name"},
+		[]string{"instance", "device_id", "device_name"},
 	)
 
 	e.gpuMemUtilization = prometheus.NewGaugeVec(
@@ -206,7 +212,7 @@ func (e *prometheusExporterImpl) initMetrics() {
 			Name:      "gpu_memory_utilization_percent",
 			Help:      "GPU memory utilization percentage",
 		},
-		[]string{"device_id", "device_name"},
+		[]string{"instance", "device_id", "device_name"},
 	)
 
 	e.gpuThrottling = prometheus.NewGaugeVec(
@@ -215,7 +221,7 @@ func (e *prometheusExporterImpl) initMetrics() {
 			Name:      "gpu_throttling",
 			Help:      "GPU throttling status (1 = throttling, 0 = normal)",
 		},
-		[]string{"device_id", "device_name"},
+		[]string{"instance", "device_id", "device_name"},
 	)
 
 	e.gpuECCErrors = prometheus.NewCounterVec(
@@ -224,7 +230,7 @@ func (e *prometheusExporterImpl) initMetrics() {
 			Name:      "gpu_ecc_errors_total",
 			Help:      "Total GPU ECC errors",
 		},
-		[]string{"device_id", "device_name"},
+		[]string{"instance", "device_id", "device_name"},
 	)
 
 	e.gpuClockSM = prometheus.NewGaugeVec(
@@ -233,7 +239,7 @@ func (e *prometheusExporterImpl) initMetrics() {
 			Name:      "gpu_clock_sm_mhz",
 			Help:      "GPU SM clock speed in MHz",
 		},
-		[]string{"device_id", "device_name"},
+		[]string{"instance", "device_id", "device_name"},
 	)
 
 	e.gpuClockMemory = prometheus.NewGaugeVec(
@@ -242,7 +248,7 @@ func (e *prometheusExporterImpl) initMetrics() {
 			Name:      "gpu_clock_memory_mhz",
 			Help:      "GPU memory clock speed in MHz",
 		},
-		[]string{"device_id", "device_name"},
+		[]string{"instance", "device_id", "device_name"},
 	)
 
 	// Health Score Metrics
@@ -252,7 +258,7 @@ func (e *prometheusExporterImpl) initMetrics() {
 			Name:      "gpu_health_score_overall",
 			Help:      "Overall GPU health score (0.0-1.0)",
 		},
-		[]string{"device_id", "device_name", "recommendation"},
+		[]string{"instance", "device_id", "device_name", "recommendation"},
 	)
 
 	e.gpuHealthTemp = prometheus.NewGaugeVec(
@@ -261,7 +267,7 @@ func (e *prometheusExporterImpl) initMetrics() {
 			Name:      "gpu_health_score_temperature",
 			Help:      "GPU temperature health score (0.0-1.0)",
 		},
-		[]string{"device_id", "device_name"},
+		[]string{"instance", "device_id", "device_name"},
 	)
 
 	e.gpuHealthMemory = prometheus.NewGaugeVec(
@@ -270,7 +276,7 @@ func (e *prometheusExporterImpl) initMetrics() {
 			Name:      "gpu_health_score_memory",
 			Help:      "GPU memory health score (0.0-1.0)",
 		},
-		[]string{"device_id", "device_name"},
+		[]string{"instance", "device_id", "device_name"},
 	)
 
 	e.gpuHealthUtil = prometheus.NewGaugeVec(
@@ -279,7 +285,7 @@ func (e *prometheusExporterImpl) initMetrics() {
 			Name:      "gpu_health_score_utilization",
 			Help:      "GPU utilization health score (0.0-1.0)",
 		},
-		[]string{"device_id", "device_name"},
+		[]string{"instance", "device_id", "device_name"},
 	)
 
 	// Process Metrics
@@ -289,7 +295,7 @@ func (e *prometheusExporterImpl) initMetrics() {
 			Name:      "process_gpu_memory_bytes",
 			Help:      "GPU memory allocated by process",
 		},
-		[]string{"pid", "device_id", "pod_name", "namespace"},
+		[]string{"instance", "pid", "device_id", "pod_name", "namespace"},
 	)
 
 	e.processKernelCount = prometheus.NewGaugeVec(
@@ -298,7 +304,7 @@ func (e *prometheusExporterImpl) initMetrics() {
 			Name:      "ebpf_kernel_launches",
 			Help:      "Cumulative CUDA kernel launches by process (eBPF)",
 		},
-		[]string{"pid", "device_id", "pod_name", "namespace"},
+		[]string{"instance", "pid", "device_id", "pod_name", "namespace"},
 	)
 
 	e.processMemcpyBytes = prometheus.NewGaugeVec(
@@ -307,7 +313,7 @@ func (e *prometheusExporterImpl) initMetrics() {
 			Name:      "ebpf_memcpy_bytes",
 			Help:      "Cumulative bytes transferred via cudaMemcpy by process (eBPF)",
 		},
-		[]string{"pid", "device_id", "pod_name", "namespace"},
+		[]string{"instance", "pid", "device_id", "pod_name", "namespace"},
 	)
 
 	// CUDA Uprobe Metrics - detailed runtime API tracing
@@ -317,7 +323,7 @@ func (e *prometheusExporterImpl) initMetrics() {
 			Name:      "cuda_total_alloc_bytes",
 			Help:      "Cumulative CUDA memory allocated by process (bytes)",
 		},
-		[]string{"pid", "device_id", "pod_name", "namespace"},
+		[]string{"instance", "pid", "device_id", "pod_name", "namespace"},
 	)
 
 	e.cudaTotalFreeBytes = prometheus.NewGaugeVec(
@@ -326,7 +332,7 @@ func (e *prometheusExporterImpl) initMetrics() {
 			Name:      "cuda_total_free_bytes",
 			Help:      "Cumulative CUDA memory freed by process (bytes)",
 		},
-		[]string{"pid", "device_id", "pod_name", "namespace"},
+		[]string{"instance", "pid", "device_id", "pod_name", "namespace"},
 	)
 
 	e.cudaActiveAllocBytes = prometheus.NewGaugeVec(
@@ -335,7 +341,7 @@ func (e *prometheusExporterImpl) initMetrics() {
 			Name:      "cuda_active_alloc_bytes",
 			Help:      "Currently allocated CUDA memory by process (bytes)",
 		},
-		[]string{"pid", "device_id", "pod_name", "namespace"},
+		[]string{"instance", "pid", "device_id", "pod_name", "namespace"},
 	)
 
 	e.cudaAllocCount = prometheus.NewGaugeVec(
@@ -344,7 +350,7 @@ func (e *prometheusExporterImpl) initMetrics() {
 			Name:      "cuda_alloc_count",
 			Help:      "Number of CUDA memory allocation calls by process",
 		},
-		[]string{"pid", "device_id", "pod_name", "namespace"},
+		[]string{"instance", "pid", "device_id", "pod_name", "namespace"},
 	)
 
 	e.cudaFreeCount = prometheus.NewGaugeVec(
@@ -353,7 +359,7 @@ func (e *prometheusExporterImpl) initMetrics() {
 			Name:      "cuda_free_count",
 			Help:      "Number of CUDA memory free calls by process",
 		},
-		[]string{"pid", "device_id", "pod_name", "namespace"},
+		[]string{"instance", "pid", "device_id", "pod_name", "namespace"},
 	)
 
 	e.cudaMemcpyH2DBytes = prometheus.NewGaugeVec(
@@ -362,7 +368,7 @@ func (e *prometheusExporterImpl) initMetrics() {
 			Name:      "cuda_memcpy_h2d_bytes",
 			Help:      "Cumulative bytes copied Host-to-Device by process",
 		},
-		[]string{"pid", "device_id", "pod_name", "namespace"},
+		[]string{"instance", "pid", "device_id", "pod_name", "namespace"},
 	)
 
 	e.cudaMemcpyD2HBytes = prometheus.NewGaugeVec(
@@ -371,7 +377,7 @@ func (e *prometheusExporterImpl) initMetrics() {
 			Name:      "cuda_memcpy_d2h_bytes",
 			Help:      "Cumulative bytes copied Device-to-Host by process",
 		},
-		[]string{"pid", "device_id", "pod_name", "namespace"},
+		[]string{"instance", "pid", "device_id", "pod_name", "namespace"},
 	)
 
 	e.cudaMemcpyD2DBytes = prometheus.NewGaugeVec(
@@ -380,7 +386,7 @@ func (e *prometheusExporterImpl) initMetrics() {
 			Name:      "cuda_memcpy_d2d_bytes",
 			Help:      "Cumulative bytes copied Device-to-Device by process",
 		},
-		[]string{"pid", "device_id", "pod_name", "namespace"},
+		[]string{"instance", "pid", "device_id", "pod_name", "namespace"},
 	)
 
 	e.cudaSyncCount = prometheus.NewGaugeVec(
@@ -389,7 +395,7 @@ func (e *prometheusExporterImpl) initMetrics() {
 			Name:      "cuda_sync_count",
 			Help:      "Number of CUDA synchronization calls by process",
 		},
-		[]string{"pid", "device_id", "pod_name", "namespace"},
+		[]string{"instance", "pid", "device_id", "pod_name", "namespace"},
 	)
 
 	e.cudaSyncDurationTotal = prometheus.NewGaugeVec(
@@ -398,7 +404,7 @@ func (e *prometheusExporterImpl) initMetrics() {
 			Name:      "cuda_sync_duration_total_ns",
 			Help:      "Total CUDA synchronization duration in nanoseconds by process",
 		},
-		[]string{"pid", "device_id", "pod_name", "namespace"},
+		[]string{"instance", "pid", "device_id", "pod_name", "namespace"},
 	)
 
 	e.cudaActiveAllocs = prometheus.NewGaugeVec(
@@ -407,7 +413,7 @@ func (e *prometheusExporterImpl) initMetrics() {
 			Name:      "cuda_active_allocations",
 			Help:      "Number of active (not yet freed) CUDA memory allocations by process",
 		},
-		[]string{"pid", "device_id", "pod_name", "namespace"},
+		[]string{"instance", "pid", "device_id", "pod_name", "namespace"},
 	)
 
 	// Agent Metrics
@@ -597,30 +603,30 @@ func (e *prometheusExporterImpl) UpdateMetrics(gpuMetrics map[int]*GPUMetrics, p
 			deviceID, deviceName, metrics.Temperature, metrics.GPUUtilization,
 			metrics.MemoryUsed/(1024*1024), metrics.MemoryTotal/(1024*1024))
 
-		e.gpuTemperature.WithLabelValues(deviceID, deviceName).Set(float64(metrics.Temperature))
-		e.gpuPowerUsage.WithLabelValues(deviceID, deviceName).Set(float64(metrics.PowerUsage))
-		e.gpuMemoryTotal.WithLabelValues(deviceID, deviceName).Set(float64(metrics.MemoryTotal))
-		e.gpuMemoryUsed.WithLabelValues(deviceID, deviceName).Set(float64(metrics.MemoryUsed))
-		e.gpuMemoryFree.WithLabelValues(deviceID, deviceName).Set(float64(metrics.MemoryFree))
-		e.gpuUtilization.WithLabelValues(deviceID, deviceName).Set(float64(metrics.GPUUtilization))
-		e.gpuMemUtilization.WithLabelValues(deviceID, deviceName).Set(float64(metrics.MemoryUtilization))
-		e.gpuClockSM.WithLabelValues(deviceID, deviceName).Set(float64(metrics.ClockSM))
-		e.gpuClockMemory.WithLabelValues(deviceID, deviceName).Set(float64(metrics.ClockMemory))
+		e.gpuTemperature.WithLabelValues(e.instanceID, deviceID, deviceName).Set(float64(metrics.Temperature))
+		e.gpuPowerUsage.WithLabelValues(e.instanceID, deviceID, deviceName).Set(float64(metrics.PowerUsage))
+		e.gpuMemoryTotal.WithLabelValues(e.instanceID, deviceID, deviceName).Set(float64(metrics.MemoryTotal))
+		e.gpuMemoryUsed.WithLabelValues(e.instanceID, deviceID, deviceName).Set(float64(metrics.MemoryUsed))
+		e.gpuMemoryFree.WithLabelValues(e.instanceID, deviceID, deviceName).Set(float64(metrics.MemoryFree))
+		e.gpuUtilization.WithLabelValues(e.instanceID, deviceID, deviceName).Set(float64(metrics.GPUUtilization))
+		e.gpuMemUtilization.WithLabelValues(e.instanceID, deviceID, deviceName).Set(float64(metrics.MemoryUtilization))
+		e.gpuClockSM.WithLabelValues(e.instanceID, deviceID, deviceName).Set(float64(metrics.ClockSM))
+		e.gpuClockMemory.WithLabelValues(e.instanceID, deviceID, deviceName).Set(float64(metrics.ClockMemory))
 
 		if metrics.IsThrottling {
-			e.gpuThrottling.WithLabelValues(deviceID, deviceName).Set(1)
+			e.gpuThrottling.WithLabelValues(e.instanceID, deviceID, deviceName).Set(1)
 		} else {
-			e.gpuThrottling.WithLabelValues(deviceID, deviceName).Set(0)
+			e.gpuThrottling.WithLabelValues(e.instanceID, deviceID, deviceName).Set(0)
 		}
 
 		// Calculate and update health score
 		healthScore := CalculateHealthScore(metrics, nil)
 		log.Printf("[TRACE] Prometheus: Health score for GPU %s: overall=%.2f, recommendation=%s",
 			deviceID, healthScore.Overall, healthScore.Recommendation)
-		e.gpuHealthOverall.WithLabelValues(deviceID, deviceName, healthScore.Recommendation).Set(healthScore.Overall)
-		e.gpuHealthTemp.WithLabelValues(deviceID, deviceName).Set(healthScore.Temperature)
-		e.gpuHealthMemory.WithLabelValues(deviceID, deviceName).Set(healthScore.Memory)
-		e.gpuHealthUtil.WithLabelValues(deviceID, deviceName).Set(healthScore.GPU)
+		e.gpuHealthOverall.WithLabelValues(e.instanceID, deviceID, deviceName, healthScore.Recommendation).Set(healthScore.Overall)
+		e.gpuHealthTemp.WithLabelValues(e.instanceID, deviceID, deviceName).Set(healthScore.Temperature)
+		e.gpuHealthMemory.WithLabelValues(e.instanceID, deviceID, deviceName).Set(healthScore.Memory)
+		e.gpuHealthUtil.WithLabelValues(e.instanceID, deviceID, deviceName).Set(healthScore.GPU)
 	}
 
 	currentPIDs := make(map[string]bool)
@@ -645,11 +651,11 @@ func (e *prometheusExporterImpl) UpdateMetrics(gpuMetrics map[int]*GPUMetrics, p
 			pid, deviceID, metrics.GPUMemoryAllocated/(1024*1024), metrics.KernelLaunches)
 
 		// Set eBPF-collected metrics (all cumulative values from uprobe tracing)
-		e.processGPUMemory.WithLabelValues(pid, deviceID, podName, namespace).Set(float64(metrics.GPUMemoryAllocated))
-		e.processKernelCount.WithLabelValues(pid, deviceID, podName, namespace).Set(float64(metrics.KernelLaunches))
+		e.processGPUMemory.WithLabelValues(e.instanceID, pid, deviceID, podName, namespace).Set(float64(metrics.GPUMemoryAllocated))
+		e.processKernelCount.WithLabelValues(e.instanceID, pid, deviceID, podName, namespace).Set(float64(metrics.KernelLaunches))
 
 		// Note: MemcpyBytes not yet implemented in eBPF collector
-		// e.processMemcpyBytes.WithLabelValues(pid, deviceID, podName, namespace).Set(float64(metrics.MemcpyBytes))
+		// e.processMemcpyBytes.WithLabelValues(e.instanceID, pid, deviceID, podName, namespace).Set(float64(metrics.MemcpyBytes))
 	}
 
 	// Update CUDA uprobe metrics (detailed CUDA runtime tracing)
@@ -677,16 +683,16 @@ func (e *prometheusExporterImpl) UpdateMetrics(gpuMetrics map[int]*GPUMetrics, p
 			pidStr, deviceID, cudaStat.ActiveAllocBytes/(1024*1024), cudaStat.AllocCount, cudaStat.FreeCount, cudaStat.SyncCount)
 
 		// Set all CUDA-specific metrics
-		e.cudaTotalAllocBytes.WithLabelValues(pidStr, deviceID, podName, namespace).Set(float64(cudaStat.TotalAllocBytes))
-		e.cudaTotalFreeBytes.WithLabelValues(pidStr, deviceID, podName, namespace).Set(float64(cudaStat.TotalFreeBytes))
-		e.cudaActiveAllocBytes.WithLabelValues(pidStr, deviceID, podName, namespace).Set(float64(cudaStat.ActiveAllocBytes))
-		e.cudaAllocCount.WithLabelValues(pidStr, deviceID, podName, namespace).Set(float64(cudaStat.AllocCount))
-		e.cudaFreeCount.WithLabelValues(pidStr, deviceID, podName, namespace).Set(float64(cudaStat.FreeCount))
-		e.cudaMemcpyH2DBytes.WithLabelValues(pidStr, deviceID, podName, namespace).Set(float64(cudaStat.MemcpyH2DBytes))
-		e.cudaMemcpyD2HBytes.WithLabelValues(pidStr, deviceID, podName, namespace).Set(float64(cudaStat.MemcpyD2HBytes))
-		e.cudaMemcpyD2DBytes.WithLabelValues(pidStr, deviceID, podName, namespace).Set(float64(cudaStat.MemcpyD2DBytes))
-		e.cudaSyncCount.WithLabelValues(pidStr, deviceID, podName, namespace).Set(float64(cudaStat.SyncCount))
-		e.cudaSyncDurationTotal.WithLabelValues(pidStr, deviceID, podName, namespace).Set(float64(cudaStat.TotalSyncDurationNs))
+		e.cudaTotalAllocBytes.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.TotalAllocBytes))
+		e.cudaTotalFreeBytes.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.TotalFreeBytes))
+		e.cudaActiveAllocBytes.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.ActiveAllocBytes))
+		e.cudaAllocCount.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.AllocCount))
+		e.cudaFreeCount.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.FreeCount))
+		e.cudaMemcpyH2DBytes.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.MemcpyH2DBytes))
+		e.cudaMemcpyD2HBytes.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.MemcpyD2HBytes))
+		e.cudaMemcpyD2DBytes.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.MemcpyD2DBytes))
+		e.cudaSyncCount.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.SyncCount))
+		e.cudaSyncDurationTotal.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.TotalSyncDurationNs))
 
 		// Count active allocations (we'll need to get this from the monitor)
 		// For now, we can estimate: allocCount - freeCount
@@ -694,7 +700,7 @@ func (e *prometheusExporterImpl) UpdateMetrics(gpuMetrics map[int]*GPUMetrics, p
 		if activeAllocCount < 0 {
 			activeAllocCount = 0
 		}
-		e.cudaActiveAllocs.WithLabelValues(pidStr, deviceID, podName, namespace).Set(float64(activeAllocCount))
+		e.cudaActiveAllocs.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(activeAllocCount))
 	}
 
 	// CRITICAL: Delete metrics for PIDs that are no longer active (instant cleanup)
@@ -780,10 +786,10 @@ func (e *prometheusExporterImpl) UpdateHealthScores(scores map[int]*HealthScore,
 			name = fmt.Sprintf("GPU-%d", deviceID)
 		}
 
-		e.gpuHealthOverall.WithLabelValues(id, name, score.Recommendation).Set(score.Overall)
-		e.gpuHealthTemp.WithLabelValues(id, name).Set(score.Temperature)
-		e.gpuHealthMemory.WithLabelValues(id, name).Set(score.Memory)
-		e.gpuHealthUtil.WithLabelValues(id, name).Set(score.GPU)
+		e.gpuHealthOverall.WithLabelValues(e.instanceID, id, name, score.Recommendation).Set(score.Overall)
+		e.gpuHealthTemp.WithLabelValues(e.instanceID, id, name).Set(score.Temperature)
+		e.gpuHealthMemory.WithLabelValues(e.instanceID, id, name).Set(score.Memory)
+		e.gpuHealthUtil.WithLabelValues(e.instanceID, id, name).Set(score.GPU)
 	}
 }
 

@@ -81,6 +81,12 @@ static inline int nvml_device_get_pcie_throughput_wrapper(nvmlDevice_t device,
     return (int)nvmlDeviceGetPcieThroughput(device, counter, value);
 }
 
+// Per-process GPU memory tracking
+static inline int nvml_device_get_compute_running_processes_wrapper(nvmlDevice_t device,
+    unsigned int *infoCount, nvmlProcessInfo_t *infos) {
+    return (int)nvmlDeviceGetComputeRunningProcesses(device, infoCount, infos);
+}
+
 // Throttle reason constants - use #define for CGO compatibility
 #define NVML_THROTTLE_GPU_IDLE         0x0000000000000001ULL
 #define NVML_THROTTLE_HW_SLOWDOWN      0x0000000000000008ULL
@@ -127,10 +133,11 @@ type nvmlMonitorImpl struct {
 	wg          sync.WaitGroup
 	mu          sync.RWMutex
 
-	deviceCount int
-	devices     []C.nvmlDevice_t
-	deviceStats map[int]*GPUMetrics
-	statsMu     sync.RWMutex
+	deviceCount  int
+	devices      []C.nvmlDevice_t
+	deviceStats  map[int]*GPUMetrics
+	processStats map[uint32]*ProcessMetrics // Per-process memory from NVML
+	statsMu      sync.RWMutex
 }
 
 // NewNVMLMonitorReal creates a real NVML monitor implementation
@@ -140,8 +147,9 @@ func NewNVMLMonitorReal(config *NVMLConfig) (NVMLMonitor, error) {
 	}
 
 	return &nvmlMonitorImpl{
-		config:      config,
-		deviceStats: make(map[int]*GPUMetrics),
+		config:       config,
+		deviceStats:  make(map[int]*GPUMetrics),
+		processStats: make(map[uint32]*ProcessMetrics),
 	}, nil
 }
 
@@ -247,7 +255,7 @@ func (n *nvmlMonitorImpl) GetDeviceCount() int {
 	return n.deviceCount
 }
 
-// pollLoop continuously polls NVML for device stats
+// pollLoop continuously polls NVML for device stats and process info
 func (n *nvmlMonitorImpl) pollLoop() {
 	defer n.wg.Done()
 
@@ -256,6 +264,7 @@ func (n *nvmlMonitorImpl) pollLoop() {
 
 	// Initial collection
 	n.collectDeviceStats()
+	n.collectProcessStats()
 
 	for {
 		select {
@@ -263,6 +272,7 @@ func (n *nvmlMonitorImpl) pollLoop() {
 			return
 		case <-ticker.C:
 			n.collectDeviceStats()
+			n.collectProcessStats()
 		}
 	}
 }
@@ -372,6 +382,88 @@ func (n *nvmlMonitorImpl) collectDeviceMetrics(deviceIndex int) *GPUMetrics {
 	}
 
 	return metrics
+}
+
+// collectProcessStats collects per-process GPU memory usage from NVML
+func (n *nvmlMonitorImpl) collectProcessStats() {
+	newProcessStats := make(map[uint32]*ProcessMetrics)
+
+	log.Printf("[TRACE] NVML collectProcessStats: collecting process info from %d devices", n.deviceCount)
+
+	for i := 0; i < n.deviceCount; i++ {
+		device := n.devices[i]
+
+		// First call to get the count
+		var count C.uint = 0
+		ret := C.nvml_device_get_compute_running_processes_wrapper(device, &count, nil)
+
+		if ret != C.NVML_SUCCESS && ret != C.NVML_ERROR_INSUFFICIENT_SIZE {
+			log.Printf("[TRACE] NVML: Failed to get process count for device %d: %d", i, ret)
+			continue
+		}
+
+		if count == 0 {
+			log.Printf("[TRACE] NVML: No processes running on device %d", i)
+			continue
+		}
+
+		// Allocate buffer and get actual process info
+		processInfos := make([]C.nvmlProcessInfo_t, count)
+		ret = C.nvml_device_get_compute_running_processes_wrapper(device, &count, &processInfos[0])
+
+		if ret != C.NVML_SUCCESS {
+			log.Printf("[TRACE] NVML: Failed to get process info for device %d: %d", i, ret)
+			continue
+		}
+
+		log.Printf("[TRACE] NVML: Found %d processes on device %d", count, i)
+
+		// Process each PID
+		for j := C.uint(0); j < count; j++ {
+			info := processInfos[j]
+			pid := uint32(info.pid)
+			memUsed := uint64(info.usedGpuMemory)
+
+			// Create or update process metrics
+			if existing, ok := newProcessStats[pid]; ok {
+				// Process is using multiple GPUs - sum the memory
+				existing.GPUMemoryAllocated += memUsed
+			} else {
+				newProcessStats[pid] = &ProcessMetrics{
+					PID:                pid,
+					GPUDeviceID:        i,
+					GPUMemoryAllocated: memUsed,
+					LastUpdate:         time.Now(),
+					// CUDA operation counts will be filled by CUDA uprobe monitor
+				}
+			}
+
+			log.Printf("[TRACE] NVML: PID %d on device %d using %d MB GPU memory",
+				pid, i, memUsed/(1024*1024))
+		}
+	}
+
+	// Update process stats atomically
+	n.statsMu.Lock()
+	n.processStats = newProcessStats
+	n.statsMu.Unlock()
+
+	log.Printf("[TRACE] NVML collectProcessStats: collected %d processes", len(newProcessStats))
+}
+
+// GetProcessMetrics returns per-process GPU memory metrics from NVML
+func (n *nvmlMonitorImpl) GetProcessMetrics() map[uint32]*ProcessMetrics {
+	n.statsMu.RLock()
+	defer n.statsMu.RUnlock()
+
+	// Return a copy to avoid race conditions
+	result := make(map[uint32]*ProcessMetrics, len(n.processStats))
+	for pid, metrics := range n.processStats {
+		metricsCopy := *metrics
+		result[pid] = &metricsCopy
+	}
+
+	return result
 }
 
 // GetDeviceMetrics returns metrics for a specific device

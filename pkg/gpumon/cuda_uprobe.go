@@ -259,6 +259,19 @@ var cudaFunctions = []struct {
 	// having a uprobe on cudaLaunchKernel causes crashes in patched kernels.
 	// To enable: set ENABLE_CUDA_LAUNCH_KERNEL_UPROBE=1 environment variable
 	// {"cudaLaunchKernel", true},  // DISABLED - conflicts with bpftime
+	//
+	// Modern CUDA kernel launch variants (CUDA 11.2+) - these don't conflict with bpftime
+	// PyTorch/vLLM primarily use these instead of the legacy cudaLaunchKernel
+	{"cudaLaunchKernel_ptsz", true},    // Per-thread default stream (PyTorch uses this!)
+	{"cudaLaunchKernelExC", true},      // Extended configuration
+	{"cudaLaunchKernelExC_ptsz", true}, // Extended + per-thread stream
+	{"__cudaLaunchKernel", true},       // Internal variant
+	{"__cudaLaunchKernel_ptsz", true},  // Internal + per-thread stream
+	//
+	// CUDA Graph launches (vLLM uses this for optimized inference!)
+	// vLLM captures kernels into graphs during warmup, then replays via cudaGraphLaunch
+	{"cudaGraphLaunch", true},      // Launch captured CUDA graph
+	{"cudaGraphLaunch_ptsz", true}, // Graph launch with per-thread stream
 	// Synchronization
 	{"cudaDeviceSynchronize", true},
 	{"cudaStreamSynchronize", true},

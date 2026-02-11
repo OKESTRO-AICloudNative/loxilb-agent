@@ -104,6 +104,7 @@ func NewGPUMonitor(opts *options.Options) (*GPUMonitor, error) {
 			BPFObjectPath: "gpu-ebpf/programs/vllm_marker_uprobe.o",
 			LibraryPath:   "/usr/local/lib/libvllm_markers.so",
 			EnableMetrics: true,
+			InstanceID:    opts.InstanceID,
 		})
 		if err != nil {
 			logrus.Warnf("Failed to create vLLM marker monitor: %v", err)
@@ -417,24 +418,75 @@ func (g *GPUMonitor) collectAndProcess() {
 		logrus.Warn("[TRACE] nvmlMon is nil, using empty GPU metrics")
 	}
 
-	// Collect process metrics from eBPF
+	// Collect process metrics from NVML (authoritative for memory) and eBPF (for CUDA operations)
 	var processMetrics map[uint32]*ProcessMetrics
+
+	// Step 1: Get NVML per-process memory (ground truth from driver)
+	var nvmlProcessMetrics map[uint32]*ProcessMetrics
+	if g.nvmlMon != nil {
+		nvmlProcessMetrics = g.nvmlMon.GetProcessMetrics()
+		logrus.WithField("nvml_process_count", len(nvmlProcessMetrics)).Debug("[TRACE] NVML GetProcessMetrics returned")
+		for pid, m := range nvmlProcessMetrics {
+			logrus.WithFields(logrus.Fields{
+				"pid":        pid,
+				"gpu_mem_mb": m.GPUMemoryAllocated / (1024 * 1024),
+				"device_id":  m.GPUDeviceID,
+			}).Debug("[TRACE] NVML process memory")
+		}
+	} else {
+		nvmlProcessMetrics = make(map[uint32]*ProcessMetrics)
+	}
+
+	// Step 2: Get eBPF CUDA operation metrics
+	var ebpfProcessMetrics map[uint32]*ProcessMetrics
 	if g.ebpfMon != nil {
-		processMetrics = g.ebpfMon.GetProcessStats()
-		logrus.WithField("process_count", len(processMetrics)).Debug("[TRACE] eBPF GetProcessStats returned")
-		// Log individual process metrics for debugging
-		for pid, m := range processMetrics {
+		ebpfProcessMetrics = g.ebpfMon.GetProcessStats()
+		logrus.WithField("ebpf_process_count", len(ebpfProcessMetrics)).Debug("[TRACE] eBPF GetProcessStats returned")
+		for pid, m := range ebpfProcessMetrics {
 			logrus.WithFields(logrus.Fields{
 				"pid":        pid,
 				"gpu_mem_mb": m.GPUMemoryAllocated / (1024 * 1024),
 				"kernel_cnt": m.KernelLaunches,
 				"device_id":  m.GPUDeviceID,
-			}).Debug("[TRACE] Process GPU metrics")
+			}).Debug("[TRACE] eBPF process metrics")
 		}
 	} else {
-		processMetrics = make(map[uint32]*ProcessMetrics)
-		logrus.Warn("[TRACE] ebpfMon is nil, using empty process metrics")
+		ebpfProcessMetrics = make(map[uint32]*ProcessMetrics)
 	}
+
+	// Step 3: Merge NVML and eBPF data (NVML memory takes precedence)
+	processMetrics = make(map[uint32]*ProcessMetrics)
+
+	// Start with NVML process data (authoritative memory values)
+	for pid, nvmlMetrics := range nvmlProcessMetrics {
+		metricsCopy := *nvmlMetrics
+		processMetrics[pid] = &metricsCopy
+	}
+
+	// Merge in eBPF CUDA operation counts
+	for pid, ebpfMetrics := range ebpfProcessMetrics {
+		if existing, ok := processMetrics[pid]; ok {
+			// Process exists in both - merge CUDA operation data from eBPF
+			existing.KernelLaunches = ebpfMetrics.KernelLaunches
+			// Keep NVML memory value (more accurate for vLLM/PyTorch)
+			logrus.WithFields(logrus.Fields{
+				"pid":          pid,
+				"nvml_mem_mb":  existing.GPUMemoryAllocated / (1024 * 1024),
+				"ebpf_mem_mb":  ebpfMetrics.GPUMemoryAllocated / (1024 * 1024),
+				"kernel_count": existing.KernelLaunches,
+			}).Debug("[TRACE] Merged NVML + eBPF process data (NVML memory used)")
+		} else {
+			// Process only in eBPF (might be very new or exiting)
+			metricsCopy := *ebpfMetrics
+			processMetrics[pid] = &metricsCopy
+			logrus.WithFields(logrus.Fields{
+				"pid":        pid,
+				"gpu_mem_mb": metricsCopy.GPUMemoryAllocated / (1024 * 1024),
+			}).Debug("[TRACE] Process only in eBPF data (NVML hasn't seen it yet)")
+		}
+	}
+
+	logrus.WithField("merged_process_count", len(processMetrics)).Info("[TRACE] Final merged process metrics count")
 
 	// Collect GPU kernel metrics from bpftime (Phase 1)
 	var kernelMetrics []GPUKernelMetric

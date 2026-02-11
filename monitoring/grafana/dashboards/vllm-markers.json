@@ -100,8 +100,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "loxilb_agent_requests_total{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}",
-          "legendFormat": "Total Requests",
+          "expr": "sum(loxilb_agent_requests_total{instance=~\"$instance\",device_id=~\"$device_id\"}) by (instance, device_id)",
+          "legendFormat": "[{{ instance }}] GPU{{ device_id }} Total Requests",
           "refId": "A"
         }
       ],
@@ -167,8 +167,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "loxilb_agent_requests_active{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}",
-          "legendFormat": "Active",
+          "expr": "sum(loxilb_agent_requests_active{instance=~\"$instance\",device_id=~\"$device_id\"}) by (instance, device_id)",
+          "legendFormat": "[{{ instance }}] GPU{{ device_id }} Active",
           "refId": "A"
         }
       ],
@@ -226,8 +226,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "loxilb_agent_schedule_running_requests{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}",
-          "legendFormat": "Running",
+          "expr": "sum(loxilb_agent_schedule_running_requests{instance=~\"$instance\",device_id=~\"$device_id\"}) by (instance, device_id)",
+          "legendFormat": "[{{ instance }}] GPU{{ device_id }} Running",
           "refId": "A"
         }
       ],
@@ -293,8 +293,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "loxilb_agent_schedule_waiting_requests{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}",
-          "legendFormat": "Waiting",
+          "expr": "sum(loxilb_agent_schedule_waiting_requests{instance=~\"$instance\",device_id=~\"$device_id\"}) by (instance, device_id)",
+          "legendFormat": "[{{ instance }}] GPU{{ device_id }} Waiting",
           "refId": "A"
         }
       ],
@@ -356,8 +356,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "loxilb_agent_schedule_preemptions_total{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}",
-          "legendFormat": "Preemptions",
+          "expr": "sum(loxilb_agent_schedule_preemptions_total{instance=~\"$instance\",device_id=~\"$device_id\"}) by (instance, device_id)",
+          "legendFormat": "\u26a0\ufe0f [{{ instance }}] GPU{{ device_id }} Preemptions",
           "refId": "A"
         }
       ],
@@ -415,8 +415,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "loxilb_agent_kv_cache_blocks{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}",
-          "legendFormat": "{{state}}",
+          "expr": "loxilb_agent_kv_cache_blocks{instance=~\"$instance\",device_id=~\"$device_id\"}",
+          "legendFormat": "[{{ instance }}] GPU{{ device_id }} - {{state}}",
           "refId": "A"
         }
       ],
@@ -520,8 +520,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.99, sum(rate(loxilb_agent_schedule_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le))",
-          "legendFormat": "Schedule P99",
+          "expr": "histogram_quantile(0.99, sum(rate(loxilb_agent_schedule_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\"}[5m])) by (le, instance, device_id))",
+          "legendFormat": "[{{ instance }}] GPU{{ device_id }} Schedule P99",
           "refId": "A"
         },
         {
@@ -529,8 +529,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum(rate(loxilb_agent_schedule_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le))",
-          "legendFormat": "Schedule P95",
+          "expr": "histogram_quantile(0.95, sum(rate(loxilb_agent_schedule_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\"}[5m])) by (le, instance, device_id))",
+          "legendFormat": "[{{ instance }}] GPU{{ device_id }} Schedule P95",
           "refId": "B"
         },
         {
@@ -538,8 +538,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.50, sum(rate(loxilb_agent_schedule_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le))",
-          "legendFormat": "Schedule P50",
+          "expr": "histogram_quantile(0.50, sum(rate(loxilb_agent_schedule_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\"}[5m])) by (le, instance, device_id))",
+          "legendFormat": "[{{ instance }}] GPU{{ device_id }} Schedule P50",
           "refId": "C"
         }
       ],
@@ -630,8 +630,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.99, sum(rate(loxilb_agent_prefill_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le))",
-          "legendFormat": "Prefill P99",
+          "expr": "histogram_quantile(0.99, sum(rate(loxilb_agent_prefill_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\"}[5m])) by (le, instance, device_id))",
+          "legendFormat": "[{{ instance }}] GPU{{ device_id }} Prefill P99",
           "refId": "A"
         },
         {
@@ -639,8 +639,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum(rate(loxilb_agent_prefill_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le))",
-          "legendFormat": "Prefill P95",
+          "expr": "histogram_quantile(0.95, sum(rate(loxilb_agent_prefill_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\"}[5m])) by (le, instance, device_id))",
+          "legendFormat": "[{{ instance }}] GPU{{ device_id }} Prefill P95",
           "refId": "B"
         },
         {
@@ -648,8 +648,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.50, sum(rate(loxilb_agent_prefill_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le))",
-          "legendFormat": "Prefill P50",
+          "expr": "histogram_quantile(0.50, sum(rate(loxilb_agent_prefill_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\"}[5m])) by (le, instance, device_id))",
+          "legendFormat": "[{{ instance }}] GPU{{ device_id }} Prefill P50",
           "refId": "C"
         }
       ],
@@ -740,8 +740,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.99, sum(rate(loxilb_agent_decode_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le))",
-          "legendFormat": "Decode P99",
+          "expr": "histogram_quantile(0.99, sum(rate(loxilb_agent_decode_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\"}[5m])) by (le, instance, device_id))",
+          "legendFormat": "[{{ instance }}] GPU{{ device_id }} Decode P99",
           "refId": "A"
         },
         {
@@ -749,8 +749,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum(rate(loxilb_agent_decode_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le))",
-          "legendFormat": "Decode P95",
+          "expr": "histogram_quantile(0.95, sum(rate(loxilb_agent_decode_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\"}[5m])) by (le, instance, device_id))",
+          "legendFormat": "[{{ instance }}] GPU{{ device_id }} Decode P95",
           "refId": "B"
         },
         {
@@ -758,8 +758,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.50, sum(rate(loxilb_agent_decode_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le))",
-          "legendFormat": "Decode P50",
+          "expr": "histogram_quantile(0.50, sum(rate(loxilb_agent_decode_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\"}[5m])) by (le, instance, device_id))",
+          "legendFormat": "[{{ instance }}] GPU{{ device_id }} Decode P50",
           "refId": "C"
         }
       ],
@@ -850,8 +850,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.99, sum(rate(loxilb_agent_forward_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le))",
-          "legendFormat": "Forward P99",
+          "expr": "histogram_quantile(0.99, sum(rate(loxilb_agent_forward_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\"}[5m])) by (le, instance, device_id))",
+          "legendFormat": "[{{ instance }}] GPU{{ device_id }} Forward P99",
           "refId": "A"
         },
         {
@@ -859,8 +859,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum(rate(loxilb_agent_forward_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le))",
-          "legendFormat": "Forward P95",
+          "expr": "histogram_quantile(0.95, sum(rate(loxilb_agent_forward_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\"}[5m])) by (le, instance, device_id))",
+          "legendFormat": "[{{ instance }}] GPU{{ device_id }} Forward P95",
           "refId": "B"
         },
         {
@@ -868,8 +868,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.50, sum(rate(loxilb_agent_forward_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le))",
-          "legendFormat": "Forward P50",
+          "expr": "histogram_quantile(0.50, sum(rate(loxilb_agent_forward_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\"}[5m])) by (le, instance, device_id))",
+          "legendFormat": "[{{ instance }}] GPU{{ device_id }} Forward P50",
           "refId": "C"
         }
       ],
@@ -960,8 +960,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.99, sum(rate(loxilb_agent_sample_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le))",
-          "legendFormat": "Sample P99",
+          "expr": "histogram_quantile(0.99, sum(rate(loxilb_agent_sample_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\"}[5m])) by (le, instance, device_id))",
+          "legendFormat": "[{{ instance }}] GPU{{ device_id }} Sample P99",
           "refId": "A"
         },
         {
@@ -969,8 +969,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum(rate(loxilb_agent_sample_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le))",
-          "legendFormat": "Sample P95",
+          "expr": "histogram_quantile(0.95, sum(rate(loxilb_agent_sample_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\"}[5m])) by (le, instance, device_id))",
+          "legendFormat": "[{{ instance }}] GPU{{ device_id }} Sample P95",
           "refId": "B"
         },
         {
@@ -978,8 +978,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.50, sum(rate(loxilb_agent_sample_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[5m])) by (le))",
-          "legendFormat": "Sample P50",
+          "expr": "histogram_quantile(0.50, sum(rate(loxilb_agent_sample_duration_seconds_bucket{instance=~\"$instance\",device_id=~\"$device_id\"}[5m])) by (le, instance, device_id))",
+          "legendFormat": "[{{ instance }}] GPU{{ device_id }} Sample P50",
           "refId": "C"
         }
       ],
@@ -1070,8 +1070,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "rate(loxilb_agent_requests_total{instance=~\"$instance\",device_id=~\"$device_id\",node=~\"$node\"}[1m])",
-          "legendFormat": "Request Rate",
+          "expr": "sum(rate(loxilb_agent_requests_total{instance=~\"$instance\",device_id=~\"$device_id\"}[1m])) by (instance, device_id)",
+          "legendFormat": "[{{ instance }}] GPU{{ device_id }} Request Rate",
           "refId": "A"
         }
       ],
@@ -1143,33 +1143,6 @@
         "regex": "",
         "skipUrlSync": false,
         "sort": 3,
-        "type": "query"
-      },
-      {
-        "current": {
-          "selected": false,
-          "text": "All",
-          "value": "$__all"
-        },
-        "datasource": {
-          "type": "prometheus",
-          "uid": "prometheus"
-        },
-        "definition": "label_values(loxilb_agent_requests_total{instance=~\"$instance\"}, node)",
-        "hide": 0,
-        "includeAll": true,
-        "label": "Node",
-        "multi": true,
-        "name": "node",
-        "options": [],
-        "query": {
-          "query": "label_values(loxilb_agent_requests_total{instance=~\"$instance\"}, node)",
-          "refId": "PrometheusVariableQueryEditor-VariableQuery"
-        },
-        "refresh": 1,
-        "regex": "",
-        "skipUrlSync": false,
-        "sort": 1,
         "type": "query"
       }
     ]

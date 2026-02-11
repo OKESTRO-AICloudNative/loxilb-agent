@@ -37,6 +37,7 @@ type VLLMMarkerMonitorConfig struct {
 	BPFObjectPath string // Path to vllm_marker_uprobe.o
 	LibraryPath   string // Path to libvllm_markers.so
 	EnableMetrics bool   // Enable Prometheus metrics
+	InstanceID    string // Node instance identifier
 }
 
 // VLLMMarkerMonitor wraps the aimon vLLM marker monitor for gpumon integration
@@ -61,6 +62,12 @@ func NewVLLMMarkerMonitor(config *VLLMMarkerMonitorConfig) (*VLLMMarkerMonitor, 
 	}
 
 	aimonMonitor := vllm.NewVLLMMarkerMonitor(aimonConfig)
+
+	// Set instance ID if provided
+	if config.InstanceID != "" {
+		aimonMonitor.SetInstanceID(config.InstanceID)
+		logrus.WithField("instance_id", config.InstanceID).Debug("[vllm-marker] Instance ID set")
+	}
 
 	// Initialize immediately so metrics are available for registration
 	if err := aimonMonitor.Initialize(context.Background()); err != nil {

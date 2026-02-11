@@ -19,6 +19,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"os/signal"
 	"syscall"
@@ -50,6 +51,7 @@ Provides real-time GPU resource monitoring and intelligent endpoint health manag
 	// Add command-line flags
 	rootCmd.PersistentFlags().StringVarP(&opts.ConfigFile, "config", "c", "/etc/gpu-agent/config.yaml", "Config file path")
 	rootCmd.PersistentFlags().StringVar(&opts.LogLevel, "log-level", "info", "Log level (debug, info, warn, error)")
+	rootCmd.PersistentFlags().StringVar(&opts.InstanceID, "instance-id", "", "Node instance identifier (auto-detected if not specified)")
 	rootCmd.PersistentFlags().StringSliceVar(&opts.GPUIDs, "gpu-ids", []string{"all"}, "GPU IDs to monitor (comma-separated or 'all')")
 	rootCmd.PersistentFlags().DurationVar(&opts.MetricsInterval, "metrics-interval", 5*time.Second, "Metrics collection interval")
 	rootCmd.PersistentFlags().StringVar(&opts.PrometheusAddr, "prometheus-addr", ":9090", "Prometheus metrics server address")
@@ -113,6 +115,14 @@ func runAgent(opts *options.Options, cmd *cobra.Command) error {
 		return fmt.Errorf("failed to load config: %v", err)
 	}
 
+	// Auto-detect instance ID if not specified
+	if opts.InstanceID == "" {
+		opts.InstanceID = detectInstanceID()
+		logrus.WithField("instance_id", opts.InstanceID).Info("Auto-detected instance identifier")
+	} else {
+		logrus.WithField("instance_id", opts.InstanceID).Info("Using specified instance identifier")
+	}
+
 	// Create GPU monitor
 	monitor, err := gpumon.NewGPUMonitor(opts)
 	if err != nil {
@@ -144,4 +154,57 @@ func runAgent(opts *options.Options, cmd *cobra.Command) error {
 
 	logrus.Info("GPU agent stopped")
 	return nil
+}
+
+// detectInstanceID attempts to determine a unique instance identifier for this node
+// Priority: External IP > Internal IP > Hostname
+func detectInstanceID() string {
+	// Try to get external IP first (for cloud environments)
+	if externalIP := getExternalIP(); externalIP != "" {
+		return externalIP
+	}
+
+	// Try to get primary internal IP
+	if internalIP := getInternalIP(); internalIP != "" {
+		return internalIP
+	}
+
+	// Fallback to hostname
+	if hostname, err := os.Hostname(); err == nil {
+		return hostname
+	}
+
+	// Ultimate fallback
+	return "localhost"
+}
+
+// getExternalIP attempts to get the primary outbound IP address
+func getExternalIP() string {
+	// Connect to a public IP to determine outbound interface
+	// This doesn't actually send data, just resolves the routing
+	conn, err := net.Dial("udp", "8.8.8.8:80")
+	if err != nil {
+		return ""
+	}
+	defer conn.Close()
+
+	localAddr := conn.LocalAddr().(*net.UDPAddr)
+	return localAddr.IP.String()
+}
+
+// getInternalIP gets the first non-loopback IP address
+func getInternalIP() string {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return ""
+	}
+
+	for _, addr := range addrs {
+		if ipnet, ok := addr.(*net.IPNet); ok && !ipnet.IP.IsLoopback() {
+			if ipnet.IP.To4() != nil {
+				return ipnet.IP.String()
+			}
+		}
+	}
+	return ""
 }

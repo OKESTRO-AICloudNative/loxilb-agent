@@ -23,7 +23,8 @@ import (
 // CommonProbeMetrics holds all Prometheus metrics for Tier 1 common probes
 // Uses namespace "loxilb_agent" for consistency with existing metrics
 type CommonProbeMetrics struct {
-	namespace string // "loxilb_agent"
+	namespace  string // "loxilb_agent"
+	instanceID string // Node instance identifier
 
 	// ============================================================
 	// Latency Metrics (Golden Signal #1)
@@ -132,13 +133,17 @@ type CommonProbeMetrics struct {
 }
 
 // NewCommonProbeMetrics creates a new metrics registry
-func NewCommonProbeMetrics(namespace string) (*CommonProbeMetrics, error) {
+func NewCommonProbeMetrics(namespace string, instanceID string) (*CommonProbeMetrics, error) {
 	if namespace == "" {
 		namespace = "loxilb_agent"
 	}
+	if instanceID == "" {
+		instanceID = "localhost"
+	}
 
 	m := &CommonProbeMetrics{
-		namespace: namespace,
+		namespace:  namespace,
+		instanceID: instanceID,
 	}
 
 	// ============================================================
@@ -234,7 +239,7 @@ func NewCommonProbeMetrics(namespace string) (*CommonProbeMetrics, error) {
 			Name:      "network_latency_p99_ms",
 			Help:      "DEPRECATED: P99 network latency in milliseconds. Use histogram_quantile(0.99, loxilb_agent_network_latency_seconds_bucket) instead.",
 		},
-		[]string{"pid", "sport", "dport"},
+		[]string{"instance", "pid", "sport", "dport"},
 	)
 
 	// Histogram for proper percentile calculation
@@ -250,7 +255,7 @@ func NewCommonProbeMetrics(namespace string) (*CommonProbeMetrics, error) {
 				0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, // 100ms - 10s
 			},
 		},
-		[]string{"pid", "sport", "dport"},
+		[]string{"instance", "pid", "sport", "dport"},
 	)
 
 	m.networkLatencyP95Ms = prometheus.NewGaugeVec(
@@ -259,7 +264,7 @@ func NewCommonProbeMetrics(namespace string) (*CommonProbeMetrics, error) {
 			Name:      "network_latency_p95_ms",
 			Help:      "DEPRECATED: P95 network latency in milliseconds. Use histogram_quantile(0.95, loxilb_agent_network_latency_seconds_bucket) instead.",
 		},
-		[]string{"pid", "sport", "dport"},
+		[]string{"instance", "pid", "sport", "dport"},
 	)
 
 	m.networkLatencyP50Ms = prometheus.NewGaugeVec(
@@ -268,7 +273,7 @@ func NewCommonProbeMetrics(namespace string) (*CommonProbeMetrics, error) {
 			Name:      "network_latency_p50_ms",
 			Help:      "DEPRECATED: P50 network latency in milliseconds. Use histogram_quantile(0.50, loxilb_agent_network_latency_seconds_bucket) instead.",
 		},
-		[]string{"pid", "sport", "dport"},
+		[]string{"instance", "pid", "sport", "dport"},
 	)
 
 	m.networkErrorsTotal = prometheus.NewCounterVec(
@@ -277,7 +282,7 @@ func NewCommonProbeMetrics(namespace string) (*CommonProbeMetrics, error) {
 			Name:      "network_errors_total",
 			Help:      "Total network errors (TCP retransmissions, timeouts)",
 		},
-		[]string{"pid", "error_type"},
+		[]string{"instance", "pid", "error_type"},
 	)
 
 	m.networkTimeoutsTotal = prometheus.NewCounterVec(
@@ -286,7 +291,7 @@ func NewCommonProbeMetrics(namespace string) (*CommonProbeMetrics, error) {
 			Name:      "network_timeouts_total",
 			Help:      "Total network timeouts",
 		},
-		[]string{"pid"},
+		[]string{"instance", "pid"},
 	)
 
 	m.networkConnectionsActive = prometheus.NewGaugeVec(
@@ -295,7 +300,7 @@ func NewCommonProbeMetrics(namespace string) (*CommonProbeMetrics, error) {
 			Name:      "network_connections_active",
 			Help:      "Active network connections",
 		},
-		[]string{"pid", "state"},
+		[]string{"instance", "pid", "state"},
 	)
 
 	// ============================================================
@@ -328,7 +333,7 @@ func NewCommonProbeMetrics(namespace string) (*CommonProbeMetrics, error) {
 			Name:      "network_bytes_sent_total",
 			Help:      "Total bytes sent over network",
 		},
-		[]string{"pid"},
+		[]string{"instance", "pid"},
 	)
 
 	m.networkBytesReceived = prometheus.NewCounterVec(
@@ -337,7 +342,7 @@ func NewCommonProbeMetrics(namespace string) (*CommonProbeMetrics, error) {
 			Name:      "network_bytes_received_total",
 			Help:      "Total bytes received from network",
 		},
-		[]string{"pid"},
+		[]string{"instance", "pid"},
 	)
 
 	m.networkRetransmissionsTotal = prometheus.NewCounterVec(
@@ -346,7 +351,7 @@ func NewCommonProbeMetrics(namespace string) (*CommonProbeMetrics, error) {
 			Name:      "network_retransmissions_total",
 			Help:      "Total TCP retransmissions",
 		},
-		[]string{"pid"},
+		[]string{"instance", "pid"},
 	)
 
 	m.networkRTTMicroseconds = prometheus.NewHistogramVec(
@@ -356,7 +361,7 @@ func NewCommonProbeMetrics(namespace string) (*CommonProbeMetrics, error) {
 			Help:      "Network RTT histogram in microseconds",
 			Buckets:   []float64{100, 500, 1000, 5000, 10000, 50000, 100000},
 		},
-		[]string{"pid"},
+		[]string{"instance", "pid"},
 	)
 
 	// Connection lifecycle metrics
@@ -366,7 +371,7 @@ func NewCommonProbeMetrics(namespace string) (*CommonProbeMetrics, error) {
 			Name:      "network_connections_total",
 			Help:      "Total number of connections tracked",
 		},
-		[]string{"pid"},
+		[]string{"instance", "pid"},
 	)
 
 	m.networkConnectionsEstablished = prometheus.NewCounterVec(
@@ -375,7 +380,7 @@ func NewCommonProbeMetrics(namespace string) (*CommonProbeMetrics, error) {
 			Name:      "network_connections_established_total",
 			Help:      "Total number of connections established",
 		},
-		[]string{"pid"},
+		[]string{"instance", "pid"},
 	)
 
 	m.networkConnectionsClosed = prometheus.NewCounterVec(
@@ -384,7 +389,7 @@ func NewCommonProbeMetrics(namespace string) (*CommonProbeMetrics, error) {
 			Name:      "network_connections_closed_total",
 			Help:      "Total number of connections closed",
 		},
-		[]string{"pid"},
+		[]string{"instance", "pid"},
 	)
 
 	// Throughput gauges (instantaneous rates)
@@ -394,7 +399,7 @@ func NewCommonProbeMetrics(namespace string) (*CommonProbeMetrics, error) {
 			Name:      "network_throughput_bytes_sent",
 			Help:      "Current network send throughput in bytes/sec",
 		},
-		[]string{"pid"},
+		[]string{"instance", "pid"},
 	)
 
 	m.networkThroughputBytesReceived = prometheus.NewGaugeVec(
@@ -403,7 +408,7 @@ func NewCommonProbeMetrics(namespace string) (*CommonProbeMetrics, error) {
 			Name:      "network_throughput_bytes_received",
 			Help:      "Current network receive throughput in bytes/sec",
 		},
-		[]string{"pid"},
+		[]string{"instance", "pid"},
 	)
 
 	// Retransmission rate gauge
@@ -413,7 +418,7 @@ func NewCommonProbeMetrics(namespace string) (*CommonProbeMetrics, error) {
 			Name:      "network_retransmission_rate",
 			Help:      "Current retransmission rate (retransmits/sec)",
 		},
-		[]string{"pid"},
+		[]string{"instance", "pid"},
 	)
 
 	// RTT statistics gauges
@@ -480,7 +485,7 @@ func NewCommonProbeMetrics(namespace string) (*CommonProbeMetrics, error) {
 			Name:      "sched_voluntary_switches_total",
 			Help:      "Total voluntary context switches",
 		},
-		[]string{"pid"},
+		[]string{"instance", "pid"},
 	)
 
 	m.schedPreemptedSwitchesTotal = prometheus.NewCounterVec(
@@ -489,7 +494,7 @@ func NewCommonProbeMetrics(namespace string) (*CommonProbeMetrics, error) {
 			Name:      "sched_preempted_switches_total",
 			Help:      "Total preempted context switches",
 		},
-		[]string{"pid"},
+		[]string{"instance", "pid"},
 	)
 
 	// ============================================================
@@ -510,7 +515,7 @@ func NewCommonProbeMetrics(namespace string) (*CommonProbeMetrics, error) {
 			Name:      "memory_alloc_failures_total",
 			Help:      "Total memory allocation failures",
 		},
-		[]string{"pid"},
+		[]string{"instance", "pid"},
 	)
 
 	m.memoryOOMKilledPID = prometheus.NewGaugeVec(
@@ -634,27 +639,27 @@ func NewCommonProbeMetrics(namespace string) (*CommonProbeMetrics, error) {
 	m.commonProbeErrors.WithLabelValues("parse_error").Add(0)
 	m.commonProbeEventsFiltered.WithLabelValues().Add(0)
 	m.commonProbeBytesSubmitted.WithLabelValues().Add(0)
-	m.networkBytesSent.WithLabelValues("0").Add(0)
-	m.networkBytesReceived.WithLabelValues("0").Add(0)
-	m.networkConnectionsActive.WithLabelValues("0", "tcp").Set(0)
-	m.networkRetransmissionsTotal.WithLabelValues("0").Add(0)
+	m.networkBytesSent.WithLabelValues(m.instanceID, "0").Add(0)
+	m.networkBytesReceived.WithLabelValues(m.instanceID, "0").Add(0)
+	m.networkConnectionsActive.WithLabelValues(m.instanceID, "0", "tcp").Set(0)
+	m.networkRetransmissionsTotal.WithLabelValues(m.instanceID, "0").Add(0)
 
 	// Initialize latency metrics (need 3 labels: pid, sport, dport)
-	m.networkLatencyP99Ms.WithLabelValues("0", "0", "0").Set(0)
-	m.networkLatencyP95Ms.WithLabelValues("0", "0", "0").Set(0)
-	m.networkLatencyP50Ms.WithLabelValues("0", "0", "0").Set(0)
+	m.networkLatencyP99Ms.WithLabelValues(m.instanceID, "0", "0", "0").Set(0)
+	m.networkLatencyP95Ms.WithLabelValues(m.instanceID, "0", "0", "0").Set(0)
+	m.networkLatencyP50Ms.WithLabelValues(m.instanceID, "0", "0", "0").Set(0)
 
 	// Initialize new connection lifecycle metrics
-	m.networkConnectionsTotal.WithLabelValues("0").Add(0)
-	m.networkConnectionsEstablished.WithLabelValues("0").Add(0)
-	m.networkConnectionsClosed.WithLabelValues("0").Add(0)
+	m.networkConnectionsTotal.WithLabelValues(m.instanceID, "0").Add(0)
+	m.networkConnectionsEstablished.WithLabelValues(m.instanceID, "0").Add(0)
+	m.networkConnectionsClosed.WithLabelValues(m.instanceID, "0").Add(0)
 
 	// Initialize throughput gauges
-	m.networkThroughputBytesSent.WithLabelValues("0").Set(0)
-	m.networkThroughputBytesReceived.WithLabelValues("0").Set(0)
+	m.networkThroughputBytesSent.WithLabelValues(m.instanceID, "0").Set(0)
+	m.networkThroughputBytesReceived.WithLabelValues(m.instanceID, "0").Set(0)
 
 	// Initialize retransmission rate gauge
-	m.networkRetransmissionRate.WithLabelValues("0").Set(0)
+	m.networkRetransmissionRate.WithLabelValues(m.instanceID, "0").Set(0)
 
 	// Initialize RTT statistics gauges
 	m.networkRTTAvgMs.WithLabelValues().Set(0)

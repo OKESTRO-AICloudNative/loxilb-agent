@@ -51,7 +51,7 @@
         "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
         "textMode": "auto"
       },
-      "targets": [{ "expr": "count(loxilb_agent_gpu_utilization_percent)", "legendFormat": "", "refId": "A" }],
+      "targets": [{ "expr": "count(loxilb_agent_gpu_utilization_percent{instance=~\"$instance\",device_id=~\"$device_id\"})", "legendFormat": "[{{ instance }}] Total GPUs", "refId": "A" }],
       "title": "Total GPUs",
       "type": "stat"
     },
@@ -76,7 +76,7 @@
         "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
         "textMode": "auto"
       },
-      "targets": [{ "expr": "sum(loxilb_agent_gpu_memory_total_bytes)", "legendFormat": "", "refId": "A" }],
+      "targets": [{ "expr": "sum(loxilb_agent_gpu_memory_total_bytes{instance=~\"$instance\",device_id=~\"$device_id\"})", "legendFormat": "[{{ instance }}] Total Memory", "refId": "A" }],
       "title": "Total Memory",
       "type": "stat"
     },
@@ -108,7 +108,7 @@
         "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
         "textMode": "auto"
       },
-      "targets": [{ "expr": "sum(loxilb_agent_gpu_memory_free_bytes)", "legendFormat": "", "refId": "A" }],
+      "targets": [{ "expr": "sum(loxilb_agent_gpu_memory_free_bytes{instance=~\"$instance\",device_id=~\"$device_id\"})", "legendFormat": "[{{ instance }}] Available Memory", "refId": "A" }],
       "title": "Available Memory",
       "type": "stat"
     },
@@ -140,7 +140,7 @@
         "showThresholdLabels": false,
         "showThresholdMarkers": true
       },
-      "targets": [{ "expr": "avg(loxilb_agent_gpu_utilization_percent)", "legendFormat": "", "refId": "A" }],
+      "targets": [{ "expr": "avg(loxilb_agent_gpu_utilization_percent{instance=~\"$instance\",device_id=~\"$device_id\"})", "legendFormat": "[{{ instance }}] Avg Utilization", "refId": "A" }],
       "title": "Avg Utilization",
       "type": "gauge"
     },
@@ -172,7 +172,7 @@
         "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
         "textMode": "auto"
       },
-      "targets": [{ "expr": "sum(loxilb_agent_gpu_power_usage_milliwatts) / 1000", "legendFormat": "", "refId": "A" }],
+      "targets": [{ "expr": "sum(loxilb_agent_gpu_power_usage_milliwatts{instance=~\"$instance\",device_id=~\"$device_id\"}) / 1000", "legendFormat": "[{{ instance }}] Total Power", "refId": "A" }],
       "title": "Total Power (W)",
       "type": "stat"
     },
@@ -197,7 +197,7 @@
         "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
         "textMode": "auto"
       },
-      "targets": [{ "expr": "count(loxilb_agent_process_gpu_memory_bytes > 0)", "legendFormat": "", "refId": "A" }],
+      "targets": [{ "expr": "count(loxilb_agent_process_gpu_memory_bytes{instance=~\"$instance\",device_id=~\"$device_id\"} > 0)", "legendFormat": "[{{ instance }}] Active Processes", "refId": "A" }],
       "title": "Active Processes",
       "type": "stat"
     },
@@ -278,9 +278,9 @@
         "sortBy": [{ "desc": false, "displayName": "Avg Util %" }]
       },
       "targets": [
-        { "expr": "avg_over_time(loxilb_agent_gpu_utilization_percent[1h])", "format": "table", "instant": true, "refId": "A" },
-        { "expr": "(loxilb_agent_gpu_memory_used_bytes / loxilb_agent_gpu_memory_total_bytes) * 100", "format": "table", "instant": true, "refId": "B" },
-        { "expr": "(1 - avg_over_time(loxilb_agent_gpu_utilization_percent[1h]) / 100) * 2.50", "format": "table", "instant": true, "refId": "C" }
+        { "expr": "avg_over_time(loxilb_agent_gpu_utilization_percent{instance=~\"$instance\",device_id=~\"$device_id\"}[1h])", "format": "table", "instant": true, "refId": "A" },
+        { "expr": "(loxilb_agent_gpu_memory_used_bytes{instance=~\"$instance\",device_id=~\"$device_id\"} / loxilb_agent_gpu_memory_total_bytes{instance=~\"$instance\",device_id=~\"$device_id\"}) * 100", "format": "table", "instant": true, "refId": "B" },
+        { "expr": "(1 - avg_over_time(loxilb_agent_gpu_utilization_percent{instance=~\"$instance\",device_id=~\"$device_id\"}[1h]) / 100) * 2.50", "format": "table", "instant": true, "refId": "C" }
       ],
       "title": "💸 Underutilized GPUs (Cost Saving Opportunities)",
       "transformations": [
@@ -347,8 +347,8 @@
         "tooltip": { "mode": "multi", "sort": "desc" }
       },
       "targets": [
-        { "expr": "loxilb_agent_gpu_utilization_percent", "legendFormat": "GPU {{ device_id }}", "refId": "A" },
-        { "expr": "avg(loxilb_agent_gpu_utilization_percent)", "legendFormat": "Fleet Average", "refId": "B" }
+        { "expr": "loxilb_agent_gpu_utilization_percent{instance=~\"$instance\",device_id=~\"$device_id\"}", "legendFormat": "[{{ instance }}] GPU{{ device_id }}", "refId": "A" },
+        { "expr": "avg(loxilb_agent_gpu_utilization_percent{instance=~\"$instance\",device_id=~\"$device_id\"})", "legendFormat": "[{{ instance }}] Fleet Average", "refId": "B" }
       ],
       "title": "📉 Utilization Trend (Below 20% = Underutilized)",
       "type": "timeseries"
@@ -379,10 +379,10 @@
         "tooltip": { "mode": "single", "sort": "none" }
       },
       "targets": [
-        { "expr": "count(loxilb_agent_gpu_utilization_percent < 10)", "legendFormat": "Idle (<10%)", "refId": "A" },
-        { "expr": "count(loxilb_agent_gpu_utilization_percent >= 10 and loxilb_agent_gpu_utilization_percent < 30)", "legendFormat": "Low (10-30%)", "refId": "B" },
-        { "expr": "count(loxilb_agent_gpu_utilization_percent >= 30 and loxilb_agent_gpu_utilization_percent < 70)", "legendFormat": "Medium (30-70%)", "refId": "C" },
-        { "expr": "count(loxilb_agent_gpu_utilization_percent >= 70)", "legendFormat": "High (>70%)", "refId": "D" }
+        { "expr": "count(loxilb_agent_gpu_utilization_percent{instance=~\"$instance\",device_id=~\"$device_id\"} < 10)", "legendFormat": "[{{ instance }}] Idle (<10%)", "refId": "A" },
+        { "expr": "count(loxilb_agent_gpu_utilization_percent{instance=~\"$instance\",device_id=~\"$device_id\"} >= 10 and loxilb_agent_gpu_utilization_percent{instance=~\"$instance\",device_id=~\"$device_id\"} < 30)", "legendFormat": "[{{ instance }}] Low (10-30%)", "refId": "B" },
+        { "expr": "count(loxilb_agent_gpu_utilization_percent{instance=~\"$instance\",device_id=~\"$device_id\"} >= 30 and loxilb_agent_gpu_utilization_percent{instance=~\"$instance\",device_id=~\"$device_id\"} < 70)", "legendFormat": "[{{ instance }}] Medium (30-70%)", "refId": "C" },
+        { "expr": "count(loxilb_agent_gpu_utilization_percent{instance=~\"$instance\",device_id=~\"$device_id\"} >= 70)", "legendFormat": "[{{ instance }}] High (>70%)", "refId": "D" }
       ],
       "title": "GPU Utilization Distribution",
       "type": "piechart"
@@ -425,8 +425,8 @@
       },
       "targets": [
         {
-          "expr": "loxilb_agent_gpu_utilization_percent / (loxilb_agent_gpu_power_usage_milliwatts / 1000)",
-          "legendFormat": "GPU {{ device_id }} Efficiency",
+          "expr": "loxilb_agent_gpu_utilization_percent{instance=~\"$instance\",device_id=~\"$device_id\"} / (loxilb_agent_gpu_power_usage_milliwatts{instance=~\"$instance\",device_id=~\"$device_id\"} / 1000)",
+          "legendFormat": "[{{ instance }}] GPU{{ device_id }} Efficiency",
           "refId": "A"
         }
       ],
@@ -498,18 +498,18 @@
       },
       "targets": [
         {
-          "expr": "(sum(loxilb_agent_gpu_memory_used_bytes) / sum(loxilb_agent_gpu_memory_total_bytes)) * 100",
-          "legendFormat": "Current Usage",
+          "expr": "(sum(loxilb_agent_gpu_memory_used_bytes{instance=~\"$instance\",device_id=~\"$device_id\"}) / sum(loxilb_agent_gpu_memory_total_bytes{instance=~\"$instance\",device_id=~\"$device_id\"})) * 100",
+          "legendFormat": "[{{ instance }}] Current Usage",
           "refId": "A"
         },
         {
-          "expr": "predict_linear((sum(loxilb_agent_gpu_memory_used_bytes) / sum(loxilb_agent_gpu_memory_total_bytes))[1h:5m], 86400) * 100",
-          "legendFormat": "Predicted (24h)",
+          "expr": "predict_linear((sum(loxilb_agent_gpu_memory_used_bytes{instance=~\"$instance\",device_id=~\"$device_id\"}) / sum(loxilb_agent_gpu_memory_total_bytes{instance=~\"$instance\",device_id=~\"$device_id\"}))[1h:5m], 86400) * 100",
+          "legendFormat": "[{{ instance }}] Predicted (24h)",
           "refId": "B"
         },
         {
-          "expr": "predict_linear((sum(loxilb_agent_gpu_memory_used_bytes) / sum(loxilb_agent_gpu_memory_total_bytes))[1h:5m], 604800) * 100",
-          "legendFormat": "Predicted (7d)",
+          "expr": "predict_linear((sum(loxilb_agent_gpu_memory_used_bytes{instance=~\"$instance\",device_id=~\"$device_id\"}) / sum(loxilb_agent_gpu_memory_total_bytes{instance=~\"$instance\",device_id=~\"$device_id\"}))[1h:5m], 604800) * 100",
+          "legendFormat": "[{{ instance }}] Predicted (7d)",
           "refId": "C"
         }
       ],
@@ -555,13 +555,13 @@
       },
       "targets": [
         {
-          "expr": "count(loxilb_agent_process_gpu_memory_bytes > 0)",
-          "legendFormat": "Active Processes",
+          "expr": "count(loxilb_agent_process_gpu_memory_bytes{instance=~\"$instance\",device_id=~\"$device_id\"} > 0)",
+          "legendFormat": "[{{ instance }}] Active Processes",
           "refId": "A"
         },
         {
-          "expr": "predict_linear(count(loxilb_agent_process_gpu_memory_bytes > 0)[1h:5m], 86400)",
-          "legendFormat": "Predicted (24h)",
+          "expr": "predict_linear(count(loxilb_agent_process_gpu_memory_bytes{instance=~\"$instance\",device_id=~\"$device_id\"} > 0)[1h:5m], 86400)",
+          "legendFormat": "[{{ instance }}] Predicted (24h)",
           "refId": "B"
         }
       ],
@@ -598,8 +598,8 @@
       },
       "targets": [
         {
-          "expr": "sum by (namespace) (loxilb_agent_process_gpu_memory_bytes)",
-          "legendFormat": "{{ namespace }}",
+          "expr": "sum by (namespace, instance) (loxilb_agent_process_gpu_memory_bytes{instance=~\"$instance\",device_id=~\"$device_id\"})",
+          "legendFormat": "[{{ instance }}] {{ namespace }}",
           "refId": "A"
         }
       ],
@@ -627,8 +627,8 @@
       },
       "targets": [
         {
-          "expr": "count by (namespace) (loxilb_agent_process_gpu_memory_bytes)",
-          "legendFormat": "{{ namespace }}",
+          "expr": "count by (namespace, instance) (loxilb_agent_process_gpu_memory_bytes{instance=~\"$instance\",device_id=~\"$device_id\"})",
+          "legendFormat": "[{{ instance }}] {{ namespace }}",
           "refId": "A"
         }
       ],
@@ -674,8 +674,8 @@
       },
       "targets": [
         {
-          "expr": "sum by (namespace) (loxilb_agent_ebpf_kernel_launches)",
-          "legendFormat": "{{ namespace }}",
+          "expr": "sum by (namespace, instance) (loxilb_agent_ebpf_kernel_launches{instance=~\"$instance\",device_id=~\"$device_id\"})",
+          "legendFormat": "[{{ instance }}] {{ namespace }}",
           "refId": "A"
         }
       ],
@@ -687,7 +687,44 @@
   "schemaVersion": 38,
   "style": "dark",
   "tags": ["gpu", "capacity", "cost", "planning", "ai-infra"],
-  "templating": { "list": [] },
+  "templating": {
+    "list": [
+      {
+        "current": { "selected": false, "text": "All", "value": "$__all" },
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "definition": "label_values(loxilb_agent_gpu_memory_used_bytes, instance)",
+        "hide": 0,
+        "includeAll": true,
+        "label": "Instance",
+        "multi": true,
+        "name": "instance",
+        "options": [],
+        "query": { "query": "label_values(loxilb_agent_gpu_memory_used_bytes, instance)" },
+        "refresh": 2,
+        "regex": "",
+        "skipUrlSync": false,
+        "sort": 1,
+        "type": "query"
+      },
+      {
+        "current": { "selected": false, "text": "All", "value": "$__all" },
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "definition": "label_values(loxilb_agent_gpu_memory_used_bytes{instance=~\"$instance\"}, device_id)",
+        "hide": 0,
+        "includeAll": true,
+        "label": "GPU Device",
+        "multi": true,
+        "name": "device_id",
+        "options": [],
+        "query": { "query": "label_values(loxilb_agent_gpu_memory_used_bytes{instance=~\"$instance\"}, device_id)" },
+        "refresh": 2,
+        "regex": "",
+        "skipUrlSync": false,
+        "sort": 1,
+        "type": "query"
+      }
+    ]
+  },
   "time": { "from": "now-6h", "to": "now" },
   "timepicker": {},
   "timezone": "browser",

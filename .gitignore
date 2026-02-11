@@ -88,5 +88,6 @@ cmd/loxicmd-enterprise/
 # Third-party dependencies
 3rdparty/
 loxilb-agent
-docs/
-
+scripts/
+pkg/mcp
+main.go.mcp

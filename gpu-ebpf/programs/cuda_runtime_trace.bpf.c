@@ -867,6 +867,8 @@ int trace_cuda_launch_kernel_entry(struct pt_regs *ctx)
     u32 tid = pid_tgid & 0xFFFFFFFF;
     u64 timestamp_ns = bpf_ktime_get_ns();
 
+    bpf_printk("[CUDA-KERNEL-DEBUG] cudaLaunchKernel called! PID=%d", pid);
+
     /* Mark this PID as tracked */
     mark_pid_tracked(pid);
 
@@ -924,6 +926,83 @@ int trace_cuda_launch_kernel_entry(struct pt_regs *ctx)
     }
 
     return 0;
+}
+
+/*
+ * Modern CUDA variants (CUDA 11.2+)
+ * PyTorch/vLLM primarily use these instead of cudaLaunchKernel
+ */
+
+/* cudaLaunchKernel_ptsz: Per-thread default stream variant */
+SEC("uprobe/cudaLaunchKernel_ptsz")
+int trace_cuda_launch_kernel_ptsz_entry(struct pt_regs *ctx)
+{
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    u32 pid = pid_tgid >> 32;
+    bpf_printk("[CUDA-KERNEL-DEBUG] cudaLaunchKernel_ptsz called! PID=%d", pid);
+    return trace_cuda_launch_kernel_entry(ctx);
+}
+
+/* cudaLaunchKernelExC: Extended configuration variant */
+SEC("uprobe/cudaLaunchKernelExC")
+int trace_cuda_launch_kernel_exc_entry(struct pt_regs *ctx)
+{
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    u32 pid = pid_tgid >> 32;
+    bpf_printk("[CUDA-KERNEL-DEBUG] cudaLaunchKernelExC called! PID=%d", pid);
+    return trace_cuda_launch_kernel_entry(ctx);
+}
+
+/* cudaLaunchKernelExC_ptsz: Extended config + per-thread stream */
+SEC("uprobe/cudaLaunchKernelExC_ptsz")
+int trace_cuda_launch_kernel_exc_ptsz_entry(struct pt_regs *ctx)
+{
+    return trace_cuda_launch_kernel_entry(ctx);
+}
+
+/* __cudaLaunchKernel: Internal variant (sometimes called directly) */
+SEC("uprobe/__cudaLaunchKernel")
+int trace_cuda_launch_kernel_internal_entry(struct pt_regs *ctx)
+{
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    u32 pid = pid_tgid >> 32;
+    bpf_printk("[CUDA-KERNEL-DEBUG] __cudaLaunchKernel called! PID=%d", pid);
+    return trace_cuda_launch_kernel_entry(ctx);
+}
+
+/* __cudaLaunchKernel_ptsz: Internal + per-thread stream */
+SEC("uprobe/__cudaLaunchKernel_ptsz")
+int trace_cuda_launch_kernel_internal_ptsz_entry(struct pt_regs *ctx)
+{
+    return trace_cuda_launch_kernel_entry(ctx);
+}
+
+/* ============================================================
+ * CUDA Graph Launch Tracking (vLLM uses this for performance)
+ * ============================================================ */
+
+/* cudaGraphLaunch: Launch captured CUDA graph */
+SEC("uprobe/cudaGraphLaunch")
+int trace_cuda_graph_launch_entry(struct pt_regs *ctx)
+{
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    u32 pid = pid_tgid >> 32;
+    bpf_printk("[CUDA-GRAPH-DEBUG] cudaGraphLaunch called! PID=%d", pid);
+    
+    // Treat graph launch as a kernel launch for metrics
+    return trace_cuda_launch_kernel_entry(ctx);
+}
+
+/* cudaGraphLaunch_ptsz: Per-thread stream variant */
+SEC("uprobe/cudaGraphLaunch_ptsz")
+int trace_cuda_graph_launch_ptsz_entry(struct pt_regs *ctx)
+{
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    u32 pid = pid_tgid >> 32;
+    bpf_printk("[CUDA-GRAPH-DEBUG] cudaGraphLaunch_ptsz called! PID=%d", pid);
+    
+    // Treat graph launch as a kernel launch for metrics
+    return trace_cuda_launch_kernel_entry(ctx);
 }
 
 /* ============================================================

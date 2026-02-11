@@ -230,6 +230,9 @@ func getCommonMonitor(handle uintptr) *CommonMonitor {
 
 // CommonMonitorConfig configures the Tier 1 common probe monitor
 type CommonMonitorConfig struct {
+	// Node identification
+	InstanceID string // Node instance identifier
+
 	// Enable specific probe categories
 	EnableNetwork bool
 	EnableSched   bool
@@ -355,7 +358,7 @@ func NewCommonMonitor(config *CommonMonitorConfig, opts *options.Options) (*Comm
 	}
 
 	// Initialize metrics
-	metrics, err := NewCommonProbeMetrics(config.MetricsNamespace)
+	metrics, err := NewCommonProbeMetrics(config.MetricsNamespace, config.InstanceID)
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("failed to create metrics: %w", err)

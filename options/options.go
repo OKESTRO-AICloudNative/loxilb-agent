@@ -29,6 +29,7 @@ type Options struct {
 	// CLI options
 	ConfigFile      string        `yaml:"-"`
 	LogLevel        string        `yaml:"log_level"`
+	InstanceID      string        `yaml:"instance_id"` // Node instance identifier (hostname or IP)
 	GPUIDs          []string      `yaml:"gpu_ids"`
 	MetricsInterval time.Duration `yaml:"metrics_interval"`
 	PrometheusAddr  string        `yaml:"prometheus_addr"`
@@ -55,6 +56,12 @@ type Options struct {
 	// Common Probe (Tier 1) monitoring configuration
 	EnableCommonProbe bool     `yaml:"enable_common_probe"` // Enable Tier 1 Common Probe monitoring
 	ProbeCategories   []string `yaml:"probe_categories"`    // Probe categories (network, scheduler, memory, thermal)
+
+	// MCP server configuration
+	EnableMCPServer  bool   `yaml:"enable_mcp_server"`
+	MCPAddr          string `yaml:"mcp_addr"`
+	MCPPrometheusURL string `yaml:"mcp_prometheus_url"`
+	MCPTransport     string `yaml:"mcp_transport"` // "http" or "stdio"
 
 	// NVML configuration
 	NVML NVMLConfig `yaml:"nvml"`
@@ -147,6 +154,12 @@ func DefaultOptions() *Options {
 		// Common Probe (Tier 1) defaults
 		EnableCommonProbe: false,               // Disabled by default
 		ProbeCategories:   []string{"network"}, // Network only by default
+
+		// MCP server defaults
+		EnableMCPServer:  false,
+		MCPAddr:          ":8888",
+		MCPPrometheusURL: "http://localhost:9090",
+		MCPTransport:     "http",
 	}
 }
 
@@ -161,6 +174,7 @@ func (o *Options) LoadConfigWithOverrides(cliOverrides map[string]bool) error {
 	// Save command-line flags before any modifications
 	cmdLineCUDALibPaths := o.CUDALibPaths
 	cmdLineLogLevel := o.LogLevel
+	cmdLineInstanceID := o.InstanceID
 	cmdLineGPUIDs := o.GPUIDs
 	cmdLineMetricsInterval := o.MetricsInterval
 	cmdLinePrometheusAddr := o.PrometheusAddr
@@ -176,6 +190,10 @@ func (o *Options) LoadConfigWithOverrides(cliOverrides map[string]bool) error {
 	cmdLineEnableVLLMMonitoring := o.EnableVLLMMonitoring
 	cmdLineEnableCommonProbe := o.EnableCommonProbe
 	cmdLineProbeCategories := o.ProbeCategories
+	cmdLineEnableMCPServer := o.EnableMCPServer
+	cmdLineMCPAddr := o.MCPAddr
+	cmdLineMCPPrometheusURL := o.MCPPrometheusURL
+	cmdLineMCPTransport := o.MCPTransport
 
 	// Start with defaults
 	defaults := DefaultOptions()
@@ -195,6 +213,9 @@ func (o *Options) LoadConfigWithOverrides(cliOverrides map[string]bool) error {
 	}
 	if wasSet("log-level") {
 		o.LogLevel = cmdLineLogLevel
+	}
+	if wasSet("instance-id") {
+		o.InstanceID = cmdLineInstanceID
 	}
 	if wasSet("gpu-ids") {
 		o.GPUIDs = cmdLineGPUIDs
@@ -241,6 +262,18 @@ func (o *Options) LoadConfigWithOverrides(cliOverrides map[string]bool) error {
 	if wasSet("probe-categories") {
 		o.ProbeCategories = cmdLineProbeCategories
 	}
+	if wasSet("enable-mcp-server") {
+		o.EnableMCPServer = cmdLineEnableMCPServer
+	}
+	if wasSet("mcp-addr") {
+		o.MCPAddr = cmdLineMCPAddr
+	}
+	if wasSet("mcp-prometheus-url") {
+		o.MCPPrometheusURL = cmdLineMCPPrometheusURL
+	}
+	if wasSet("mcp-transport") {
+		o.MCPTransport = cmdLineMCPTransport
+	}
 
 	// Load from config file if exists
 	if o.ConfigFile != "" {
@@ -260,6 +293,9 @@ func (o *Options) LoadConfigWithOverrides(cliOverrides map[string]bool) error {
 			}
 			if wasSet("log-level") {
 				o.LogLevel = cmdLineLogLevel
+			}
+			if wasSet("instance-id") {
+				o.InstanceID = cmdLineInstanceID
 			}
 			if wasSet("gpu-ids") {
 				o.GPUIDs = cmdLineGPUIDs
@@ -302,6 +338,18 @@ func (o *Options) LoadConfigWithOverrides(cliOverrides map[string]bool) error {
 			}
 			if wasSet("probe-categories") {
 				o.ProbeCategories = cmdLineProbeCategories
+			}
+			if wasSet("enable-mcp-server") {
+				o.EnableMCPServer = cmdLineEnableMCPServer
+			}
+			if wasSet("mcp-addr") {
+				o.MCPAddr = cmdLineMCPAddr
+			}
+			if wasSet("mcp-prometheus-url") {
+				o.MCPPrometheusURL = cmdLineMCPPrometheusURL
+			}
+			if wasSet("mcp-transport") {
+				o.MCPTransport = cmdLineMCPTransport
 			}
 		}
 	}

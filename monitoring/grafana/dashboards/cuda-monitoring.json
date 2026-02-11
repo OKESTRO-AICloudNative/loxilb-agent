@@ -53,7 +53,7 @@
       "gridPos": { "h": 6, "w": 4, "x": 0, "y": 1 },
       "id": 1,
       "options": { "colorMode": "value", "graphMode": "area", "justifyMode": "auto", "orientation": "auto", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "auto" },
-      "targets": [{ "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum(loxilb_agent_cuda_active_alloc_bytes{instance=~\"$instance\",device_id=~\"$device_id\",pid=~\"$pid\"})", "legendFormat": "Active", "refId": "A" }],
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum(loxilb_agent_cuda_active_alloc_bytes{instance=~\"$instance\",device_id=~\"$device_id\",pid=~\"$pid\"})", "legendFormat": "[{{ instance }}] Active", "refId": "A" }],
       "title": "Active Allocations",
       "type": "stat"
     },
@@ -71,7 +71,7 @@
       "gridPos": { "h": 6, "w": 4, "x": 4, "y": 1 },
       "id": 2,
       "options": { "colorMode": "value", "graphMode": "area", "justifyMode": "auto", "orientation": "auto", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "auto" },
-      "targets": [{ "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum(loxilb_agent_cuda_active_allocations{instance=~\"$instance\",device_id=~\"$device_id\",pid=~\"$pid\"})", "legendFormat": "Count", "refId": "A" }],
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum(loxilb_agent_cuda_active_allocations{instance=~\"$instance\",device_id=~\"$device_id\",pid=~\"$pid\"})", "legendFormat": "[{{ instance }}] Count", "refId": "A" }],
       "title": "Active Allocation Objects",
       "type": "stat"
     },
@@ -89,7 +89,7 @@
       "gridPos": { "h": 6, "w": 4, "x": 8, "y": 1 },
       "id": 3,
       "options": { "colorMode": "value", "graphMode": "area", "justifyMode": "auto", "orientation": "auto", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "auto" },
-      "targets": [{ "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum(loxilb_agent_cuda_total_alloc_bytes{instance=~\"$instance\",device_id=~\"$device_id\",pid=~\"$pid\"})", "legendFormat": "Total", "refId": "A" }],
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum(loxilb_agent_cuda_total_alloc_bytes{instance=~\"$instance\",device_id=~\"$device_id\",pid=~\"$pid\"})", "legendFormat": "[{{ instance }}] Total", "refId": "A" }],
       "title": "Total Allocated (Lifetime)",
       "type": "stat"
     },
@@ -107,7 +107,7 @@
       "gridPos": { "h": 6, "w": 4, "x": 12, "y": 1 },
       "id": 4,
       "options": { "colorMode": "value", "graphMode": "area", "justifyMode": "auto", "orientation": "auto", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "auto" },
-      "targets": [{ "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum(loxilb_agent_cuda_total_free_bytes{instance=~\"$instance\",device_id=~\"$device_id\",pid=~\"$pid\"})", "legendFormat": "Freed", "refId": "A" }],
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum(loxilb_agent_cuda_total_free_bytes{instance=~\"$instance\",device_id=~\"$device_id\",pid=~\"$pid\"})", "legendFormat": "[{{ instance }}] Freed", "refId": "A" }],
       "title": "Total Freed (Lifetime)",
       "type": "stat"
     },
@@ -125,7 +125,7 @@
       "gridPos": { "h": 6, "w": 4, "x": 16, "y": 1 },
       "id": 5,
       "options": { "colorMode": "value", "graphMode": "area", "justifyMode": "auto", "orientation": "auto", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "auto" },
-      "targets": [{ "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum(rate(loxilb_agent_cuda_alloc_count{instance=~\"$instance\",device_id=~\"$device_id\",pid=~\"$pid\"}[1m]))", "legendFormat": "Alloc/s", "refId": "A" }],
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum(rate(loxilb_agent_cuda_alloc_count{instance=~\"$instance\",device_id=~\"$device_id\",pid=~\"$pid\"}[1m]))", "legendFormat": "[{{ instance }}] Alloc/s", "refId": "A" }],
       "title": "Allocation Rate",
       "type": "stat"
     },
@@ -143,7 +143,7 @@
       "gridPos": { "h": 6, "w": 4, "x": 20, "y": 1 },
       "id": 6,
       "options": { "colorMode": "value", "graphMode": "area", "justifyMode": "auto", "orientation": "auto", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "auto" },
-      "targets": [{ "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum(rate(loxilb_agent_cuda_free_count{instance=~\"$instance\",device_id=~\"$device_id\",pid=~\"$pid\"}[1m]))", "legendFormat": "Free/s", "refId": "A" }],
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum(rate(loxilb_agent_cuda_free_count{instance=~\"$instance\",device_id=~\"$device_id\",pid=~\"$pid\"}[1m]))", "legendFormat": "[{{ instance }}] Free/s", "refId": "A" }],
       "title": "Free Rate",
       "type": "stat"
     },
@@ -163,7 +163,7 @@
       "id": 10,
       "options": { "legend": { "calcs": ["mean", "max", "last"], "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
       "targets": [
-        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum(loxilb_agent_cuda_active_alloc_bytes{instance=~\"$instance\",device_id=~\"$device_id\",pid=~\"$pid\"}) by (device_id, pid)", "legendFormat": "Device {{device_id}} - PID {{pid}}", "refId": "A" }
+        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum(loxilb_agent_cuda_active_alloc_bytes{instance=~\"$instance\",device_id=~\"$device_id\",pid=~\"$pid\"}) by (device_id, pid, instance)", "legendFormat": "[{{ instance }}] GPU{{ device_id }} - PID{{ pid }}", "refId": "A" }
       ],
       "title": "Active Memory Allocations Over Time",
       "type": "timeseries"
@@ -184,7 +184,7 @@
       "id": 11,
       "options": { "legend": { "calcs": ["mean", "max", "last"], "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
       "targets": [
-        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum(loxilb_agent_cuda_active_allocations{instance=~\"$instance\",device_id=~\"$device_id\",pid=~\"$pid\"}) by (device_id, pid)", "legendFormat": "Device {{device_id}} - PID {{pid}}", "refId": "A" }
+        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum(loxilb_agent_cuda_active_allocations{instance=~\"$instance\",device_id=~\"$device_id\",pid=~\"$pid\"}) by (device_id, pid, instance)", "legendFormat": "[{{ instance }}] GPU{{ device_id }} - PID{{ pid }}", "refId": "A" }
       ],
       "title": "Active Allocation Objects Over Time",
       "type": "timeseries"
@@ -211,7 +211,7 @@
       "gridPos": { "h": 6, "w": 8, "x": 0, "y": 16 },
       "id": 20,
       "options": { "colorMode": "value", "graphMode": "area", "justifyMode": "auto", "orientation": "auto", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "auto" },
-      "targets": [{ "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum(rate(loxilb_agent_cuda_memcpy_h2d_bytes{instance=~\"$instance\",device_id=~\"$device_id\",pid=~\"$pid\"}[1m]))", "legendFormat": "H2D", "refId": "A" }],
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum(rate(loxilb_agent_cuda_memcpy_h2d_bytes{instance=~\"$instance\",device_id=~\"$device_id\",pid=~\"$pid\"}[1m]))", "legendFormat": "↑ [{{ instance }}] H2D", "refId": "A" }],
       "title": "Host → Device Bandwidth",
       "type": "stat"
     },
@@ -229,7 +229,7 @@
       "gridPos": { "h": 6, "w": 8, "x": 8, "y": 16 },
       "id": 21,
       "options": { "colorMode": "value", "graphMode": "area", "justifyMode": "auto", "orientation": "auto", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "auto" },
-      "targets": [{ "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum(rate(loxilb_agent_cuda_memcpy_d2h_bytes{instance=~\"$instance\",device_id=~\"$device_id\",pid=~\"$pid\"}[1m]))", "legendFormat": "D2H", "refId": "A" }],
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum(rate(loxilb_agent_cuda_memcpy_d2h_bytes{instance=~\"$instance\",device_id=~\"$device_id\",pid=~\"$pid\"}[1m]))", "legendFormat": "↓ [{{ instance }}] D2H", "refId": "A" }],
       "title": "Device → Host Bandwidth",
       "type": "stat"
     },
@@ -247,7 +247,7 @@
       "gridPos": { "h": 6, "w": 8, "x": 16, "y": 16 },
       "id": 22,
       "options": { "colorMode": "value", "graphMode": "area", "justifyMode": "auto", "orientation": "auto", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "auto" },
-      "targets": [{ "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum(rate(loxilb_agent_cuda_memcpy_d2d_bytes{instance=~\"$instance\",device_id=~\"$device_id\",pid=~\"$pid\"}[1m]))", "legendFormat": "D2D", "refId": "A" }],
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum(rate(loxilb_agent_cuda_memcpy_d2d_bytes{instance=~\"$instance\",device_id=~\"$device_id\",pid=~\"$pid\"}[1m]))", "legendFormat": "[{{ instance }}] D2D", "refId": "A" }],
       "title": "Device ↔ Device Bandwidth",
       "type": "stat"
     },
@@ -267,9 +267,9 @@
       "id": 23,
       "options": { "legend": { "calcs": ["mean", "max", "last"], "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
       "targets": [
-        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum(rate(loxilb_agent_cuda_memcpy_h2d_bytes{instance=~\"$instance\",device_id=~\"$device_id\",pid=~\"$pid\"}[1m])) by (device_id, pid)", "legendFormat": "H2D - Dev {{device_id}} PID {{pid}}", "refId": "A" },
-        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum(rate(loxilb_agent_cuda_memcpy_d2h_bytes{instance=~\"$instance\",device_id=~\"$device_id\",pid=~\"$pid\"}[1m])) by (device_id, pid)", "legendFormat": "D2H - Dev {{device_id}} PID {{pid}}", "refId": "B" },
-        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum(rate(loxilb_agent_cuda_memcpy_d2d_bytes{instance=~\"$instance\",device_id=~\"$device_id\",pid=~\"$pid\"}[1m])) by (device_id, pid)", "legendFormat": "D2D - Dev {{device_id}} PID {{pid}}", "refId": "C" }
+        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum(rate(loxilb_agent_cuda_memcpy_h2d_bytes{instance=~\"$instance\",device_id=~\"$device_id\",pid=~\"$pid\"}[1m])) by (device_id, pid, instance)", "legendFormat": "H2D [{{ instance }}] GPU{{ device_id }} - PID{{ pid }}", "refId": "A" },
+        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum(rate(loxilb_agent_cuda_memcpy_d2h_bytes{instance=~\"$instance\",device_id=~\"$device_id\",pid=~\"$pid\"}[1m])) by (device_id, pid, instance)", "legendFormat": "D2H [{{ instance }}] GPU{{ device_id }} - PID{{ pid }}", "refId": "B" },
+        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum(rate(loxilb_agent_cuda_memcpy_d2d_bytes{instance=~\"$instance\",device_id=~\"$device_id\",pid=~\"$pid\"}[1m])) by (device_id, pid, instance)", "legendFormat": "D2D [{{ instance }}] GPU{{ device_id }} - PID{{ pid }}", "refId": "C" }
       ],
       "title": "Memory Transfer Bandwidth by Direction",
       "type": "timeseries"
@@ -370,7 +370,7 @@
       "id": 34,
       "options": { "legend": { "calcs": ["mean", "max", "last"], "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
       "targets": [
-        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum(rate(loxilb_agent_cuda_sync_count{instance=~\"$instance\",device_id=~\"$device_id\",pid=~\"$pid\"}[1m])) by (device_id, pid)", "legendFormat": "Device {{device_id}} - PID {{pid}}", "refId": "A" }
+        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum(rate(loxilb_agent_cuda_sync_count{instance=~\"$instance\",device_id=~\"$device_id\",pid=~\"$pid\"}[1m])) by (device_id, pid, instance)", "legendFormat": "[{{ instance }}] GPU{{ device_id }} - PID{{ pid }}", "refId": "A" }
       ],
       "title": "Synchronization Rate Over Time",
       "type": "timeseries"
@@ -391,7 +391,7 @@
       "id": 35,
       "options": { "legend": { "calcs": ["mean", "max", "last"], "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
       "targets": [
-        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum(rate(loxilb_agent_ebpf_kernel_launches{instance=~\"$instance\",device_id=~\"$device_id\",pid=~\"$pid\"}[1m])) by (device_id, pid)", "legendFormat": "Device {{device_id}} - PID {{pid}}", "refId": "A" }
+        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum(rate(loxilb_agent_ebpf_kernel_launches{instance=~\"$instance\",device_id=~\"$device_id\",pid=~\"$pid\"}[1m])) by (device_id, pid, instance)", "legendFormat": "[{{ instance }}] GPU{{ device_id }} - PID{{ pid }}", "refId": "A" }
       ],
       "title": "Kernel Launch Rate Over Time",
       "type": "timeseries"
@@ -442,7 +442,7 @@
       "id": 41,
       "options": { "legend": { "calcs": ["mean", "max", "last"], "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
       "targets": [
-        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "delta(loxilb_agent_cuda_active_alloc_bytes{instance=~\"$instance\",device_id=~\"$device_id\",pid=~\"$pid\"}[5m])", "legendFormat": "Dev {{device_id}} PID {{pid}}", "refId": "A" }
+        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "delta(loxilb_agent_cuda_active_alloc_bytes{instance=~\"$instance\",device_id=~\"$device_id\",pid=~\"$pid\"}[5m])", "legendFormat": "[{{ instance }}] GPU{{ device_id }} - PID{{ pid }}", "refId": "A" }
       ],
       "title": "Memory Growth (5m delta) - Leak Detector",
       "type": "timeseries"

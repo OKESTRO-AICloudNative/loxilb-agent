@@ -172,23 +172,23 @@ func (c *NetworkCollector) readConnTrackerMap() error {
 
 	// Update aggregate metrics with deltas
 	if deltaSent > 0 {
-		c.metrics.networkBytesSent.WithLabelValues("0").Add(float64(deltaSent))
+		c.metrics.networkBytesSent.WithLabelValues(c.metrics.instanceID, "0").Add(float64(deltaSent))
 		logrus.Debugf("[NetworkCollector] Added %d bytes sent to metric", deltaSent)
 	}
 	if deltaRecv > 0 {
-		c.metrics.networkBytesReceived.WithLabelValues("0").Add(float64(deltaRecv))
+		c.metrics.networkBytesReceived.WithLabelValues(c.metrics.instanceID, "0").Add(float64(deltaRecv))
 		logrus.Debugf("[NetworkCollector] Added %d bytes recv to metric", deltaRecv)
 	}
 
 	// Set active connection count (gauge, not cumulative)
 	activeConnCount := c.connTracker.GetActiveCount()
-	c.metrics.networkConnectionsActive.WithLabelValues("0", "tcp").Set(float64(activeConnCount))
+	c.metrics.networkConnectionsActive.WithLabelValues(c.metrics.instanceID, "0", "tcp").Set(float64(activeConnCount))
 
 	// Set total connections count (cumulative)
-	c.metrics.networkConnectionsTotal.WithLabelValues("0").Add(0) // Will be updated by establish/close events
+	c.metrics.networkConnectionsTotal.WithLabelValues(c.metrics.instanceID, "0").Add(0) // Will be updated by establish/close events
 
 	if deltaRetrans > 0 {
-		c.metrics.networkRetransmissionsTotal.WithLabelValues("0").Add(float64(deltaRetrans))
+		c.metrics.networkRetransmissionsTotal.WithLabelValues(c.metrics.instanceID, "0").Add(float64(deltaRetrans))
 	}
 
 	// Calculate and set throughput gauges (bytes/sec over last interval)
@@ -199,9 +199,9 @@ func (c *NetworkCollector) readConnTrackerMap() error {
 		recvRate := float64(deltaRecv) / elapsed
 		retransRate := float64(deltaRetrans) / elapsed
 
-		c.metrics.networkThroughputBytesSent.WithLabelValues("0").Set(sendRate)
-		c.metrics.networkThroughputBytesReceived.WithLabelValues("0").Set(recvRate)
-		c.metrics.networkRetransmissionRate.WithLabelValues("0").Set(retransRate)
+		c.metrics.networkThroughputBytesSent.WithLabelValues(c.metrics.instanceID, "0").Set(sendRate)
+		c.metrics.networkThroughputBytesReceived.WithLabelValues(c.metrics.instanceID, "0").Set(recvRate)
+		c.metrics.networkRetransmissionRate.WithLabelValues(c.metrics.instanceID, "0").Set(retransRate)
 	}
 	c.lastUpdateTime = now
 
@@ -214,7 +214,7 @@ func (c *NetworkCollector) readConnTrackerMap() error {
 		c.metrics.networkRTTAvgMs.WithLabelValues().Set(avgRTTMs)
 		c.metrics.networkRTTMinMs.WithLabelValues().Set(minRTTMs)
 		c.metrics.networkRTTMaxMs.WithLabelValues().Set(maxRTTMs)
-		c.metrics.networkLatencyP99Ms.WithLabelValues("0", "0", "0").Set(maxRTTMs) // P99 approximation
+		c.metrics.networkLatencyP99Ms.WithLabelValues(c.metrics.instanceID, "0", "0", "0").Set(maxRTTMs) // P99 approximation
 	}
 
 	return nil
@@ -269,27 +269,28 @@ func (c *NetworkCollector) processTCPSend(data []byte) error {
 		sportStr := fmt.Sprintf("%d", evt.Sport)
 		dportStr := fmt.Sprintf("%d", evt.Dport)
 
-		logrus.Debugf("[NetworkCollector] TCP Send RTT: %s:%d -> %s:%d, latency_ns=%d (%.3fms), bytes=%d",
-			uint32ToIP(evt.Saddr), evt.Sport, uint32ToIP(evt.Daddr), evt.Dport,
-			evt.LatencyNs, latencyMs, evt.Bytes)
+		// logrus.Debugf("[NetworkCollector] TCP Send RTT: %s:%d -> %s:%d, latency_ns=%d (%.3fms), bytes=%d",
+		// 	uint32ToIP(evt.Saddr), evt.Sport, uint32ToIP(evt.Daddr), evt.Dport,
+		// 	evt.LatencyNs, latencyMs, evt.Bytes)
 
 		// Update latency histogram (NEW: Correct implementation for percentiles)
 		latencySec := float64(evt.LatencyNs) / 1e9 // Convert to seconds for histogram
-		c.metrics.networkLatencyHistogram.WithLabelValues("0", sportStr, dportStr).Observe(latencySec)
+		c.metrics.networkLatencyHistogram.WithLabelValues(c.metrics.instanceID, "0", sportStr, dportStr).Observe(latencySec)
 
 		// Update deprecated gauge metrics (kept for backward compatibility)
-		c.metrics.networkLatencyP99Ms.WithLabelValues("0", sportStr, dportStr).Set(latencyMs)
-		c.metrics.networkLatencyP95Ms.WithLabelValues("0", sportStr, dportStr).Set(latencyMs)
-		c.metrics.networkLatencyP50Ms.WithLabelValues("0", sportStr, dportStr).Set(latencyMs)
+		c.metrics.networkLatencyP99Ms.WithLabelValues(c.metrics.instanceID, "0", sportStr, dportStr).Set(latencyMs)
+		c.metrics.networkLatencyP95Ms.WithLabelValues(c.metrics.instanceID, "0", sportStr, dportStr).Set(latencyMs)
+		c.metrics.networkLatencyP50Ms.WithLabelValues(c.metrics.instanceID, "0", sportStr, dportStr).Set(latencyMs)
 
 		// Update RTT statistics
 		c.metrics.networkRTTAvgMs.WithLabelValues().Set(latencyMs)
 		c.metrics.networkRTTMinMs.WithLabelValues().Set(latencyMs)
 		c.metrics.networkRTTMaxMs.WithLabelValues().Set(latencyMs)
-	} else {
-		logrus.Debugf("[NetworkCollector] TCP Send: %s:%d -> %s:%d, bytes=%d (no latency - from kprobe entry)",
-			uint32ToIP(evt.Saddr), evt.Sport, uint32ToIP(evt.Daddr), evt.Dport, evt.Bytes)
 	}
+	// } else {
+	// 	logrus.Debugf("[NetworkCollector] TCP Send: %s:%d -> %s:%d, bytes=%d (no latency - from kprobe entry)",
+	// 		uint32ToIP(evt.Saddr), evt.Sport, uint32ToIP(evt.Daddr), evt.Dport, evt.Bytes)
+	// }
 
 	return nil
 }
@@ -319,12 +320,12 @@ func (c *NetworkCollector) processTCPRecv(data []byte) error {
 
 		// Update latency histogram (NEW: Correct implementation for percentiles)
 		latencySec := float64(evt.LatencyNs) / 1e9 // Convert to seconds for histogram
-		c.metrics.networkLatencyHistogram.WithLabelValues("0", sportStr, dportStr).Observe(latencySec)
+		c.metrics.networkLatencyHistogram.WithLabelValues(c.metrics.instanceID, "0", sportStr, dportStr).Observe(latencySec)
 
 		// Update deprecated gauge metrics (kept for backward compatibility)
-		c.metrics.networkLatencyP99Ms.WithLabelValues("0", sportStr, dportStr).Set(latencyMs)
-		c.metrics.networkLatencyP95Ms.WithLabelValues("0", sportStr, dportStr).Set(latencyMs)
-		c.metrics.networkLatencyP50Ms.WithLabelValues("0", sportStr, dportStr).Set(latencyMs)
+		c.metrics.networkLatencyP99Ms.WithLabelValues(c.metrics.instanceID, "0", sportStr, dportStr).Set(latencyMs)
+		c.metrics.networkLatencyP95Ms.WithLabelValues(c.metrics.instanceID, "0", sportStr, dportStr).Set(latencyMs)
+		c.metrics.networkLatencyP50Ms.WithLabelValues(c.metrics.instanceID, "0", sportStr, dportStr).Set(latencyMs)
 
 		// Update RTT statistics
 		c.metrics.networkRTTAvgMs.WithLabelValues().Set(latencyMs)
@@ -366,12 +367,12 @@ func (c *NetworkCollector) processRTTUpdate(data []byte) error {
 
 	// Update latency histogram (NEW: Correct implementation for percentiles)
 	latencySec := float64(evt.RTTUs) / 1e6 // Convert microseconds to seconds
-	c.metrics.networkLatencyHistogram.WithLabelValues("0", sportStr, dportStr).Observe(latencySec)
+	c.metrics.networkLatencyHistogram.WithLabelValues(c.metrics.instanceID, "0", sportStr, dportStr).Observe(latencySec)
 
 	// Update deprecated gauge metrics (kept for backward compatibility)
-	c.metrics.networkLatencyP99Ms.WithLabelValues("0", sportStr, dportStr).Set(latencyMs)
-	c.metrics.networkLatencyP95Ms.WithLabelValues("0", sportStr, dportStr).Set(latencyMs)
-	c.metrics.networkLatencyP50Ms.WithLabelValues("0", sportStr, dportStr).Set(latencyMs)
+	c.metrics.networkLatencyP99Ms.WithLabelValues(c.metrics.instanceID, "0", sportStr, dportStr).Set(latencyMs)
+	c.metrics.networkLatencyP95Ms.WithLabelValues(c.metrics.instanceID, "0", sportStr, dportStr).Set(latencyMs)
+	c.metrics.networkLatencyP50Ms.WithLabelValues(c.metrics.instanceID, "0", sportStr, dportStr).Set(latencyMs)
 
 	return nil
 }
@@ -384,7 +385,7 @@ func (c *NetworkCollector) processRetransmit(data []byte) error {
 	}
 
 	c.metrics.commonProbeEventsTotal.WithLabelValues("network_retransmit").Inc()
-	c.metrics.networkErrorsTotal.WithLabelValues("0", "tcp_retransmit").Inc()
+	c.metrics.networkErrorsTotal.WithLabelValues(c.metrics.instanceID, "0", "tcp_retransmit").Inc()
 
 	connKey := FormatConnKeyFromUint32(evt.Saddr, evt.Daddr, evt.Sport, evt.Dport)
 	c.connTracker.GetOrCreate(connKey) // Ensure connection exists
@@ -430,15 +431,15 @@ func (c *NetworkCollector) processConnEstablished(data []byte) error {
 	c.metrics.commonProbeEventsTotal.WithLabelValues("network_conn_established").Inc()
 
 	// Increment connection lifecycle metrics
-	c.metrics.networkConnectionsEstablished.WithLabelValues("0").Inc()
-	c.metrics.networkConnectionsTotal.WithLabelValues("0").Inc()
+	c.metrics.networkConnectionsEstablished.WithLabelValues(c.metrics.instanceID, "0").Inc()
+	c.metrics.networkConnectionsTotal.WithLabelValues(c.metrics.instanceID, "0").Inc()
 
 	connKey := FormatConnKeyFromUint32(evt.Saddr, evt.Daddr, evt.Sport, evt.Dport)
 	c.connTracker.GetOrCreate(connKey) // Create tracked connection
 
 	c.mu.Lock()
 	c.activeConns[connKey.String()] = true
-	c.metrics.networkConnectionsActive.WithLabelValues("0", "tcp").Set(float64(len(c.activeConns)))
+	c.metrics.networkConnectionsActive.WithLabelValues(c.metrics.instanceID, "0", "tcp").Set(float64(len(c.activeConns)))
 	c.mu.Unlock()
 
 	logrus.WithFields(logrus.Fields{
@@ -460,14 +461,14 @@ func (c *NetworkCollector) processConnClosed(data []byte) error {
 	c.metrics.commonProbeEventsTotal.WithLabelValues("network_conn_closed").Inc()
 
 	// Increment closed connections counter
-	c.metrics.networkConnectionsClosed.WithLabelValues("0").Inc()
+	c.metrics.networkConnectionsClosed.WithLabelValues(c.metrics.instanceID, "0").Inc()
 
 	connKey := FormatConnKeyFromUint32(evt.Saddr, evt.Daddr, evt.Sport, evt.Dport)
 
 	c.mu.Lock()
 	delete(c.activeConns, connKey.String())
 	delete(c.rttHistogram, connKey.String())
-	c.metrics.networkConnectionsActive.WithLabelValues("0", "tcp").Set(float64(len(c.activeConns)))
+	c.metrics.networkConnectionsActive.WithLabelValues(c.metrics.instanceID, "0", "tcp").Set(float64(len(c.activeConns)))
 	c.mu.Unlock()
 
 	logrus.WithFields(logrus.Fields{

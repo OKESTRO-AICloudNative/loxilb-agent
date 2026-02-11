@@ -118,6 +118,7 @@ func NewCommonProbeMonitor(config *CommonProbeMonitorConfig, opts *options.Optio
 
 	// Create the underlying commonmon monitor
 	commonmonConfig := &commonmon.CommonMonitorConfig{
+		InstanceID:         opts.InstanceID,
 		EnableNetwork:      enableNetwork,
 		EnableSched:        enableSched,
 		EnableMemory:       enableMemory,
