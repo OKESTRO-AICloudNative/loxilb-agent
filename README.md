@@ -184,8 +184,7 @@ kubectl logs -l app=loxilb-ebpf-agent -f
 - **[Quick Start Guide](#-quick-start)** - Get up and running in 5 minutes
 - **[Configuration Reference](#configuration)** - All configuration options
 - **[Metrics Reference](#-available-metrics)** - Complete list of 53 Prometheus metrics
-- **[Validation Results](VALIDATION_RESULTS.md)** - Production validation with 688K+ events
-- **[Monitoring Stack Setup](monitoring/MONITORING_OVERVIEW.md)** - Prometheus + Grafana + 8 dashboards
+- **[Monitoring Stack Setup](monitoring/README.md)** - Prometheus + Grafana + 8 dashboards
 
 ### For Developers
 
@@ -218,9 +217,9 @@ kubectl logs -l app=loxilb-ebpf-agent -f
 |-------|----------|
 | How do I monitor network latency? | [Common Probe Guide](docs/COMMON_PROBE/PHASE1_2_COMPLETION_STATUS.md) |
 | How do I track vLLM inference stages? | [vLLM Implementation Deep Dive](docs/VLLM_PROBE/VLLM_MONITORING_IMPLEMENTATION_DEEPDIVE.md) |
-| Why are CUDA metrics zero for vLLM? | [Validation Results - Issue 1](VALIDATION_RESULTS.md#issue-1-cuda-probe-shows-zero-tracking) |
+| Why are CUDA metrics zero for vLLM? | [CUDA Probe Implementation](docs/CUDA_PROBE/00_IMPLEMENTATION_OVERVIEW.md) |
 | How to add new metrics? | [Monitoring Developer Reference](docs/MONITORING_DEVELOPER_REFERENCE.md) |
-| What dashboards are available? | [Monitoring Overview](monitoring/MONITORING_OVERVIEW.md) (8 dashboards, 132 panels) |
+| What dashboards are available? | [Monitoring Overview](monitoring/README.md) (8 dashboards, 132 panels) |
 | How to deploy in Kubernetes? | [Deployment Manifests](manifests/) |
 | What's the complete metric list? | [Available Metrics](#-available-metrics) below |
 
@@ -434,7 +433,7 @@ gpu_agent_cuda_sync_duration_total_ns        # Total sync duration (nanoseconds)
 
 **⚠️ Important Note:** PyTorch-based frameworks (vLLM, PyTorch Serve) use internal memory allocators and bypass CUDA Runtime API. Zero CUDA metrics for these workloads is **expected behavior**. Use NVML metrics (`loxilb_agent_gpu_memory_used_bytes`) for memory tracking.
 
-**See:** [CUDA Probe Implementation](docs/CUDA_PROBE/00_IMPLEMENTATION_OVERVIEW.md) | [Validation Results](VALIDATION_RESULTS.md#issue-1-cuda-probe-shows-zero-tracking)
+**See:** [CUDA Probe Implementation](docs/CUDA_PROBE/00_IMPLEMENTATION_OVERVIEW.md)
 
 ---
 
@@ -475,8 +474,7 @@ loxilb_agent_gpu_kv_cache_usage_percent      # KV cache utilization
 
 **All metrics include labels:**  `node`, `device_id`, `request_id` (for correlation)
 
-**Validation Status:** ✅ 95 requests tracked, 3193s decode duration, correct lifecycle tracking  
-**See:** [vLLM Implementation Deep Dive](docs/VLLM_PROBE/VLLM_MONITORING_IMPLEMENTATION_DEEPDIVE.md) | [Validation Results](VALIDATION_RESULTS.md)
+**See:** [vLLM Implementation Deep Dive](docs/VLLM_PROBE/VLLM_MONITORING_IMPLEMENTATION_DEEPDIVE.md)
 
 ---
 
@@ -550,7 +548,7 @@ loxilb_agent_network_latency_seconds_bucket
   and on(node) loxilb_agent_prefill_duration_seconds_bucket
 ```
 
-**Complete metrics and query examples:** [Monitoring Overview](monitoring/MONITORING_OVERVIEW.md)
+**See:** [Monitoring Stack Setup](monitoring/README.md)
 
 ---
 
@@ -562,16 +560,16 @@ Access dashboards at: http://localhost:3000 (after running `./monitoring/start.s
 
 | Dashboard | Focus | Panels | Key Metrics | Operator Guide |
 |-----------|-------|--------|-------------|----------------|
-| **GPU Fleet Overview** | High-level fleet health | 15 | Multi-GPU utilization, memory, temperature | [Guide](monitoring/grafana/dashboards/OPERATOR_GUIDE_GPU_Overview.md) |
-| **CUDA Runtime Monitoring** | CUDA API calls & memory ops | 20 | cudaMalloc, memcpy, sync latency | [Guide](monitoring/grafana/dashboards/OPERATOR_GUIDE_CUDA_Monitoring.md) |
-| **vLLM Inference Monitoring** | Complete inference pipeline | 20 | TTFT, ITL, SLO compliance, queue depth | [Guide](monitoring/grafana/dashboards/OPERATOR_GUIDE_vLLM_Inference.md) |
-| **vLLM Marker Monitoring** | Marker-based lifecycle tracking | 12 | Prefill/decode phases, request correlation | [Guide](monitoring/grafana/dashboards/OPERATOR_GUIDE_vLLM_Markers.md) |
-| **GPU SLO Dashboard** | Service level objectives | 17 | SLO violations, health scores | [Guide](monitoring/grafana/dashboards/OPERATOR_GUIDE_GPU_SLO.md) |
-| **GPU Capacity Planning** | Resource planning & forecasting | 15 | Growth trends, capacity predictions | [Guide](monitoring/grafana/dashboards/OPERATOR_GUIDE_GPU_Capacity_Planning.md) |
-| **GPU Troubleshooting** | Diagnostics & debugging | 13 | Throttling, errors, anomalies | [Guide](monitoring/grafana/dashboards/OPERATOR_GUIDE_GPU_Troubleshooting.md) |
-| **GPU Process Metrics** | Per-process resource usage | 12 | Process-level GPU memory, CUDA tracking | [Guide](monitoring/grafana/dashboards/OPERATOR_GUIDE_GPU_Processes.md) |
+| **GPU Fleet Overview** | High-level fleet health | 15 | Multi-GPU utilization, memory, temperature | [Guide](docs/GRAFANA_OPERATOR/OPERATOR_GUIDE_GPU_Overview.md) |
+| **CUDA Runtime Monitoring** | CUDA API calls & memory ops | 20 | cudaMalloc, memcpy, sync latency | [Guide](docs/GRAFANA_OPERATOR/OPERATOR_GUIDE_CUDA_Monitoring.md) |
+| **vLLM Inference Monitoring** | Complete inference pipeline | 20 | TTFT, ITL, SLO compliance, queue depth | [Guide](docs/GRAFANA_OPERATOR/OPERATOR_GUIDE_vLLM_Inference.md) |
+| **vLLM Marker Monitoring** | Marker-based lifecycle tracking | 12 | Prefill/decode phases, request correlation | [Guide](docs/GRAFANA_OPERATOR/OPERATOR_GUIDE_vLLM_Markers.md) |
+| **GPU SLO Dashboard** | Service level objectives | 17 | SLO violations, health scores | [Guide](docs/GRAFANA_OPERATOR/OPERATOR_GUIDE_GPU_SLO.md) |
+| **GPU Capacity Planning** | Resource planning & forecasting | 15 | Growth trends, capacity predictions | [Guide](docs/GRAFANA_OPERATOR/OPERATOR_GUIDE_GPU_Capacity_Planning.md) |
+| **GPU Troubleshooting** | Diagnostics & debugging | 13 | Throttling, errors, anomalies | [Guide](docs/GRAFANA_OPERATOR/OPERATOR_GUIDE_GPU_Troubleshooting.md) |
+| **GPU Process Metrics** | Per-process resource usage | 12 | Process-level GPU memory, CUDA tracking | [Guide](docs/GRAFANA_OPERATOR/OPERATOR_GUIDE_GPU_Processes.md) |
 
-**Complete dashboard documentation:** [Operator Guides Index](monitoring/grafana/dashboards/OPERATOR_GUIDES_INDEX.md)
+**Complete dashboard documentation:** [Operator Guides Index](docs/GRAFANA_OPERATOR/OPERATOR_GUIDES_INDEX.md)
 
 ### Quick Start Monitoring Stack
 
@@ -586,9 +584,7 @@ open http://localhost:9090  # Prometheus
 open http://localhost:9093  # Alertmanager
 ```
 
-**See:** [Monitoring Stack Setup](monitoring/MONITORING_OVERVIEW.md) | [Multi-Instance Setup](monitoring/grafana/MULTI_INSTANCE_SETUP.md)
-
-[Complete metrics reference →](docs/IMPLEMENTATION_COMPLETE.md#appendix-metric-reference)
+**See:** [Monitoring Stack Setup](monitoring/README.md)
 
 ---
 
@@ -742,13 +738,9 @@ make test
 # Integration testing
 cd test-workloads
 ./run_vllm_benchmark.sh                      # vLLM load test
-
-# Validation reports
-cat VALIDATION_RESULTS.md                    # Production validation results
 ```
 
-**Validation Status:** ✅ 688,536 network events, 95 vLLM requests, 20.7GB GPU memory tracked, 0 drops  
-**See:** [Validation Results](VALIDATION_RESULTS.md) | [Probe Implementation Analysis](docs/PROBE_IMPLEMENTATION_ANALYSIS.md)
+**See:** [Probe Implementation Analysis](docs/PROBE_IMPLEMENTATION_ANALYSIS.md)
 
 ---
 
@@ -782,7 +774,7 @@ loxilb_agent_gpu_memory_used_bytes{device_id="0"}
 gpu_agent_cuda_active_alloc_bytes{pid="12345"}  # Will be zero for PyTorch
 ```
 
-**See:** [Validation Results - Issue 1](VALIDATION_RESULTS.md#issue-1-cuda-probe-shows-zero-tracking) | [CUDA Probe Docs](docs/CUDA_PROBE/00_IMPLEMENTATION_OVERVIEW.md)
+**See:** [CUDA Probe Implementation](docs/CUDA_PROBE/00_IMPLEMENTATION_OVERVIEW.md)
 
 ---
 
@@ -1104,6 +1096,5 @@ Apache License 2.0 - see [LICENSE](LICENSE) for details.
 - [Common Probe Status](docs/COMMON_PROBE/PHASE1_2_COMPLETION_STATUS.md) - Network monitoring (Phase 1-2 complete)
 - [CUDA Probe Overview](docs/CUDA_PROBE/00_IMPLEMENTATION_OVERVIEW.md) - CUDA Runtime API monitoring
 - [vLLM Implementation](docs/VLLM_PROBE/VLLM_MONITORING_IMPLEMENTATION_DEEPDIVE.md) - vLLM inference monitoring
-- [Validation Results](VALIDATION_RESULTS.md) - Production validation report
-- [Monitoring Overview](monitoring/MONITORING_OVERVIEW.md) - Complete metrics catalog
-- [Operator Guides](monitoring/grafana/dashboards/OPERATOR_GUIDES_INDEX.md) - Dashboard documentation
+- [Monitoring Overview](monitoring/README.md) - Complete metrics catalog
+- [Operator Guides](docs/GRAFANA_OPERATOR/OPERATOR_GUIDES_INDEX.md) - Dashboard documentation
