@@ -207,9 +207,7 @@ kubectl logs -l app=loxilb-ebpf-agent -f
   - [Implementation Deep Dive](docs/VLLM_PROBE/VLLM_MONITORING_IMPLEMENTATION_DEEPDIVE.md)
   - [Production Instrumentation Plan](docs/VLLM_PROBE/VLLM_PRODUCTION_INSTRUMENTATION_PLAN.md)
 
-- **[Monitoring Developer Reference](docs/MONITORING_DEVELOPER_REFERENCE.md)** - How to add new metrics
-- **[Probe Implementation Analysis](docs/PROBE_IMPLEMENTATION_ANALYSIS.md)** - Validation and anomaly investigation
-- **[Fix Implementation Summary](docs/FIX_IMPLEMENTATION_SUMMARY.md)** - Recent bug fixes and improvements
+- **[Monitoring Developer Reference](docs/GRAFANA_OPERATOR/MONITORING_DEVELOPER_REFERENCE.md)** - How to add new metrics
 
 ### Quick Reference
 
@@ -218,7 +216,7 @@ kubectl logs -l app=loxilb-ebpf-agent -f
 | How do I monitor network latency? | [Common Probe Guide](docs/COMMON_PROBE/PHASE1_2_COMPLETION_STATUS.md) |
 | How do I track vLLM inference stages? | [vLLM Implementation Deep Dive](docs/VLLM_PROBE/VLLM_MONITORING_IMPLEMENTATION_DEEPDIVE.md) |
 | Why are CUDA metrics zero for vLLM? | [CUDA Probe Implementation](docs/CUDA_PROBE/00_IMPLEMENTATION_OVERVIEW.md) |
-| How to add new metrics? | [Monitoring Developer Reference](docs/MONITORING_DEVELOPER_REFERENCE.md) |
+| How to add new metrics? | [Monitoring Developer Reference](docs/GRAFANA_OPERATOR/MONITORING_DEVELOPER_REFERENCE.md) |
 | What dashboards are available? | [Monitoring Overview](monitoring/README.md) (8 dashboards, 132 panels) |
 | How to deploy in Kubernetes? | [Deployment Manifests](manifests/) |
 | What's the complete metric list? | [Available Metrics](#-available-metrics) below |
@@ -740,8 +738,6 @@ cd test-workloads
 ./run_vllm_benchmark.sh                      # vLLM load test
 ```
 
-**See:** [Probe Implementation Analysis](docs/PROBE_IMPLEMENTATION_ANALYSIS.md)
-
 ---
 
 ## 🐛 Known Issues & Important Notes
@@ -801,8 +797,6 @@ gpu_agent_cuda_active_alloc_bytes{pid="12345"}  # Will be zero for PyTorch
 
 **Workaround:** Use `loxilb_agent_decode_duration_seconds` for ITL tracking (working correctly)
 
-**See:** [Probe Implementation Analysis](docs/PROBE_IMPLEMENTATION_ANALYSIS.md#anomaly-2-prefill-duration-not-scaling)
-
 ---
 
 ### Fixed Issues (Resolved in v1.0+)
@@ -812,8 +806,6 @@ gpu_agent_cuda_active_alloc_bytes{pid="12345"}  # Will be zero for PyTorch
 **Root Cause:** bpf2go abbreviated function names (`TraceCudaDeviceSync` instead of `TraceCudaDeviceSynchronize`)
 
 **Solution:** Implemented automatic fallback name matching. Fixed in v1.0.
-
-**See:** [Fix Implementation Summary](docs/FIX_IMPLEMENTATION_SUMMARY.md)
 
 ---
 
@@ -831,8 +823,6 @@ histogram_quantile(0.95, rate(loxilb_agent_network_latency_seconds_bucket[5m]))
 # Deprecated (kept for backward compatibility)
 loxilb_agent_network_latency_p95_ms
 ```
-
-**See:** [Fix Implementation Summary](docs/FIX_IMPLEMENTATION_SUMMARY.md#priority-1-network-latency-bug)
 
 ---
 
@@ -1057,7 +1047,7 @@ We welcome contributions! Areas for contribution:
 ### How to Contribute
 
 1. Check [GitHub Issues](https://github.com/netlox-dev/loxilb-agent/issues) for open tasks
-2. Read [Monitoring Developer Reference](docs/MONITORING_DEVELOPER_REFERENCE.md) for implementation patterns
+2. Read [Monitoring Developer Reference](docs/GRAFANA_OPERATOR/MONITORING_DEVELOPER_REFERENCE.md) for implementation patterns
 3. Follow existing code style (see `.editorconfig`)
 4. Add tests for new features
 5. Update documentation (README, operator guides, etc.)
