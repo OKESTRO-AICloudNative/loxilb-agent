@@ -255,6 +255,8 @@ func NewCommonProbeMetrics(namespace string, instanceID string) (*CommonProbeMet
 				0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, // 100ms - 10s
 			},
 		},
+		// Reverted optimization to match collectors.go usage and prevent panics
+		// defined as []string{"instance", "pid", "sport", "dport"} in P99
 		[]string{"instance", "pid", "sport", "dport"},
 	)
 

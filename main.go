@@ -27,6 +27,7 @@ import (
 
 	"github.com/loxilb-io/loxilb-ebpf-agent/options"
 	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/gpumon"
+	mcpserver "github.com/loxilb-io/loxilb-ebpf-agent/pkg/mcp"
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -38,7 +39,7 @@ func main() {
 	var opts options.Options
 
 	rootCmd := &cobra.Command{
-		Use:   "gpu-agent",
+		Use:   "loxilb-agent",
 		Short: "loxilb GPU-aware observability agent",
 		Long: `GPU-aware observability agent for loxilb load balancer.
 Provides real-time GPU resource monitoring and intelligent endpoint health management.`,
@@ -49,7 +50,7 @@ Provides real-time GPU resource monitoring and intelligent endpoint health manag
 	}
 
 	// Add command-line flags
-	rootCmd.PersistentFlags().StringVarP(&opts.ConfigFile, "config", "c", "/etc/gpu-agent/config.yaml", "Config file path")
+	rootCmd.PersistentFlags().StringVarP(&opts.ConfigFile, "config", "c", "/etc/loxilb-agent/config.yaml", "Config file path")
 	rootCmd.PersistentFlags().StringVar(&opts.LogLevel, "log-level", "info", "Log level (debug, info, warn, error)")
 	rootCmd.PersistentFlags().StringVar(&opts.InstanceID, "instance-id", "", "Node instance identifier (auto-detected if not specified)")
 	rootCmd.PersistentFlags().StringSliceVar(&opts.GPUIDs, "gpu-ids", []string{"all"}, "GPU IDs to monitor (comma-separated or 'all')")
@@ -75,6 +76,12 @@ Provides real-time GPU resource monitoring and intelligent endpoint health manag
 	rootCmd.PersistentFlags().StringVar(&opts.ProbeStrategy, "probe-strategy", "auto", "eBPF probe strategy (auto, kprobe-only, uprobe-only, hybrid)")
 	rootCmd.PersistentFlags().BoolVar(&opts.HealthCheck, "health-check", true, "Enable probe health monitoring")
 	rootCmd.PersistentFlags().StringVar(&opts.TraceLevel, "trace-level", "warn", "eBPF trace level (error, warn, info, debug)")
+
+	// MCP server flags
+	rootCmd.PersistentFlags().BoolVar(&opts.EnableMCPServer, "enable-mcp-server", false, "Enable MCP (Model Context Protocol) server")
+	rootCmd.PersistentFlags().StringVar(&opts.MCPAddr, "mcp-addr", ":8888", "MCP server bind address")
+	rootCmd.PersistentFlags().StringVar(&opts.MCPPrometheusURL, "mcp-prometheus-url", "http://localhost:9090", "Prometheus URL for MCP server queries")
+	rootCmd.PersistentFlags().StringVar(&opts.MCPTransport, "mcp-transport", "http", "MCP transport type (http or stdio)")
 
 	if err := rootCmd.Execute(); err != nil {
 		logrus.Fatal(err)
@@ -142,11 +149,41 @@ func runAgent(opts *options.Options, cmd *cobra.Command) error {
 		return fmt.Errorf("failed to start monitor: %v", err)
 	}
 
+	// Start MCP server if enabled
+	var mcpSrv *mcpserver.MCPServer
+	if opts.EnableMCPServer {
+		mcpCfg := mcpserver.DefaultMCPConfig()
+		mcpCfg.Enabled = true
+		mcpCfg.BindAddr = opts.MCPAddr
+		mcpCfg.Transport = opts.MCPTransport
+		mcpCfg.PrometheusURL = opts.MCPPrometheusURL
+		// Enable Prometheus Service Discovery by default
+		mcpCfg.Discovery.Method = "prometheus"
+		mcpCfg.Discovery.PrometheusSD.URL = opts.MCPPrometheusURL
+		mcpCfg.Discovery.PrometheusSD.JobLabel = "loxilb-agent" // Default job name
+
+		var err error
+		mcpSrv, err = mcpserver.NewMCPServer(mcpCfg)
+		if err != nil {
+			return fmt.Errorf("failed to create MCP server: %v", err)
+		}
+
+		if err := mcpSrv.Start(ctx); err != nil {
+			return fmt.Errorf("failed to start MCP server: %v", err)
+		}
+		logrus.WithField("addr", opts.MCPAddr).Info("MCP server started")
+	}
+
 	logrus.Info("GPU agent started successfully")
 
 	// Wait for shutdown signal
 	<-sigCh
 	logrus.Info("Shutdown signal received, stopping agent...")
+
+	// Stop MCP server
+	if mcpSrv != nil {
+		mcpSrv.Stop()
+	}
 
 	// Give monitor time to clean up
 	cancel()

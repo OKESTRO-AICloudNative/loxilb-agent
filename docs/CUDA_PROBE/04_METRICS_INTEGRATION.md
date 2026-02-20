@@ -1,9 +1,13 @@
-# Metrics & Integration Design
+# Metrics & Integration Reference
 
-**Document Version:** 1.0  
+**Document Version:** 1.1  
 **Last Updated:** 2026-01-27  
-**Status:** Design Phase  
-**Prerequisites:** Read all previous design documents (00-03)
+**Status:** ✅ **PHASE 1 METRICS IMPLEMENTED** (Phase 2 metrics are planned)  
+**Prerequisites:** Read all previous documentation (00-03)
+
+---
+
+> **Implementation Note:** This document describes **actual implemented metrics (Phase 1)** and planned metrics (Phase 2). All metrics listed under "Phase 1 CPU-Side Metrics" are operational and exported via Prometheus. GPU execution metrics (Phase 2) are design specifications only.
 
 ---
 
@@ -21,6 +25,10 @@ Define the **metrics export and system integration layer** for production GPU ob
 
 ## 📊 Prometheus Metrics Specification
 
+> **Implementation Status:**
+> - ✅ **Phase 1 Metrics (Categories 1, 2, 4, 5)** - Memory, Data Transfer, Synchronization, Health metrics are **IMPLEMENTED** and operational
+> - 📋 **Phase 2 Metrics (Category 3)** - GPU kernel execution metrics are **PLANNED** (requires GPU-side tracing)
+
 ### Metric Naming Convention
 
 **Format:** `gpu_<category>_<metric>_<unit>`
@@ -28,25 +36,27 @@ Define the **metrics export and system integration layer** for production GPU ob
 **Labels:**
 - `device`: GPU device ID (e.g., "0", "1")
 - `pid`: Process ID
-- `kernel`: Kernel function name
+- `kernel`: Kernel function name (Phase 2 only)
 - `direction`: Data transfer direction (h2d, d2h, d2d)
 - `stream`: CUDA stream ID (when applicable)
 
 ---
 
-### Category 1: Memory Metrics
+### Category 1: Memory Metrics ✅ IMPLEMENTED
 
-| Metric Name | Type | Unit | Labels | Description |
-|-------------|------|------|--------|-------------|
-| `gpu_memory_allocated_bytes` | Gauge | bytes | device, pid | Current allocated memory |
-| `gpu_memory_allocated_total` | Counter | bytes | device, pid | Total bytes allocated (cumulative) |
-| `gpu_memory_freed_total` | Counter | bytes | device, pid | Total bytes freed (cumulative) |
-| `gpu_memory_leak_bytes` | Gauge | bytes | device, pid | Unmatched allocations |
-| `gpu_memory_leak_count` | Gauge | count | device, pid | Number of leaked allocations |
-| `gpu_memory_free_bytes` | Gauge | bytes | device | Available GPU memory |
-| `gpu_memory_total_bytes` | Gauge | bytes | device | Total GPU memory capacity |
-| `gpu_memory_pressure_ratio` | Gauge | ratio | device | Used / Total (0.0-1.0) |
-| `gpu_memory_allocation_errors_total` | Counter | count | device, pid | Failed cudaMalloc calls |
+| Metric Name | Type | Unit | Labels | Description | Status |
+|-------------|------|------|--------|-------------|--------|
+| `gpu_memory_allocated_bytes` | Gauge | bytes | device, pid | Current allocated memory | ✅ Operational |
+| `gpu_memory_allocated_total` | Counter | bytes | device, pid | Total bytes allocated (cumulative) | ✅ Operational |
+| `gpu_memory_freed_total` | Counter | bytes | device, pid | Total bytes freed (cumulative) | ✅ Operational |
+| `gpu_memory_leak_bytes` | Gauge | bytes | device, pid | Unmatched allocations | ✅ Operational |
+| `gpu_memory_leak_count` | Gauge | count | device, pid | Number of leaked allocations | ✅ Operational |
+| `gpu_memory_free_bytes` | Gauge | bytes | device | Available GPU memory | ✅ Operational |
+| `gpu_memory_total_bytes` | Gauge | bytes | device | Total GPU memory capacity | ✅ Operational |
+| `gpu_memory_pressure_ratio` | Gauge | ratio | device | Used / Total (0.0-1.0) | ✅ Operational |
+| `gpu_memory_allocation_errors_total` | Counter | count | device, pid | Failed cudaMalloc calls | ✅ Operational |
+
+**Data Source:** `mem_alloc_map` BPF map + cudaMemGetInfo events
 
 **Example PromQL Queries:**
 ```promql
@@ -62,15 +72,17 @@ gpu_memory_pressure_ratio > 0.9
 
 ---
 
-### Category 2: Data Transfer Metrics
+### Category 2: Data Transfer Metrics ✅ IMPLEMENTED
 
-| Metric Name | Type | Unit | Labels | Description |
-|-------------|------|------|--------|-------------|
-| `gpu_memcpy_bytes_total` | Counter | bytes | device, direction | Total bytes transferred |
-| `gpu_memcpy_operations_total` | Counter | count | device, direction | Number of memcpy calls |
-| `gpu_memcpy_duration_seconds` | Histogram | seconds | device, direction | Transfer duration distribution |
-| `gpu_memcpy_bandwidth_bytes_per_second` | Gauge | bytes/sec | device, direction | Current bandwidth |
-| `gpu_memcpy_bandwidth_utilization_ratio` | Gauge | ratio | device, direction | Actual / Theoretical bandwidth |
+| Metric Name | Type | Unit | Labels | Description | Status |
+|-------------|------|------|--------|-------------|--------|
+| `gpu_memcpy_bytes_total` | Counter | bytes | device, direction | Total bytes transferred | ✅ Operational |
+| `gpu_memcpy_operations_total` | Counter | count | device, direction | Number of memcpy calls | ✅ Operational |
+| `gpu_memcpy_duration_seconds` | Histogram | seconds | device, direction | Transfer duration distribution | ✅ Operational |
+| `gpu_memcpy_bandwidth_bytes_per_second` | Gauge | bytes/sec | device, direction | Current bandwidth | ✅ Operational |
+| `gpu_memcpy_bandwidth_utilization_ratio` | Gauge | ratio | device, direction | Actual / Theoretical bandwidth | ✅ Operational |
+
+**Data Source:** cudaMemcpy/cudaMemcpyAsync entry/exit events with duration calculation
 
 **Histogram Buckets (duration_seconds):**
 ```
@@ -91,23 +103,27 @@ gpu_memcpy_bandwidth_utilization_ratio{direction="h2d"} < 0.5
 
 ---
 
-### Category 3: Kernel Execution Metrics
+### Category 3: Kernel Execution Metrics 📋 PHASE 2 PLANNED
 
-| Metric Name | Type | Unit | Labels | Description |
-|-------------|------|------|--------|-------------|
-| `gpu_kernel_launches_total` | Counter | count | device, kernel | Total kernel launches |
-| `gpu_kernel_duration_seconds` | Histogram | seconds | device, kernel | Kernel execution time |
-| `gpu_kernel_queue_latency_seconds` | Histogram | seconds | device, kernel | Launch → Execution delay |
-| `gpu_kernel_active` | Gauge | count | device | Currently executing kernels |
-| `gpu_kernel_errors_total` | Counter | count | device, kernel | Failed kernel launches |
-| `gpu_warp_divergence_events_total` | Counter | count | device, kernel | Thread divergence occurrences |
+> ⚠️ **NOT YET IMPLEMENTED** - Requires Phase 2 GPU-side tracing with bpftime
+
+| Metric Name | Type | Unit | Labels | Description | Status |
+|-------------|------|------|--------|-------------|--------|
+| `gpu_kernel_launches_total` | Counter | count | device, kernel | Total kernel launches | 📋 Planned |
+| `gpu_kernel_duration_seconds` | Histogram | seconds | device, kernel | Kernel execution time | 📋 Planned |
+| `gpu_kernel_queue_latency_seconds` | Histogram | seconds | device, kernel | Launch → Execution delay | 📋 Planned |
+| `gpu_kernel_active` | Gauge | count | device | Currently executing kernels | 📋 Planned |
+| `gpu_kernel_errors_total` | Counter | count | device, kernel | Failed kernel launches | 📋 Planned |
+| `gpu_warp_divergence_events_total` | Counter | count | device, kernel | Thread divergence occurrences | 📋 Planned |
+
+**Future Data Source:** GPU-side kernel entry/exit events via bpftime probes
 
 **Histogram Buckets (duration/latency_seconds):**
 ```
 0.0001, 0.001, 0.01, 0.1, 0.5, 1.0, 5.0, 10.0, 30.0, +Inf
 ```
 
-**Example PromQL Queries:**
+**Example PromQL Queries (Aspirational):**
 ```promql
 # Kernel launch rate
 rate(gpu_kernel_launches_total[1m])
@@ -121,13 +137,15 @@ histogram_quantile(0.95, rate(gpu_kernel_queue_latency_seconds_bucket[5m])) > 0.
 
 ---
 
-### Category 4: Synchronization Metrics
+### Category 4: Synchronization Metrics ✅ IMPLEMENTED
 
-| Metric Name | Type | Unit | Labels | Description |
-|-------------|------|------|--------|-------------|
-| `gpu_sync_operations_total` | Counter | count | device, type | Total sync calls (type: device/stream/event) |
-| `gpu_sync_duration_seconds` | Histogram | seconds | device, type | Blocking time distribution |
-| `gpu_sync_blocking_time_ratio` | Gauge | ratio | device | Sync time / Total time |
+| Metric Name | Type | Unit | Labels | Description | Status |
+|-------------|------|------|--------|-------------|--------|
+| `gpu_sync_operations_total` | Counter | count | device, type | Total sync calls (type: device/stream/event) | ✅ Operational |
+| `gpu_sync_duration_seconds` | Histogram | seconds | device, type | Blocking time distribution | ✅ Operational |
+| `gpu_sync_blocking_time_ratio` | Gauge | ratio | device | Sync time / Total time | ✅ Operational |
+
+**Data Source:** cudaDeviceSynchronize/cudaStreamSynchronize/cudaEventSynchronize entry/exit events
 
 **Example PromQL Queries:**
 ```promql
@@ -143,15 +161,17 @@ gpu_sync_blocking_time_ratio > 0.3
 
 ---
 
-### Category 5: Health & Status Metrics
+### Category 5: Health & Status Metrics ✅ IMPLEMENTED
 
-| Metric Name | Type | Unit | Labels | Description |
-|-------------|------|------|--------|-------------|
-| `gpu_health_score` | Gauge | score | device | Overall health (0.0-1.0) |
-| `gpu_error_count_total` | Counter | count | device, error_type | CUDA errors by type |
-| `gpu_monitor_events_processed_total` | Counter | count | | eBPF events processed |
-| `gpu_monitor_events_dropped_total` | Counter | count | | Ring buffer overflows |
-| `gpu_monitor_cpu_usage_ratio` | Gauge | ratio | | Monitor CPU overhead |
+| Metric Name | Type | Unit | Labels | Description | Status |
+|-------------|------|------|--------|-------------|--------|
+| `gpu_health_score` | Gauge | score | device | Overall health (0.0-1.0) | ✅ Operational |
+| `gpu_error_count_total` | Counter | count | device, error_type | CUDA errors by type | ✅ Operational |
+| `gpu_monitor_events_processed_total` | Counter | count | | eBPF events processed | ✅ Operational |
+| `gpu_monitor_events_dropped_total` | Counter | count | | Ring buffer overflows | ✅ Operational |
+| `gpu_monitor_cpu_usage_ratio` | Gauge | ratio | | Monitor CPU overhead | ✅ Operational |
+
+**Data Source:** Internal monitoring statistics + CUDA error codes from events
 
 **Example PromQL Queries:**
 ```promql
@@ -167,33 +187,35 @@ rate(gpu_monitor_events_dropped_total[1m]) > 0
 
 ---
 
-## 🌐 Prometheus HTTP Endpoint Implementation
+## 🌐 Prometheus HTTP Endpoint Implementation ✅ IMPLEMENTED
 
 ### Architecture
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│  gpu_metrics_exporter.c (New Component)                         │
+│  prometheus.go (pkg/gpumon/)                                    │
 │                                                                 │
 │  ┌─────────────────────────────────────────────────────────┐    │
-│  │  HTTP Server (libmicrohttpd)                            │    │
+│  │  HTTP Server (promhttp.Handler)                         │    │
 │  │  GET /metrics → Prometheus text format                  │    │
 │  └─────────────────────────────────────────────────────────┘    │
 │                                                                 │
 │  ┌─────────────────────────────────────────────────────────┐    │
-│  │  Metric Registry                                        │    │
-│  │  • Counter: increment(label_values)                     │    │
-│  │  • Gauge: set(label_values, value)                      │    │
-│  │  • Histogram: observe(label_values, value)              │    │
+│  │  Metric Registry (prometheus.Registry)                  │    │
+│  │  • CounterVec: Inc(label_values)                        │    │
+│  │  • GaugeVec: Set(label_values, value)                   │    │
+│  │  • HistogramVec: Observe(label_values, value)           │    │
 │  └─────────────────────────────────────────────────────────┘    │
 │                                                                 │
 │  ┌─────────────────────────────────────────────────────────┐    │
 │  │  Event Processor                                        │    │
-│  │  • Consume gpu_trace_event from ring buffer             │    │
+│  │  • Consume CUDAProcessStats from cuda_uprobe.go         │    │
 │  │  • Update metrics based on event type                   │    │
 │  └─────────────────────────────────────────────────────────┘    │
 └─────────────────────────────────────────────────────────────────┘
 ```
+
+**Implementation:** Uses Go prometheus client library with promhttp handler
 
 ---
 

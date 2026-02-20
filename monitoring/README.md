@@ -266,7 +266,7 @@ For other environments, edit `prometheus/prometheus.yml`:
 - targets: ['172.17.0.1:9090']
 
 # Kubernetes
-- targets: ['gpu-agent.kube-system.svc.cluster.local:9090']
+- targets: ['loxilb-agent.kube-system.svc.cluster.local:9090']
 
 # Multiple nodes
 - targets:

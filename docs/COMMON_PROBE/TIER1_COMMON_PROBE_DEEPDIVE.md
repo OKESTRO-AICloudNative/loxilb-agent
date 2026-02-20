@@ -4,23 +4,34 @@
 
 | Field | Value |
 |-------|-------|
-| Version | 1.1.0 |
-| Status | Technical Reference (Synchronized) |
-| Date | 2026-02-07 |
-| Updated | Synchronized with current loxilb-ebpf-agent architecture |
+| Version | 1.2.0 |
+| Status | Phase 1-2 Complete (Synchronized with Implementation) |
+| Date | 2026-02-13 |
+| Updated | Synchronized with loxilb-ebpf-agent network monitoring implementation |
 | Companion | [TIER1_COMMON_PROBE_IMPLEMENTATION_PLAN.md](./TIER1_COMMON_PROBE_IMPLEMENTATION_PLAN.md) |
 
 ---
 
 ## 1. Overview
 
-This document provides in-depth technical details for implementing the Tier 1 Common Probe infrastructure. It complements the Implementation Plan with:
+This document provides in-depth technical details for the Tier 1 Common Probe infrastructure. It complements the Implementation Plan with:
 
-- Detailed eBPF program patterns
-- Kernel compatibility considerations
-- Performance optimization techniques
+- Detailed eBPF program patterns (kprobe/kretprobe for latency measurement)
+- Kernel compatibility considerations (CO-RE implementation)
+- Performance optimization techniques (zero-copy ring buffer)
 - Debugging and troubleshooting procedures
 - Production deployment patterns
+
+**Current Implementation Status (Phase 1-2 Complete)**:
+- ✅ Ring buffer event streaming (libbpf CGO integration)
+- ✅ Network TCP monitoring (send/recv/retransmit/connect/close)
+- ✅ RTT latency tracking (kprobe entry/kretprobe return pattern)
+- ✅ Connection lifecycle tracking
+- ✅ 14 network metrics operational
+- ✅ 688K+ events processed in production validation
+- 🗓️ Scheduler probes (Phase 3 - planned)
+- 🗓️ Memory probes (Phase 4 - planned)
+- 🗓️ Thermal probes (Phase 5 - planned)
 
 ---
 

@@ -1,12 +1,16 @@
-# Data Structures & Events Design
+# Data Structures & Events Reference
 
-**Document Version:** 1.0  
+**Document Version:** 1.1  
 **Last Updated:** 2026-01-27  
-**Status:** Design Phase  
+**Status:** ✅ **PHASE 1 IMPLEMENTED** (Phase 2 structures are design-only)  
 **Prerequisites:** 
 - Read [00_IMPLEMENTATION_OVERVIEW.md](./00_IMPLEMENTATION_OVERVIEW.md)
 - Read [01_PHASE1_CPU_RUNTIME_TRACING.md](./01_PHASE1_CPU_RUNTIME_TRACING.md)
 - Read [02_PHASE2_GPU_KERNEL_TRACING.md](./02_PHASE2_GPU_KERNEL_TRACING.md)
+
+---
+
+> **Implementation Note:** This document covers **both implemented (Phase 1) and planned (Phase 2) data structures**. Sections marked with ✅ reflect actual code in `gpu_trace_events.h` and `cuda_runtime_trace.bpf.c`. Sections marked with 📋 are design specifications for future implementation.
 
 ---
 

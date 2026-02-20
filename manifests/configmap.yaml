@@ -8,50 +8,71 @@ metadata:
 data:
   config.yaml: |
     # loxilb-ebpf-agent configuration
-    agent:
-      log_level: info
-      metrics_interval: 5s
-      gpu_ids: []  # Empty = all GPUs
+    # All values here can be overridden by CLI flags (CLI takes precedence)
 
+    log_level: info
+    instance_id: ""  # Auto-detected from node IP if empty
+    gpu_ids:
+      - "all"
+    metrics_interval: 5s
+    prometheus_addr: ":9090"
+    grpc_addr: ":50051"
+    test_mode: false
+    dev_mode: false
+
+    # eBPF probe strategy
+    probe_strategy: auto      # auto, kprobe-only, uprobe-only, hybrid
+    health_check: true         # Enable probe health monitoring
+    trace_level: warn          # eBPF trace level (error, warn, info, debug)
+
+    # eBPF configuration
     ebpf:
-      enabled: true
       map_size_proc_stats: 10240
       ringbuf_size_mb: 16
-      sampling_rate: 1  # 1 = 100%, 100 = 1%
-      cuda_lib_path: /usr/local/cuda/lib64/libcudart.so
+      sampling_rate: 0.01       # 1% sampling
+      probe_strategy: auto
+      enable_kprobes: true
+      enable_uprobes: true
+      fallback_enabled: true
+      health_check: true
 
+    # CUDA library paths for uprobe attachment
+    # These paths are used to attach uprobes to CUDA runtime libraries.
+    # In Kubernetes with nvidia-device-plugin, CUDA libraries are available at:
+    #   - /usr/local/cuda/lib64/libcudart.so (host CUDA toolkit)
+    #   - /usr/lib/x86_64-linux-gnu/libcuda.so (nvidia driver)
+    # For PyTorch/vLLM bundled CUDA (inside venv), the agent discovers paths
+    # automatically via /proc/<pid>/maps when hostPID is enabled.
+    cuda_lib_paths: []
+
+    # vLLM monitoring configuration
+    enable_vllm_hello_tracing: false   # Verification tracing (test only)
+    enable_vllm_phase_tracing: false   # Prefill/decode phase detection
+    enable_vllm_monitoring: false      # Full vLLM production monitoring (20+ markers)
+
+    # Common Probe (Tier 1) monitoring - framework-agnostic
+    enable_common_probe: false
+    probe_categories:
+      - network                # Available: network, scheduler, memory, thermal, all
+
+    # MCP (Model Context Protocol) server
+    enable_mcp_server: false
+    mcp_addr: ":8888"
+    mcp_prometheus_url: "http://localhost:9090"
+    mcp_transport: http        # http or stdio
+
+    # NVML configuration
     nvml:
       enabled: true
       polling_interval: 1s
 
+    # Kubernetes integration
     kubernetes:
       enabled: true
-      in_cluster: true
+      kubeconfig: ""           # Empty = in-cluster config
 
+    # loxilb load balancer integration
     loxilb:
       enabled: true
       grpc_endpoint: "loxilb.kube-system.svc.cluster.local:50051"
       health_check_interval: 100ms
-
-    prometheus:
-      enabled: true
-      listen_addr: ":9090"
-      metric_path: "/metrics"
-      namespace: "loxilb_agent"
-
-    grpc:
-      enabled: true
-      listen_addr: ":50051"
-
-    health_scoring:
-      temp_warning: 75
-      temp_critical: 85
-      memory_warning: 0.85
-      memory_critical: 0.95
-      utilization_high: 0.90
-      ecc_error_threshold: 10
-      weight_temperature: 0.25
-      weight_memory: 0.30
-      weight_utilization: 0.20
-      weight_throttling: 0.15
-      weight_errors: 0.10

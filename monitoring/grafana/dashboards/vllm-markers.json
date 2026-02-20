@@ -1087,7 +1087,7 @@
     "inference",
     "markers",
     "llm",
-    "gpu-agent"
+    "loxilb-agent"
   ],
   "templating": {
     "list": [

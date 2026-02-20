@@ -300,6 +300,8 @@ loxilb_agent_kv_cache_hit_ratio
 
 ## Network Metrics
 
+**Note:** These metrics require starting the agent with `--enable-common-probe` and `--probe-categories=network`.
+
 Network performance and TCP health (eBPF-based)
 
 ### Latency

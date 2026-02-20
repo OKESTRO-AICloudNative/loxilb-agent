@@ -975,7 +975,7 @@ cd vllm
 VLLM_OBSERVABILITY=1 python -m vllm.entrypoints.openai.api_server &
 
 # Start agent
-./gpu-agent --dev-mode
+./loxilb-agent --dev-mode
 
 # Send test request
 curl http://localhost:8000/v1/completions \

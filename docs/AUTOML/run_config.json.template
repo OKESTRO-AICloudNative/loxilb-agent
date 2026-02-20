@@ -1,0 +1,25 @@
+{
+  "_comment": "Template for Option 3 Ralph autonomous loop. Copy to run_config.json and fill in your endpoint values. This file is auto-updated by each Ralph iteration.",
+
+  "mlflow_endpoint": "mlflow.ml-platform.svc.cluster.local",
+  "kfp_endpoint": "FILL_IN_YOUR_KFP_IP",
+  "model_name": "h2o_automl_model",
+  "dataset_name": "wine",
+  "max_models": 10,
+  "max_runtime_secs": 180,
+
+  "random_seed": 42,
+  "selection_method": "rf_importance",
+  "feature_subset_ratio": 1.0,
+  "n_features_to_select": 0,
+  "min_variance_threshold": 0.01,
+  "max_correlation": 0.95,
+
+  "enable_production_comparison": true,
+  "promote_if_better": true,
+  "comparison_metric": "accuracy",
+
+  "run_id": null,
+  "final_status": null,
+  "convergence": false
+}

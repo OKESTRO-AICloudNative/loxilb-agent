@@ -114,7 +114,7 @@ sudo ./loxilb-agent \
   --cuda-lib-paths="/home/ubuntu/loxilb-ebpf-agent/3rdparty/vllm/vllm-env/lib/python3.10/site-packages/nvidia/cuda_runtime/lib/libcudart.so.12,/home/ubuntu/loxilb-ebpf-agent/3rdparty/vllm/vllm-env/lib/python3.10/site-packages/torchvision.libs/libcudart.e8e8b82a.so.12" 2>&1 | tee loxilb-agent.log
 
 # Or with custom configuration
-sudo ./loxilb-ebpf-agent --config=/etc/gpu-agent/config.yaml
+sudo ./loxilb-ebpf-agent --config=/etc/loxilb-agent/config.yaml
 ```
 
 **Verify it's working:**
@@ -610,7 +610,7 @@ make -C gpu-ebpf test              # eBPF tests
 ### Configuration Options
 
 ```yaml
-# /etc/gpu-agent/config.yaml (example)
+# /etc/loxilb-agent/config.yaml (example)
 log_level: info
 gpu_ids: ["0", "1", "2", "3"]  # or ["all"]
 metrics_interval: 5s
@@ -655,7 +655,7 @@ All command-line flags override configuration file settings:
 ```bash
 sudo ./loxilb-ebpf-agent \
   # Configuration & Logging
-  --config=/etc/gpu-agent/config.yaml \
+  --config=/etc/loxilb-agent/config.yaml \
   --log-level=info \
   --instance-id=gpu-node-1 \
   
@@ -691,7 +691,7 @@ sudo ./loxilb-ebpf-agent \
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
-| `--config`, `-c` | string | `/etc/gpu-agent/config.yaml` | Configuration file path |
+| `--config`, `-c` | string | `/etc/loxilb-agent/config.yaml` | Configuration file path |
 | `--log-level` | string | `info` | Log level: debug, info, warn, error |
 | `--instance-id` | string | (auto-detected) | Node instance identifier (hostname or IP) |
 | `--gpu-ids` | []string | `["all"]` | GPU IDs to monitor (comma-separated or 'all') |
@@ -831,7 +831,7 @@ loxilb_agent_network_latency_p95_ms
 ### Minimal Configuration (All Defaults)
 
 ```yaml
-# /etc/gpu-agent/config.yaml - Minimal working configuration
+# /etc/loxilb-agent/config.yaml - Minimal working configuration
 log_level: info
 ```
 
@@ -849,7 +849,7 @@ log_level: info
 Complete configuration file with all options:
 
 ```yaml
-# /etc/gpu-agent/config.yaml
+# /etc/loxilb-agent/config.yaml
 
 # === Core Configuration ===
 log_level: info                      # debug, info, warn, error
@@ -925,7 +925,7 @@ loxilb:
 For workloads with >10K events/sec:
 
 ```yaml
-# /etc/gpu-agent/config.yaml - High-throughput optimized
+# /etc/loxilb-agent/config.yaml - High-throughput optimized
 
 # Increase buffer sizes
 ebpf:
@@ -951,7 +951,7 @@ log_level: "debug"                   # Detailed Go-level logs
 For non-GPU workloads (network monitoring only):
 
 ```yaml
-# /etc/gpu-agent/config.yaml - Network monitoring focus
+# /etc/loxilb-agent/config.yaml - Network monitoring focus
 
 log_level: info
 enable_common_probe: true

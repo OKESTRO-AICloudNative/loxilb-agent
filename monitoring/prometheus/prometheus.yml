@@ -14,7 +14,7 @@ global:
   external_labels:
     cluster: 'gpu-cluster'
     environment: 'production'
-    monitor: 'loxilb-gpu-agent'
+    monitor: 'loxilb-loxilb-agent'
 
 # Alertmanager configuration
 alerting:
@@ -32,9 +32,9 @@ rule_files:
 # Scrape configurations
 scrape_configs:
   # ============================================================================
-  # GPU Agent - Primary metrics source
+  # LoxiLB Agent - Primary metrics source
   # ============================================================================
-  - job_name: 'gpu-agent'
+  - job_name: 'loxilb-agent'
     scrape_interval: 5s           # More frequent for GPU metrics
     scrape_timeout: 5s
     metrics_path: '/metrics'
@@ -44,9 +44,9 @@ scrape_configs:
           - '172.31.43.237:11111'           # Docker Linux (bridge network)
           # - 'host.docker.internal:9090'  # Docker for Mac/Windows
           # - '172.17.0.1:9090'           # Docker Linux (bridge network)
-          # - 'gpu-agent:9090'            # In Kubernetes
+          # - 'loxilb-agent:9090'            # In Kubernetes
         labels:
-          instance: 'gpu-agent-local'
+          instance: 'loxilb-agent-local'
           region: 'local'
           datacenter: 'development'
 
@@ -96,7 +96,7 @@ scrape_configs:
   # Kubernetes Service Discovery (for K8s deployments)
   # Uncomment when deploying in Kubernetes
   # ============================================================================
-  # - job_name: 'kubernetes-gpu-agents'
+  # - job_name: 'kubernetes-loxilb-agents'
   #   kubernetes_sd_configs:
   #     - role: pod
   #       namespaces:
@@ -104,7 +104,7 @@ scrape_configs:
   #           - kube-system
   #           - monitoring
   #   relabel_configs:
-  #     # Only scrape pods with gpu-agent label
+  #     # Only scrape pods with loxilb-agent label
   #     - source_labels: [__meta_kubernetes_pod_label_app]
   #       action: keep
   #       regex: loxilb-ebpf-agent
@@ -125,8 +125,8 @@ scrape_configs:
   # ============================================================================
   # Multi-GPU Node Discovery (for clusters)
   # ============================================================================
-  # - job_name: 'gpu-agents-cluster'
+  # - job_name: 'loxilb-agents-cluster'
   #   file_sd_configs:
   #     - files:
-  #         - '/etc/prometheus/targets/gpu-agents.yml'
+  #         - '/etc/prometheus/targets/loxilb-agents.yml'
   #       refresh_interval: 30s

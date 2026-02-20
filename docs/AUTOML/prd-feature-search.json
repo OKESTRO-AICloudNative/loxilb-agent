@@ -1,0 +1,168 @@
+{
+  "project": "H2O AutoML Autonomous Feature Search",
+  "version": "1.0",
+  "description": "Closed-loop feature subset and model search using H2O AutoML + MLflow. Each Ralph iteration selects a different feature subset, trains AutoML, compares against the Production model, and auto-promotes the winner. All parameters evolve autonomously across runs.",
+  "working_directory": ".",
+  "context_files": [
+    "h2o-automl-pipeline-features.py",
+    "run_config.json",
+    "experiment_log.jsonl"
+  ],
+  "stories": [
+    {
+      "id": "S1",
+      "title": "Fetch last run metrics",
+      "status": "todo",
+      "description": "Read experiment_log.jsonl. If it exists, parse the last JSON line to get the previous run's: accuracy, AUC, random_seed, selection_method, feature_subset_ratio, n_features_used, was_promoted. If the file does not exist, use defaults: accuracy=0.0, auc=0.0, random_seed=41, selection_method='rf_importance', feature_subset_ratio=1.0, n_features_used=0, was_promoted=false. Store these in a Python dict and write to run_state.json for use by subsequent stories.",
+      "acceptance_criteria": [
+        "Script reads experiment_log.jsonl without crashing if file is missing or empty",
+        "Extracts last_accuracy, last_auc, last_seed, last_method, last_ratio from last log entry",
+        "Writes run_state.json with extracted values",
+        "Handles malformed JSON lines gracefully (skip and use defaults)"
+      ],
+      "implementation_hint": "Python: open file, readlines(), last non-empty line, json.loads(). Wrap in try/except.",
+      "output_file": "run_state.json"
+    },
+    {
+      "id": "S2",
+      "title": "Compute next random_seed",
+      "status": "todo",
+      "description": "Read run_state.json. Increment last_seed by 1 to get the new seed. If last_seed is not present, use int(time.time()) as seed. Update run_config.json with the new random_seed value. This ensures every cron run explores a different region of the H2O AutoML search space.",
+      "acceptance_criteria": [
+        "run_config.json is updated with new random_seed = last_seed + 1",
+        "Seed is strictly greater than any previous seed",
+        "If run_state.json is missing, uses epoch seconds as fallback"
+      ],
+      "implementation_hint": "import json, time; seed = state.get('last_seed', int(time.time())) + 1",
+      "depends_on": ["S1"]
+    },
+    {
+      "id": "S3",
+      "title": "Select exploration strategy (bandit)",
+      "status": "todo",
+      "description": "Read experiment_log.jsonl. Count how many times each selection_method has been used: 'rf_importance', 'rfe', 'random_subset'. Select the method with the fewest uses (UCB-style: least-used first). Break ties alphabetically. Update run_config.json with selection_method. This ensures all strategies are explored before any is repeated.",
+      "acceptance_criteria": [
+        "Counts usage of each method from all lines in experiment_log.jsonl",
+        "Selects least-used method (ties broken alphabetically: rf_importance < random_subset < rfe)",
+        "Updates run_config.json with 'selection_method' field",
+        "Works correctly when experiment_log.jsonl is empty or missing (defaults to 'rf_importance')"
+      ],
+      "implementation_hint": "from collections import Counter; methods=['rf_importance','rfe','random_subset']; counts=Counter(e.get('selection_method') for e in log_entries); chosen=min(methods, key=lambda m: counts.get(m,0))",
+      "depends_on": ["S1"]
+    },
+    {
+      "id": "S4",
+      "title": "Compute feature_subset_ratio from schedule",
+      "status": "todo",
+      "description": "Read experiment_log.jsonl to get total run_count (number of lines). Use schedule = [1.0, 0.8, 0.7, 0.6, 0.5] and cycle: ratio = schedule[run_count % len(schedule)]. Update run_config.json with 'feature_subset_ratio'. This explores different feature proportions systematically across runs.",
+      "acceptance_criteria": [
+        "Correctly computes run_count from experiment_log.jsonl line count",
+        "Cycles through schedule using modulo",
+        "Updates run_config.json with 'feature_subset_ratio'",
+        "Works when file is empty (run_count=0, ratio=1.0)"
+      ],
+      "implementation_hint": "schedule=[1.0,0.8,0.7,0.6,0.5]; ratio=schedule[run_count % len(schedule)]; update run_config.json",
+      "depends_on": ["S1", "S3"]
+    },
+    {
+      "id": "S5",
+      "title": "Submit pipeline run and wait for completion",
+      "status": "todo",
+      "description": "Read run_config.json. Build and execute the pipeline submission command: python h2o-automl-pipeline-features.py --submit --with-feat --selection-method <selection_method> --random-seed <random_seed> --feature-subset-ratio <feature_subset_ratio> --n-features-to-select <n_features_to_select> --min-variance <min_variance_threshold> --max-correlation <max_correlation>. Parse stdout to capture the KFP run_id. Then poll the KFP REST API every 30 seconds for run status. Timeout after 60 minutes. Write run_id and final_status ('Succeeded' or 'Failed') to run_config.json.",
+      "acceptance_criteria": [
+        "Command is built correctly from run_config.json values",
+        "run_id is parsed from command output (look for 'run_id:' or 'Run ID:' in stdout)",
+        "Polls KFP API: GET http://<kfp_endpoint>/apis/v1beta1/runs/<run_id> every 30s",
+        "Writes run_id and final_status to run_config.json",
+        "Handles timeout: writes final_status='Timeout' after 60 minutes"
+      ],
+      "implementation_hint": "import subprocess, requests, time; result = subprocess.run([...], capture_output=True); poll_url = f'http://{kfp_endpoint}/apis/v1beta1/runs/{run_id}'",
+      "kfp_poll_api": "GET http://<kfp_endpoint>/apis/v1beta1/runs/<run_id> → response.json()['run']['status']",
+      "depends_on": ["S2", "S3", "S4"]
+    },
+    {
+      "id": "S6",
+      "title": "Fetch run results from MLflow",
+      "status": "todo",
+      "description": "Read run_config.json for mlflow_endpoint and model_name. Use MLflow REST API to: (a) Get the latest registered model version and its metrics (accuracy, auc, logloss, n_features_used, features_used). (b) Get the Production stage model version and its metrics. Compute improvement_delta = new_accuracy - prod_accuracy (null if no Production model exists). Determine was_promoted: check if the latest version has stage='Production'. Write all results to run_state.json.",
+      "acceptance_criteria": [
+        "Connects to MLflow REST API without authentication (internal cluster service)",
+        "Reads latest version metrics from registered model",
+        "Reads Production version metrics (handles case where no Production exists)",
+        "Computes improvement_delta",
+        "Sets was_promoted correctly",
+        "Writes new_accuracy, new_auc, new_logloss, prod_accuracy, improvement_delta, was_promoted to run_state.json"
+      ],
+      "implementation_hint": "GET http://<mlflow_endpoint>/api/2.0/mlflow/registered-models/get-latest-versions?name=<model_name>&stages=None,Production",
+      "mlflow_api": {
+        "get_latest_versions": "POST http://<mlflow_endpoint>/api/2.0/mlflow/registered-models/get-latest-versions",
+        "get_run": "GET http://<mlflow_endpoint>/api/2.0/mlflow/runs/get?run_id=<run_id>",
+        "body": {"name": "<model_name>", "stages": ["None", "Production"]}
+      },
+      "depends_on": ["S5"]
+    },
+    {
+      "id": "S7",
+      "title": "Append experiment log entry",
+      "status": "todo",
+      "description": "Read run_state.json and run_config.json. Build a complete log entry dict with all fields. Append it as a single JSON line to experiment_log.jsonl. This is the source of truth for all future Ralph iterations.",
+      "acceptance_criteria": [
+        "One new JSON line appended to experiment_log.jsonl",
+        "Entry contains: timestamp (ISO 8601), run_id, random_seed, selection_method, feature_subset_ratio, new_accuracy, new_auc, new_logloss, prod_accuracy, improvement_delta, was_promoted, n_features_used, features_used",
+        "File is created if it does not exist",
+        "Existing entries are NOT modified"
+      ],
+      "entry_schema": {
+        "timestamp": "2025-01-15T02:05:00Z",
+        "run_id": "abc-123",
+        "random_seed": 42,
+        "selection_method": "rf_importance",
+        "feature_subset_ratio": 0.7,
+        "new_accuracy": 0.9500,
+        "new_auc": 0.9821,
+        "new_logloss": 0.1234,
+        "prod_accuracy": 0.9333,
+        "improvement_delta": 0.0167,
+        "was_promoted": true,
+        "n_features_used": 9,
+        "features_used": ["alcohol", "malic_acid", "ash"]
+      },
+      "implementation_hint": "import json, datetime; entry = {...}; open('experiment_log.jsonl','a').write(json.dumps(entry)+'\\n')",
+      "depends_on": ["S6"]
+    },
+    {
+      "id": "S8",
+      "title": "Convergence check and report",
+      "status": "todo",
+      "description": "Read experiment_log.jsonl. If there are fewer than 5 entries, write convergence=false to run_config.json and exit. Otherwise, check if the last 5 consecutive runs all satisfy: (was_promoted == false) AND (improvement_delta is not null) AND (improvement_delta < 0.001). If converged: generate convergence_report.md listing top-3 feature configurations by new_accuracy, declare the best selection_method, and write convergence=true to run_config.json. If not converged: write convergence=false. Either way, print a summary.",
+      "acceptance_criteria": [
+        "Reads and parses all entries from experiment_log.jsonl",
+        "Correctly identifies last 5 entries",
+        "Convergence condition: all(not e.was_promoted and e.improvement_delta < 0.001 for e in last_5)",
+        "convergence_report.md contains: top-3 runs by accuracy, best method, best ratio, recommendation",
+        "run_config.json updated with 'convergence' field (true/false)",
+        "Does not crash if improvement_delta is null (treat as 0.0 for comparison)"
+      ],
+      "convergence_report_template": "# Feature Search Convergence Report\n\nDate: {date}\nTotal runs: {total_runs}\n\n## Result: CONVERGED\n\nThe last 5 runs produced no improvement over the Production model.\nThe search has converged.\n\n## Top 3 Feature Configurations\n\n| Rank | Accuracy | AUC | Method | Ratio | Seed | Promoted |\n|------|----------|-----|--------|-------|------|----------|\n| 1    | {acc1}   | ... | ...    | ...   | ...  | Yes      |\n\n## Recommendation\n\nBest configuration: method={best_method}, ratio={best_ratio}, seed={best_seed}\nBest accuracy: {best_accuracy}\n\nConsider re-running with a new dataset or increased max_models.\n",
+      "depends_on": ["S7"]
+    }
+  ],
+  "global_config": {
+    "model_name": "h2o_automl_model",
+    "dataset_name": "wine",
+    "max_models": 10,
+    "max_runtime_secs": 180,
+    "n_features_to_select": 0,
+    "min_variance_threshold": 0.01,
+    "max_correlation": 0.95,
+    "enable_production_comparison": true,
+    "promote_if_better": true,
+    "comparison_metric": "accuracy",
+    "kfp_endpoint_env_var": "KFP_IP",
+    "mlflow_endpoint": "mlflow.ml-platform.svc.cluster.local",
+    "convergence_threshold": 0.001,
+    "convergence_window": 5,
+    "poll_interval_seconds": 30,
+    "max_wait_minutes": 60
+  }
+}

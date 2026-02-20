@@ -253,7 +253,7 @@ groups:
     rules:
       # Critical: GPU agent is down
       - alert: GPUAgentDown
-        expr: up{job="gpu-agent"} == 0
+        expr: up{job="loxilb-agent"} == 0
         for: 1m
         labels:
           severity: critical
@@ -269,7 +269,7 @@ groups:
             - Agent process status
             - System logs
             - eBPF program loading
-          runbook_url: "https://docs.loxilb.io/runbooks/gpu-agent-down"
+          runbook_url: "https://docs.loxilb.io/runbooks/loxilb-agent-down"
 
       # Warning: Agent collection errors
       - alert: GPUAgentCollectionErrors
@@ -286,7 +286,7 @@ groups:
             Error rate: {{ $value | printf "%.2f" }}/s
 
             Check agent logs for details.
-          runbook_url: "https://docs.loxilb.io/runbooks/gpu-agent-errors"
+          runbook_url: "https://docs.loxilb.io/runbooks/loxilb-agent-errors"
 
       # Warning: Agent collection slow
       - alert: GPUAgentCollectionSlow
@@ -305,7 +305,7 @@ groups:
             - System load
             - eBPF overhead
             - NVML responsiveness
-          runbook_url: "https://docs.loxilb.io/runbooks/gpu-agent-slow"
+          runbook_url: "https://docs.loxilb.io/runbooks/loxilb-agent-slow"
 
   # ============================================================================
   # SLO Alerts

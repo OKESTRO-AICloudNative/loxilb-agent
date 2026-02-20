@@ -1,0 +1,152 @@
+# Sample vLLM deployment with loxilb-ebpf-agent marker instrumentation
+#
+# This deployment shows how to run vLLM with:
+# 1. nvidia-device-plugin GPU allocation
+# 2. LD_PRELOAD for vLLM marker library (uprobe attachment points)
+# 3. The marker library is distributed from the loxilb-ebpf-agent DaemonSet
+#    via hostPath at /opt/loxilb-markers/
+#
+# CUDA Library Path Resolution in Kubernetes:
+# ============================================
+# When nvidia-device-plugin is installed, the nvidia-container-runtime
+# automatically mounts NVIDIA driver libraries into GPU pods. The CUDA
+# runtime (libcudart.so) can come from multiple sources:
+#
+#   1. Container's CUDA base image (nvidia/cuda:*):
+#      /usr/local/cuda/lib64/libcudart.so
+#
+#   2. PyTorch/vLLM pip packages (bundled CUDA):
+#      <venv>/lib/python3.x/site-packages/nvidia/cuda_runtime/lib/libcudart.so.12
+#      <venv>/lib/python3.x/site-packages/torch/lib/libcudart*.so
+#
+#   3. Host CUDA toolkit (via hostPath):
+#      /usr/local/cuda-12.x/lib64/libcudart.so
+#
+# The loxilb-ebpf-agent (with hostPID=true) discovers the actual library
+# paths by reading /proc/<pid>/maps of the vLLM process. You can also
+# specify explicit paths via --cuda-lib-paths in the agent ConfigMap.
+#
+# LD_PRELOAD for Marker Library:
+# ==============================
+# The marker library (libvllm_markers.so) provides uprobe attachment points
+# that the eBPF agent hooks into. It must be loaded into the vLLM process
+# address space via LD_PRELOAD.
+#
+# The loxilb-ebpf-agent DaemonSet copies libvllm_markers.so to the host
+# at /opt/loxilb-markers/ via an initContainer. vLLM pods mount this
+# hostPath and reference it in LD_PRELOAD.
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vllm-inference
+  namespace: default
+  labels:
+    app: vllm-inference
+    loxilb.io/gpu-monitored: "true"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: vllm-inference
+  template:
+    metadata:
+      labels:
+        app: vllm-inference
+        loxilb.io/gpu-monitored: "true"
+      annotations:
+        # Tell loxilb-ebpf-agent to monitor this pod
+        gpu-agent.loxilb.io/monitor: "true"
+        gpu-agent.loxilb.io/framework: "vllm"
+    spec:
+      containers:
+        - name: vllm
+          image: vllm/vllm-openai:latest
+          command:
+            - python3
+            - -m
+            - vllm.entrypoints.openai.api_server
+          args:
+            - "--model"
+            - "facebook/opt-125m"
+            - "--port"
+            - "8000"
+            - "--disable-log-requests"
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+          env:
+            # LD_PRELOAD loads the marker library into vLLM's process space.
+            # The eBPF agent attaches uprobes to the exported marker functions
+            # (vllm_mark_hello, vllm_mark_schedule_start, etc.)
+            - name: LD_PRELOAD
+              value: "/opt/loxilb-markers/libvllm_markers.so"
+            # HuggingFace model cache (optional)
+            - name: HF_HOME
+              value: "/data/huggingface"
+            # NVIDIA env vars (set by nvidia-device-plugin automatically)
+            # Listed here for documentation; nvidia-container-runtime handles these.
+            # - name: NVIDIA_VISIBLE_DEVICES
+            #   value: "all"  # or specific GPU UUIDs
+            # - name: NVIDIA_DRIVER_CAPABILITIES
+            #   value: "compute,utility"
+          volumeMounts:
+            # Marker library from loxilb-ebpf-agent (via hostPath)
+            - name: loxilb-markers
+              mountPath: /opt/loxilb-markers
+              readOnly: true
+            # Model cache (optional, for faster startup)
+            - name: model-cache
+              mountPath: /data/huggingface
+          resources:
+            requests:
+              memory: "4Gi"
+              cpu: "2"
+              nvidia.com/gpu: "1"   # Request 1 GPU from nvidia-device-plugin
+            limits:
+              memory: "8Gi"
+              cpu: "4"
+              nvidia.com/gpu: "1"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 60
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 120
+            periodSeconds: 30
+      volumes:
+        # Marker library from loxilb-ebpf-agent DaemonSet
+        # The DaemonSet's initContainer copies libvllm_markers.so here
+        - name: loxilb-markers
+          hostPath:
+            path: /opt/loxilb-markers
+            type: DirectoryOrCreate
+        # Model cache (use PVC for persistence across restarts)
+        - name: model-cache
+          emptyDir: {}
+          # For persistent model cache, replace emptyDir with:
+          # persistentVolumeClaim:
+          #   claimName: vllm-model-cache
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vllm-inference
+  namespace: default
+  labels:
+    app: vllm-inference
+spec:
+  type: ClusterIP
+  selector:
+    app: vllm-inference
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
+      protocol: TCP

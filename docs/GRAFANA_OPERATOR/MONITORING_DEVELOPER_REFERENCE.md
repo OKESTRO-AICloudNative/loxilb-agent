@@ -475,7 +475,7 @@ curl -s http://localhost:9090/metrics | grep my_new_metric
 **prometheus.yml verification**:
 ```yaml
 scrape_configs:
-  - job_name: 'gpu-agent'
+  - job_name: 'loxilb-agent'
     static_configs:
       - targets: ['<agent-ip>:9090']
     scrape_interval: 5s
@@ -515,10 +515,10 @@ count by (__name__) ({__name__=~"gpu_agent_.*"})
 
 ```bash
 # Agent logs
-journalctl -u gpu-agent -f | grep -E "(Prometheus|metrics|exporter)"
+journalctl -u loxilb-agent -f | grep -E "(Prometheus|metrics|exporter)"
 
 # Look for registration errors
-grep -i "register\|metric" /var/log/gpu-agent.log
+grep -i "register\|metric" /var/log/loxilb-agent.log
 
 # Check scrape status
 curl -s http://localhost:9091/api/v1/targets | jq '.data.activeTargets'

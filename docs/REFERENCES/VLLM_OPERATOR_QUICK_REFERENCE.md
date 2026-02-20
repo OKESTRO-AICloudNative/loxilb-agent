@@ -22,7 +22,7 @@ docker run -d --name vllm-server \
   --model meta-llama/Llama-2-7b-hf
 
 # 2. Start loxilb-ebpf-agent
-docker run -d --name gpu-agent \
+docker run -d --name loxilb-agent \
   --privileged \
   --pid host \
   --network host \

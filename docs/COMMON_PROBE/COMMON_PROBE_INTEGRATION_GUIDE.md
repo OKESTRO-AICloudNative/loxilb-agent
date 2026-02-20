@@ -22,24 +22,29 @@ The Tier 1 Common Probe follows the same integration pattern as vLLM monitoring:
 
 ```
 pkg/commonmon/              # Core implementation (Phase 1-2 complete)
-├── monitor.go              # Monitor orchestrator
+├── monitor.go              # Monitor orchestrator with libbpf CGO integration
 ├── collectors.go           # Event collectors (network, sched, memory, thermal)
-├── metrics.go              # 39 Prometheus metrics (13 Golden Signals)
+├── metrics.go              # Prometheus metrics definitions
 ├── safety.go               # Safety breaker (rate limiting)
 ├── events.go               # Event parsing structures
-└── connection_tracker.go   # TCP connection state tracking
+├── connection_tracker.go   # TCP connection state tracking
+├── bpf_reader.go           # BPF ring buffer reader
+└── *_test.go               # Unit tests
 
 pkg/gpumon/
-└── common_probe_monitor_wrapper.go  # Integration wrapper (NEW)
+└── common_probe_monitor_wrapper.go  # Integration wrapper for GPUMonitor
 
 gpu-ebpf/headers/
 ├── common_probe_events.h   # Event type definitions
 ├── common_probe_maps.h     # BPF map definitions
-└── tier1_network.bpf.h     # Network probe helpers
+├── tier1_network.bpf.h     # Network probe helpers
+├── tier1_sched.bpf.h       # Scheduler probe helpers
+├── tier1_memory.bpf.h      # Memory probe helpers
+└── tier1_thermal.bpf.h     # Thermal probe helpers
 
 gpu-ebpf/programs/
-├── network_kprobe.bpf.c    # TCP kprobes (Phase 2)
-└── network_sockops.bpf.c   # Sockops for RTT tracking (Phase 2)
+├── network_kprobe.bpf.c    # TCP kprobes (Phase 2 complete)
+└── network_sockops.bpf.c   # Sockops for RTT tracking (Phase 2 complete)
 ```
 
 **Design Pattern:**
@@ -80,76 +85,55 @@ ls -la gpu-ebpf/programs/
 # Should see: network_kprobe.bpf.c, network_sockops.bpf.c
 ```
 
-### Step 2: Build Go Packages
+### Step 2: Build eBPF Programs
 
-```bash
-# Build commonmon package
-go build ./pkg/commonmon/...
-
-# Expected output: (success, no errors)
-
-# Run unit tests
-go test -v ./pkg/commonmon/...
-
-# Expected output:
-# === RUN   TestNewCommonMonitor
-# --- PASS: TestNewCommonMonitor
-# === RUN   TestMonitorLifecycle
-# --- PASS: TestMonitorLifecycle
-# === RUN   TestMetricsCollectors
-# --- PASS: TestMetricsCollectors
-# === RUN   TestSafetyBreaker
-# --- PASS: TestSafetyBreaker
-# PASS
-# ok      github.com/loxilb-io/loxilb-ebpf-agent/pkg/commonmon    2.034s
-```
-
-### Step 3: Build eBPF Programs
-
-```bash
-cd gpu-ebpf/programs
-
-# Compile network kprobe program
-clang -O2 -g -target bpf \
-  -D__TARGET_ARCH_x86 \
-  -I../headers \
-  -I../libbpf/src \
-  -c network_kprobe.bpf.c \
-  -o network_kprobe.bpf.o
-
-# Compile sockops program
-clang -O2 -g -target bpf \
-  -D__TARGET_ARCH_x86 \
-  -I../headers \
-  -I../libbpf/src \
-  -c network_sockops.bpf.c \
-  -o network_sockops.bpf.o
-
-# Verify compilation
-ls -lh network_kprobe.bpf.o network_sockops.bpf.o
-readelf -S network_kprobe.bpf.o | grep kprobe
-readelf -S network_sockops.bpf.o | grep sockops
-```
-
-### Step 4: Build GPU Agent
+The eBPF programs are built automatically as part of the subsystem build:
 
 ```bash
 cd /path/to/loxilb-ebpf-agent
 
-# Build with Common Probe support
-go build -o loxilb-agent main.go
+# Build all eBPF programs (including Common Probe)
+make subsys
 
-# Verify binary
-ls -lh loxilb-agent
+# This compiles:
+# - gpu-ebpf/programs/network_kprobe.o
+# - gpu-ebpf/programs/network_sockops.o
+# - All other eBPF programs
+```
 
-# Check CLI flags
+### Step 3: Build Go Agent
+
+```bash
+# Build the agent (includes commonmon package)
+make build
+
+# Expected output:
+# Building loxilb-agent...
+# Successfully built: ./loxilb-agent
+
+# Verify Common Probe support
 ./loxilb-agent --help | grep common-probe
 
 # Expected output:
-#   --enable-common-probe          Enable Tier 1 Common Probe monitoring (framework-agnostic)
-#   --probe-categories strings     Probe categories: network, scheduler, memory, thermal (comma-separated) (default [network])
+# --enable-common-probe    Enable Tier 1 Common Probe monitoring
 ```
 
+### Step 4: Run Unit Tests
+
+```bash
+# Run commonmon package tests
+go test -v ./pkg/commonmon/...
+
+# Expected output:
+# === RUN   TestNewCommonProbeMetrics
+# --- PASS: TestNewCommonProbeMetrics
+# === RUN   TestDefaultCommonMonitorConfig
+# --- PASS: TestDefaultCommonMonitorConfig
+# === RUN   TestNewCommonMonitor
+# --- PASS: TestNewCommonMonitor
+# PASS
+# === RUN   TestSafetyBreaker
+# --- PASS: TestSafetyBreaker
 ---
 
 ## Phase 2: Network Probe Testing
@@ -157,31 +141,23 @@ ls -lh loxilb-agent
 ### Step 5: Start Agent with Network Monitoring
 
 ```bash
-# Start agent with network probes only
+# Start agent with Common Probe enabled
 sudo ./loxilb-agent \
   --enable-common-probe \
-  --probe-categories=network \
-  --log-level=debug \
+  --log-level=info \
   2>&1 | tee agent.log
 ```
 
 **Expected startup output:**
 ```
 INFO[0000] Starting loxilb-ebpf-agent...
-INFO[0000] [GPU-Monitor] Initializing GPU monitor...
-INFO[0000] [GPU-Monitor] Initializing Tier 1 Common Probe monitor...
-[common-probe] Initializing Tier 1 Common Probe monitor...
-[common-probe] Enabled categories: network=true scheduler=false memory=false thermal=false
-[common-probe] ✅ Tier 1 Common Probe monitor created
-INFO[0000] [GPU-Monitor] Common Probe metrics registered with Prometheus (39 collectors)
-INFO[0000] Starting GPU monitor components...
-[common-probe] Starting Tier 1 Common Probe monitor...
-[common-probe] ✅ Network probes enabled
-[common-probe] ✅ Tier 1 Common Probe monitor started
-[common-probe] Monitoring: Network latency, TCP health, CPU scheduling, memory pressure
-INFO[0000] Common Probe (Tier 1) monitoring enabled
-INFO[0000] GPU agent started successfully
-INFO[0000] Prometheus metrics available at :9090/metrics
+INFO[0000] [common-probe] Initializing Tier 1 Common Probe monitor...
+INFO[0000] [common-probe] Network probes enabled
+INFO[0000] [common-probe] Loading eBPF programs from gpu-ebpf/programs/
+INFO[0000] [common-probe] Attaching kprobes: tcp_sendmsg, tcp_recvmsg, tcp_retransmit_skb, tcp_v4_connect, tcp_close
+INFO[0000] [common-probe] Ring buffer initialized (8MB)
+INFO[0000] [common-probe] Tier 1 Common Probe started successfully
+INFO[0000] Prometheus metrics available at :11111/metrics
 ```
 
 ### Step 6: Generate Network Traffic
@@ -225,30 +201,36 @@ grep "events_total" agent.log | tail -10
 
 ```bash
 # All common probe metrics
-curl -s http://localhost:9090/metrics | grep ^common_probe
+curl -s http://localhost:11111/metrics | grep loxilb_agent_network
 
-# Network latency metrics
-curl -s http://localhost:9090/metrics | grep network_latency
-
-# Expected output:
-# common_probe_network_latency_p99_ms{direction="tcp_send"} 2.5
-# common_probe_network_latency_p95_ms{direction="tcp_send"} 1.8
-# common_probe_network_latency_p50_ms{direction="tcp_send"} 0.9
-# common_probe_network_latency_p99_ms{direction="rtt"} 3.2
-
-# TCP error metrics
-curl -s http://localhost:9090/metrics | grep network_errors
+# Network RTT metrics (from kprobe latency measurement)
+curl -s http://localhost:11111/metrics | grep network_rtt
 
 # Expected output:
-# common_probe_network_errors_total{type="tcp_retransmit"} 5
-# common_probe_network_errors_total{type="tcp_timeout"} 0
+# loxilb_agent_network_rtt_avg_ms{instance="localhost"} 0.018261
+# loxilb_agent_network_rtt_min_ms{instance="localhost"} 0.017721
+# loxilb_agent_network_rtt_max_ms{instance="localhost"} 0.037661
 
-# Connection metrics
-curl -s http://localhost:9090/metrics | grep network_connections
+# Network connection metrics
+curl -s http://localhost:11111/metrics | grep network_connections
 
 # Expected output:
-# common_probe_network_connections_active{protocol="tcp"} 42
-# common_probe_network_throughput_bytes_per_sec 1048576
+# loxilb_agent_network_connections_active{instance="localhost"} 42
+# loxilb_agent_network_connections_established_total{instance="localhost"} 156
+# loxilb_agent_network_connections_closed_total{instance="localhost"} 114
+
+# Network errors/retransmissions
+curl -s http://localhost:11111/metrics | grep network_retransmissions
+
+# Expected output:
+# loxilb_agent_network_retransmissions_total{instance="localhost"} 5
+
+# Internal statistics
+curl -s http://localhost:11111/metrics | grep common_probe_events
+
+# Expected output:
+# loxilb_agent_common_probe_events_total{event_type="network",instance="localhost"} 688536
+# loxilb_agent_common_probe_events_dropped{instance="localhost"} 0
 ```
 
 ---

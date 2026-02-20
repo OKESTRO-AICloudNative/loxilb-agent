@@ -2902,12 +2902,12 @@ spec:
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
-  name: loxilb-gpu-agent
+  name: loxilb-loxilb-agent
 spec:
   template:
     spec:
       containers:
-      - name: gpu-agent
+      - name: loxilb-agent
         image: loxilb/ebpf-agent:latest
         args:
           - --enable-triton-tracing

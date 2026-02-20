@@ -493,8 +493,8 @@ After=network.target
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/gpu-agent \
-  --config=/etc/gpu-agent/config.yaml \
+ExecStart=/usr/local/bin/loxilb-agent \
+  --config=/etc/loxilb-agent/config.yaml \
   --log-level=info
 Restart=always
 RestartSec=10s
@@ -510,14 +510,14 @@ WantedBy=multi-user.target
 ```yaml
 version: '3.8'
 services:
-  gpu-agent:
+  loxilb-agent:
     image: loxilb-ebpf-agent:latest
     privileged: true
     network_mode: host
     volumes:
       - /sys/fs/bpf:/sys/fs/bpf
       - /sys/kernel/debug:/sys/kernel/debug
-      - ./config.yaml:/etc/gpu-agent/config.yaml
+      - ./config.yaml:/etc/loxilb-agent/config.yaml
     deploy:
       resources:
         reservations:
@@ -561,33 +561,83 @@ services:
 
 ---
 
+## Multi-Vendor Accelerator Support
+
+> **Design Document:** [UNIFIED_ACCELERATOR_DESIGN.md](../UNIFIED_ACCELERATOR_DESIGN.md)
+
+The agent is evolving from NVIDIA-only to a unified multi-vendor architecture supporting NVIDIA, AMD, and future accelerators through a hardware abstraction layer.
+
+### Abstraction Architecture
+
+```
+GPUMonitor (orchestrator)
+    │
+    ▼
+AcceleratorRegistry  ←── auto-detects hardware at startup
+    ├── NVIDIADriver  (NVML + CUDA uprobes)     ── existing code, wrapped
+    ├── AMDDriver     (ROCm SMI + HIP uprobes)   ── new implementation
+    └── IntelDriver   (Level Zero)                ── future
+```
+
+### Key Design Principles
+
+1. **Three independent layers**: Only the Accelerator layer is vendor-specific. Common Probe (kprobes) and AI Framework Probe (marker uprobes) are hardware-agnostic.
+2. **`AcceleratorDriver` interface**: Each vendor implements device management + runtime probing behind a single interface (`pkg/accelmon/driver.go`).
+3. **Vendor-neutral types**: `DeviceMetrics` and `RuntimeProcessStats` replace CUDA-specific types while maintaining wire compatibility.
+4. **Auto-detection via `/proc/PID/maps`**: Runtime library signatures (`libcudart.so`, `libamdhip64.so`, `libze_loader.so`) identify hardware per process.
+5. **Vendor-specific eBPF programs**: Separate `.bpf.c` per vendor with a shared event header (`accel_trace_common.h`).
+
+### Current Vendor Support
+
+| Vendor | Runtime Library | Mgmt Library | Status |
+|--------|----------------|--------------|--------|
+| NVIDIA | `libcudart.so` | `libnvidia-ml.so` (NVML) | Production |
+| AMD | `libamdhip64.so` | `librocm_smi64.so` | Design Complete |
+| Intel | `libze_loader.so` | (integrated) | Future |
+| Huawei | `libascendcl.so` | `libdcmi.so` | Future |
+
+---
+
 ## Future Roadmap
 
-### Phase 0: Core Infrastructure ✅ (Complete)
+### Phase 0: Core Infrastructure (Complete)
 - [x] eBPF uprobe monitoring (Layer 1)
 - [x] NVML device metrics (Layer 2)
 - [x] Prometheus exporter
 - [x] Basic Kubernetes integration
 
-### Phase 1: Advanced CUDA Probing 🚧 (In Progress)
-- [ ] Dynamic kernel discovery (wildcard attachment)
-- [ ] Per-kernel execution metrics
-- [ ] vLLM hybrid instrumentation
-- [ ] Python → GPU correlation
+### Phase 1: Production CUDA Probing (Complete)
+- [x] CUDA Runtime API uprobes (20+ functions)
+- [x] Ring buffer event streaming
+- [x] Automatic libcudart.so discovery
+- [x] Memory leak detection
 
-See [CUDA_PROBING_EXTENSION_GUIDE.md](./CUDA_PROBING_EXTENSION_GUIDE.md) for details.
+See [CUDA Probe Documentation](../CUDA_PROBE/README.md) for details.
 
-### Phase 2: Production Hardening 📋 (Planned)
-- [ ] Automatic probe health monitoring
-- [ ] Fallback strategy (kprobe ↔ uprobe)
-- [ ] Memory leak detection
-- [ ] Performance regression alerts
+### Phase 2: AI Framework Monitoring (Complete)
+- [x] vLLM marker instrumentation (LD_PRELOAD)
+- [x] vLLM phase detection (prefill vs decode)
+- [x] Common Probe kprobes (network, scheduler)
+- [x] Framework-agnostic marker interface
 
-### Phase 3: Advanced Features 🔮 (Future)
+See [AI Framework Instrumentation Guide](../AI_FRAMEWORK_INSTRUMENTATION_GUIDE.md) for details.
+
+### Phase 3: Multi-Vendor Accelerator Support (In Progress)
+- [ ] `AcceleratorDriver` interface and `AcceleratorRegistry`
+- [ ] NVIDIA driver wrapper (wraps existing code)
+- [ ] AMD ROCm SMI device management
+- [ ] AMD HIP runtime uprobe program
+- [ ] Unified Prometheus metrics with `vendor` label
+- [ ] Probe selection based on hardware + framework combination
+
+See [UNIFIED_ACCELERATOR_DESIGN.md](../UNIFIED_ACCELERATOR_DESIGN.md) for the complete design.
+
+### Phase 4: Advanced Features (Future)
+- [ ] Intel Level Zero support
 - [ ] Multi-GPU affinity tracking
 - [ ] NCCL collective operation monitoring
-- [ ] GPU memory fragmentation analysis
 - [ ] Predictive health scoring (ML-based)
+- [ ] Triton Inference Server production instrumentation
 
 ---
 
@@ -600,6 +650,8 @@ See [CUDA_PROBING_EXTENSION_GUIDE.md](./CUDA_PROBING_EXTENSION_GUIDE.md) for det
 - [Advanced State Tracing Design](./ADVANCED_STATE_TRACING_DESIGN.md) - Future enhancements
 - [Troubleshooting Guide](./TROUBLESHOOTING_GUIDE.md) - Common issues and solutions
 - [Developer Extension Guide](./DEVELOPER_EXTENSION_GUIDE.md) - How to extend the agent
+- [Unified Accelerator Design](../UNIFIED_ACCELERATOR_DESIGN.md) - Multi-vendor abstraction layer
+- [Triton E2E Analysis](../TRITON_WORKLOAD_E2E_ANALYSIS.md) - Triton Inference Server workload analysis
 
 ### External Resources
 
@@ -607,10 +659,12 @@ See [CUDA_PROBING_EXTENSION_GUIDE.md](./CUDA_PROBING_EXTENSION_GUIDE.md) for det
 - [bpftime](https://github.com/eunomia-bpf/bpftime) - Userspace eBPF runtime
 - [eBPF Documentation](https://ebpf.io/) - eBPF fundamentals
 - [NVML API Reference](https://docs.nvidia.com/deploy/nvml-api/) - NVIDIA Management Library
+- [AMD ROCm SMI API](https://rocm.docs.amd.com/projects/rocm_smi_lib/en/latest/) - AMD device management
+- [AMD HIP API](https://rocm.docs.amd.com/projects/HIP/en/latest/) - AMD runtime API
 
 ---
 
 **Next Steps:**
-1. Review [GPU_MONITOR_DEEP_DIVE.md](./GPU_MONITOR_DEEP_DIVE.md) for implementation details
-2. Read [CUDA_PROBING_EXTENSION_GUIDE.md](./CUDA_PROBING_EXTENSION_GUIDE.md) to understand Layer 3
+1. Review [UNIFIED_ACCELERATOR_DESIGN.md](../UNIFIED_ACCELERATOR_DESIGN.md) for multi-vendor implementation plan
+2. Review [GPU_MONITOR_DEEP_DIVE.md](./GPU_MONITOR_DEEP_DIVE.md) for current implementation details
 3. Follow [DEVELOPER_EXTENSION_GUIDE.md](./DEVELOPER_EXTENSION_GUIDE.md) to add custom features

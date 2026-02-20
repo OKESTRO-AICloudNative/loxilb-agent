@@ -39,7 +39,7 @@ log_error() {
 check_gpu_agent() {
     if ! curl -s "$AGENT_URL/metrics" > /dev/null; then
         log_error "GPU agent not responding on $AGENT_URL"
-        log_info "Please ensure GPU agent is running: sudo ./gpu-agent"
+        log_info "Please ensure GPU agent is running: sudo ./loxilb-agent"
         exit 1
     fi
     log_success "GPU agent is responding"
@@ -296,7 +296,7 @@ test_system_resources() {
     log_info "=== Test 7: System Resource Impact ==="
 
     # Get agent process info
-    local agent_pid=$(pgrep gpu-agent)
+    local agent_pid=$(pgrep loxilb-agent)
     if [ -z "$agent_pid" ]; then
         log_error "GPU agent process not found"
         return 1

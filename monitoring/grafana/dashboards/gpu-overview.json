@@ -19,7 +19,7 @@
           "uid": "prometheus"
         },
         "enable": true,
-        "expr": "ALERTS{alertstate=\"firing\", job=\"gpu-agent\"}",
+        "expr": "ALERTS{alertstate=\"firing\", job=\"loxilb-agent\"}",
         "iconColor": "red",
         "name": "GPU Alerts",
         "titleFormat": "{{ alertname }}"

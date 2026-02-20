@@ -19,6 +19,10 @@ spec:
       port: 50051
       targetPort: 50051
       protocol: TCP
+    - name: mcp
+      port: 8888
+      targetPort: 8888
+      protocol: TCP
 ---
 # Headless service for direct pod access (useful for loxilb)
 apiVersion: v1
@@ -40,3 +44,6 @@ spec:
     - name: grpc
       port: 50051
       targetPort: 50051
+    - name: mcp
+      port: 8888
+      targetPort: 8888

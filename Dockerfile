@@ -33,7 +33,24 @@ RUN git clone --depth 1 https://github.com/libbpf/libbpf.git /tmp/libbpf && \
 WORKDIR /build/gpu-ebpf/kernel
 RUN make || echo "eBPF build may require BTF support - continuing..."
 
-# Stage 2: Build Go binary
+# Stage 2: Build marker libraries (vLLM instrumentation)
+FROM ubuntu:22.04 AS marker-builder
+
+RUN apt-get update && apt-get install -y \
+    gcc \
+    make \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /build
+
+# Copy marker source
+COPY ai-framework-markers/ ./ai-framework-markers/
+
+# Build vLLM marker library
+WORKDIR /build/ai-framework-markers/vllm
+RUN make || echo "Marker build failed - continuing without markers..."
+
+# Stage 3: Build Go binary
 FROM golang:1.21 AS go-builder
 
 # Install C build dependencies
@@ -59,11 +76,11 @@ COPY --from=ebpf-builder /build/gpu-ebpf/libbpf/src/build ./gpu-ebpf/libbpf/src/
 COPY --from=ebpf-builder /build/gpu-ebpf/libbpf/src/libbpf.a ./gpu-ebpf/libbpf/src/
 
 # Build the Go binary
-RUN CGO_ENABLED=1 GOOS=linux go build -o gpu-agent \
+RUN CGO_ENABLED=1 GOOS=linux go build -o loxilb-agent \
     -ldflags="-s -w -X main.Version=$(git describe --tags --always --dirty 2>/dev/null || echo dev)" \
     .
 
-# Stage 3: Final runtime image
+# Stage 4: Final runtime image
 FROM nvidia/cuda:12.2.0-base-ubuntu22.04
 
 # Install runtime dependencies
@@ -80,17 +97,24 @@ RUN useradd -r -s /bin/false gpuagent
 WORKDIR /app
 
 # Copy binary and eBPF objects
-COPY --from=go-builder /app/gpu-agent .
+COPY --from=go-builder /app/loxilb-agent .
 COPY --from=ebpf-builder /build/gpu-ebpf/kernel/*.o /opt/loxilb/gpu/
 
+# Copy marker libraries for vLLM instrumentation
+# These are exposed on hostPath for vLLM pods to use via LD_PRELOAD
+RUN mkdir -p /opt/loxilb/markers
+COPY --from=marker-builder /build/ai-framework-markers/vllm/libvllm_markers.so /opt/loxilb/markers/ 2>/dev/null || true
+
 # Copy default config
-RUN mkdir -p /etc/gpu-agent
-COPY manifests/configmap.yaml /etc/gpu-agent/default-config.yaml
+RUN mkdir -p /etc/loxilb-agent
+COPY manifests/configmap.yaml /etc/loxilb-agent/default-config.yaml
 
-# Set capabilities hint (actual caps set at runtime)
 # The container needs to run privileged for eBPF
+# Ports:
+#   9090  - Prometheus metrics
+#   50051 - gRPC API
+#   8888  - MCP server
+EXPOSE 9090 50051 8888
 
-EXPOSE 9090 50051
-
-ENTRYPOINT ["/app/gpu-agent"]
-CMD ["--config=/etc/gpu-agent/config.yaml"]
+ENTRYPOINT ["/app/loxilb-agent"]
+CMD ["--config=/etc/loxilb-agent/config.yaml"]

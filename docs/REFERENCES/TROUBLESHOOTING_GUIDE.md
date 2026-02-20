@@ -39,16 +39,16 @@ FATA[0000] failed to create GPU monitor: failed to create eBPF monitor: permissi
 # For systemd service
 echo '[Service]
 AmbientCapabilities=CAP_BPF CAP_SYS_ADMIN CAP_NET_ADMIN
-CapabilityBoundingSet=CAP_BPF CAP_SYS_ADMIN CAP_NET_ADMIN' | sudo tee /etc/systemd/system/gpu-agent.service.d/capabilities.conf
+CapabilityBoundingSet=CAP_BPF CAP_SYS_ADMIN CAP_NET_ADMIN' | sudo tee /etc/systemd/system/loxilb-agent.service.d/capabilities.conf
 
 sudo systemctl daemon-reload
-sudo systemctl restart gpu-agent
+sudo systemctl restart loxilb-agent
 ```
 
 #### Solution 1B: Run with sudo (development only)
 
 ```bash
-sudo ./gpu-agent --config=/etc/gpu-agent/config.yaml
+sudo ./loxilb-agent --config=/etc/loxilb-agent/config.yaml
 ```
 
 #### Solution 1C: Verify BPF filesystem
@@ -107,7 +107,7 @@ nvidia-smi
 #### Solution 2B: Enable debug logging
 
 ```bash
-./gpu-agent --log-level=debug --dev-mode
+./loxilb-agent --log-level=debug --dev-mode
 
 # Look for:
 # [DEBUG] NVML initialized successfully
@@ -157,7 +157,7 @@ make
 ```bash
 top
 # PID  USER    PR  NI  VIRT    RES   SHR S %CPU %MEM     TIME+ COMMAND
-# 1234 root    20   0  512M    150M  8M  R 45.0  1.0   0:30.12 gpu-agent
+# 1234 root    20   0  512M    150M  8M  R 45.0  1.0   0:30.12 loxilb-agent
 ```
 
 **Root Causes:**
@@ -188,7 +188,7 @@ ebpf:
 
 ```bash
 # Start agent with pprof
-./gpu-agent --pprof-addr=:6060
+./loxilb-agent --pprof-addr=:6060
 
 # In another terminal, profile CPU usage
 go tool pprof http://localhost:6060/debug/pprof/profile?seconds=30
@@ -201,7 +201,7 @@ go tool pprof http://localhost:6060/debug/pprof/profile?seconds=30
 
 ```bash
 # Monitor memory over time
-watch -n 5 'ps aux | grep gpu-agent | grep -v grep'
+watch -n 5 'ps aux | grep loxilb-agent | grep -v grep'
 
 # Profile heap
 go tool pprof http://localhost:6060/debug/pprof/heap
@@ -228,7 +228,7 @@ curl http://localhost:9090/metrics | grep gpu_
 #### Solution 4A: Check agent logs for errors
 
 ```bash
-journalctl -u gpu-agent -f
+journalctl -u loxilb-agent -f
 # Look for:
 # [ERROR] failed to read BPF map: ...
 # [WARN] GPU monitor loop exited unexpectedly
@@ -241,14 +241,14 @@ sudo bpftool prog show | grep gpu
 # If no output, programs were unloaded (likely due to error)
 
 # Restart agent:
-sudo systemctl restart gpu-agent
+sudo systemctl restart loxilb-agent
 ```
 
 #### Solution 4C: Force metrics refresh
 
 ```bash
 # Send SIGUSR1 to trigger immediate collection
-kill -SIGUSR1 $(pidof gpu-agent)
+kill -SIGUSR1 $(pidof loxilb-agent)
 
 # Check metrics again
 curl http://localhost:9090/metrics | grep gpu_device_memory_used_bytes
@@ -383,7 +383,7 @@ nvidia-smi dmon -i 0 -c 10
 
 ```bash
 # Enable verbose debug logging
-./gpu-agent --log-level=debug --dev-mode 2>&1 | tee debug.log
+./loxilb-agent --log-level=debug --dev-mode 2>&1 | tee debug.log
 
 # Key log messages to look for:
 # [DEBUG] eBPF program loaded: gpu_trace.bpf.o
@@ -447,7 +447,7 @@ fi
 
 2. **Check BPF map iteration frequency:**
    ```bash
-   sudo bpftrace -e 'kprobe:bpf_map_get_next_key /comm == "gpu-agent"/ {
+   sudo bpftrace -e 'kprobe:bpf_map_get_next_key /comm == "loxilb-agent"/ {
        @iterations = count();
    }' -c 10
    ```
@@ -504,7 +504,7 @@ func getCachedMapFD(mapName string) int {
 **Symptoms:**
 ```bash
 # loxilb logs show:
-WARN[0120] No health updates from gpu-agent for endpoint 10.0.1.5
+WARN[0120] No health updates from loxilb-agent for endpoint 10.0.1.5
 ```
 
 **Solutions:**
@@ -612,10 +612,10 @@ nvcc --generate-line-info -o vec_add vec_add.cu
 
 ```prometheus
 # CPU usage
-rate(process_cpu_seconds_total{job="gpu-agent"}[1m])
+rate(process_cpu_seconds_total{job="loxilb-agent"}[1m])
 
 # Memory usage
-process_resident_memory_bytes{job="gpu-agent"}
+process_resident_memory_bytes{job="loxilb-agent"}
 
 # Event processing rate
 rate(gpu_events_processed_total[1m])
@@ -635,13 +635,13 @@ groups:
 - name: gpu_agent
   rules:
   - alert: GPUAgentHighCPU
-    expr: rate(process_cpu_seconds_total{job="gpu-agent"}[5m]) > 0.1
+    expr: rate(process_cpu_seconds_total{job="loxilb-agent"}[5m]) > 0.1
     for: 5m
     annotations:
       summary: "GPU agent using > 10% CPU"
   
   - alert: GPUAgentMemoryLeak
-    expr: rate(process_resident_memory_bytes{job="gpu-agent"}[1h]) > 1e6
+    expr: rate(process_resident_memory_bytes{job="loxilb-agent"}[1h]) > 1e6
     for: 30m
     annotations:
       summary: "GPU agent memory growing by > 1MB/hour"
@@ -665,7 +665,7 @@ echo 'bpf_*' | sudo tee /sys/kernel/debug/tracing/set_ftrace_filter
 echo function | sudo tee /sys/kernel/debug/tracing/current_tracer
 
 # Run agent
-./gpu-agent &
+./loxilb-agent &
 
 # View trace
 sudo cat /sys/kernel/debug/tracing/trace_pipe
@@ -675,10 +675,10 @@ sudo cat /sys/kernel/debug/tracing/trace_pipe
 
 ```bash
 # Build with race detector
-go build -race -o gpu-agent-race main.go
+go build -race -o loxilb-agent-race main.go
 
 # Run with GOMAXPROCS=1 to increase race detection sensitivity
-GOMAXPROCS=1 ./gpu-agent-race
+GOMAXPROCS=1 ./loxilb-agent-race
 ```
 
 ### Network Packet Capture (gRPC)

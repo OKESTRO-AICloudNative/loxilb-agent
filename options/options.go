@@ -354,6 +354,26 @@ func (o *Options) LoadConfigWithOverrides(cliOverrides map[string]bool) error {
 		}
 	}
 
+	// Sync top-level convenience fields to specific EBPF config
+	// 1. If set via CLI, always propagate to ensure runtime flags take precedence
+	if wasSet("probe-strategy") {
+		o.EBPF.ProbeStrategy = o.ProbeStrategy
+	}
+	if wasSet("health-check") {
+		o.EBPF.HealthCheck = o.HealthCheck
+	}
+
+	// 2. If set via config file (and nested value is default), propagate
+	// If top-level is custom but nested is default "auto", use top-level
+	if o.ProbeStrategy != "auto" && o.EBPF.ProbeStrategy == "auto" {
+		o.EBPF.ProbeStrategy = o.ProbeStrategy
+	}
+	// If top-level is disabled (false) but nested is default (true), disable nested
+	// (Assumes default is true for both)
+	if !o.HealthCheck && o.EBPF.HealthCheck {
+		o.EBPF.HealthCheck = false
+	}
+
 	// Validate configuration
 	return o.Validate()
 }

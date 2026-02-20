@@ -89,5 +89,6 @@ cmd/loxicmd-enterprise/
 3rdparty/
 loxilb-agent
 scripts/
-pkg/mcp
-main.go.mcp
+# pkg/mcp
+# docs/
+templates/

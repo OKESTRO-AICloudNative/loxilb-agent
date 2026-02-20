@@ -280,7 +280,7 @@ func (g *GPUMonitor) collectAndProcess() {
 ```bash
 # Build and run
 make build
-sudo ./gpu-agent --dev-mode &
+sudo ./loxilb-agent --dev-mode &
 
 # Check metric
 curl -s http://localhost:9090/metrics | grep fragmentation
@@ -817,10 +817,10 @@ make test-integration
 
 ```bash
 # Build with profiling
-go build -o gpu-agent-prof main.go
+go build -o loxilb-agent-prof main.go
 
 # Run with pprof
-./gpu-agent-prof --pprof-addr=:6060 &
+./loxilb-agent-prof --pprof-addr=:6060 &
 
 # Profile CPU for 30 seconds
 go tool pprof -http=:8080 http://localhost:6060/debug/pprof/profile?seconds=30

@@ -10,7 +10,7 @@ Usage:
        cd vllm-markers && make && sudo make install
 
     2. Start the GPU agent with vLLM tracing enabled:
-       sudo ./gpu-agent --enable-vllm-hello-tracing --log-level=debug
+       sudo ./loxilb-agent --enable-vllm-hello-tracing --log-level=debug
 
     3. Run this script:
        python3 test_hello.py
@@ -176,7 +176,7 @@ def print_instructions():
     print("   export LD_LIBRARY_PATH=$(pwd):$LD_LIBRARY_PATH")
     print()
     print("3. Start the GPU agent with vLLM tracing:")
-    print("   sudo ./gpu-agent --enable-vllm-hello-tracing --log-level=debug")
+    print("   sudo ./loxilb-agent --enable-vllm-hello-tracing --log-level=debug")
     print()
     print("4. Run this test in another terminal:")
     print("   python3 test_hello.py")

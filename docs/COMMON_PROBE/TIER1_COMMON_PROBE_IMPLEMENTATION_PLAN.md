@@ -4,11 +4,11 @@
 
 | Field | Value |
 |-------|-------|
-| Version | 1.1.0 |
-| Status | Implementation Ready (Synchronized) |
+| Version | 1.2.0 |
+| Status | Phase 1-2 Complete (Network Monitoring Operational) |
 | Author | LoxiLB Team |
-| Date | 2026-02-07 |
-| Updated | Synchronized with current loxilb-ebpf-agent architecture |
+| Date | 2026-02-13 |
+| Updated | Synchronized with current implementation |
 | Target | Framework-Agnostic AI Workloads (Jetson/Physical AI) |
 | Prerequisites | Linux Kernel 5.8+ (eBPF RINGBUF support) |
 
@@ -124,46 +124,46 @@ Unlike the vLLM uprobe-based instrumentation that requires application-level mar
 loxilb-ebpf-agent/
 ├── gpu-ebpf/
 │   ├── headers/
-│   │   ├── ai_framework_common.bpf.h ← EXISTING: 32-byte common header (reuse)
+│   │   ├── ai_framework_common.bpf.h ← EXISTING: Common event framework
 │   │   ├── gpu_trace_events.h        ← EXISTING: CUDA event definitions
-│   │   ├── common_probe_events.h     ← NEW: Network/sched/mem event types
-│   │   └── common_probe_maps.h       ← NEW: Shared maps (ring buffer, stats)
+│   │   ├── common_probe_events.h     ← IMPLEMENTED: Network/sched/mem event types
+│   │   ├── common_probe_maps.h       ← IMPLEMENTED: Shared maps (ring buffer, stats)
+│   │   ├── tier1_network.bpf.h       ← IMPLEMENTED: Network probe helpers
+│   │   ├── tier1_sched.bpf.h         ← READY: Scheduler probe helpers
+│   │   ├── tier1_memory.bpf.h        ← READY: Memory probe helpers
+│   │   └── tier1_thermal.bpf.h       ← READY: Thermal probe helpers
 │   │
 │   ├── programs/
 │   │   ├── cuda_runtime_trace.bpf.c  ← EXISTING: CUDA monitoring (complete)
 │   │   ├── vllm_marker_uprobe.bpf.c  ← EXISTING: vLLM monitoring (complete)
-│   │   ├── network_kprobe.bpf.c      ← NEW: TCP/UDP kprobes + sockops
-│   │   ├── sched_tracepoint.bpf.c    ← NEW: Scheduler tracepoints
-│   │   ├── mem_tracepoint.bpf.c      ← NEW: Memory/OOM tracepoints
-│   │   └── thermal_tracepoint.bpf.c  ← NEW: Thermal/power tracepoints
+│   │   ├── network_kprobe.bpf.c      ← IMPLEMENTED: TCP kprobes (Phase 2 ✅)
+│   │   ├── network_sockops.bpf.c     ← IMPLEMENTED: Sockops RTT tracking (Phase 2 ✅)
+│   │   ├── sched_tracepoint.bpf.c    ← PLANNED: Scheduler tracepoints (Phase 3)
+│   │   ├── mem_tracepoint.bpf.c      ← PLANNED: Memory/OOM tracepoints (Phase 4)
+│   │   └── thermal_tracepoint.bpf.c  ← PLANNED: Thermal/power tracepoints (Phase 5)
 │   │
-│   └── Makefile                       ← UPDATE: Add common probe targets
+│   └── Makefile                       ← IMPLEMENTED: Auto-discovery build
 │
 ├── pkg/
 │   ├── gpumon/                        ← EXISTING: GPU device monitoring
 │   │   ├── monitor.go                ← Main orchestrator
-│   │   ├── prometheus.go             ← EXTEND: Add common probe metrics
+│   │   ├── common_probe_monitor_wrapper.go ← IMPLEMENTED: Integration wrapper
+│   │   ├── prometheus.go             ← EXTENDED: Common probe metrics
 │   │   ├── cuda_monitor.go
 │   │   └── nvml_collector.go
 │   │
 │   ├── aimon/                         ← EXISTING: AI framework monitoring
 │   │   └── vllm_monitor.go
 │   │
-│   └── commonmon/                     ← NEW: System-level monitoring
-│       ├── monitor.go                ← Main orchestrator
-│       ├── network_collector.go      ← Network event processing
-│       ├── sched_collector.go        ← Scheduler event processing
-│       ├── mem_collector.go          ← Memory event processing
-│       ├── thermal_collector.go      ← Thermal event processing
-│       ├── correlator.go             ← PID → inference correlation
-│       └── safety.go                 ← Runtime safety mechanisms
-│
-├── docs/
-│   ├── TIER1_COMMON_PROBE_IMPLEMENTATION_PLAN.md (this file)
-│   └── TIER1_COMMON_PROBE_DEEPDIVE.md ← NEW: Deep technical reference
-│
-└── configs/
-    └── tier1_config.yaml             ← NEW: Tier 1 configuration
+│   └── commonmon/                     ← IMPLEMENTED: System-level monitoring (Phase 1-2 ✅)
+│       ├── monitor.go                ← Main orchestrator with libbpf CGO
+│       ├── bpf_reader.go             ← Ring buffer reader
+│       ├── collectors.go             ← Network/sched/mem/thermal event processing
+│       ├── events.go                 ← Event parsing structures
+│       ├── connection_tracker.go     ← TCP connection state tracking
+│       ├── metrics.go                ← Prometheus metrics (50+ metrics)
+│       ├── safety.go                 ← Runtime safety mechanisms
+│       └── *_test.go                 ← Unit tests
 ```
 
 ---

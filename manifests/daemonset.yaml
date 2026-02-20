@@ -10,6 +10,10 @@ spec:
   selector:
     matchLabels:
       app: loxilb-ebpf-agent
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
   template:
     metadata:
       labels:
@@ -20,7 +24,7 @@ spec:
         prometheus.io/port: "9090"
         prometheus.io/path: "/metrics"
     spec:
-      # Only run on GPU nodes
+      # Only run on GPU nodes with nvidia-device-plugin
       nodeSelector:
         nvidia.com/gpu.present: "true"
       tolerations:
@@ -31,16 +35,37 @@ spec:
           operator: Exists
           effect: NoSchedule
       hostNetwork: true
-      hostPID: true
+      hostPID: true      # Required: read /proc/<pid>/maps for CUDA lib discovery
       serviceAccountName: loxilb-ebpf-agent
+      # Copy marker libraries to host for vLLM pods to use via LD_PRELOAD
+      initContainers:
+        - name: install-markers
+          image: loxilb/ebpf-agent:latest
+          command:
+            - /bin/sh
+            - -c
+            - |
+              cp /opt/loxilb/markers/libvllm_markers.so /opt/loxilb-markers/ 2>/dev/null || true
+              echo "Marker libraries installed to /opt/loxilb-markers/"
+          volumeMounts:
+            - name: loxilb-markers
+              mountPath: /opt/loxilb-markers
       containers:
-        - name: gpu-agent
+        - name: loxilb-agent
           image: loxilb/ebpf-agent:latest
           imagePullPolicy: IfNotPresent
           args:
-            - "--log-level=info"
-            - "--prometheus-addr=:9090"
-            - "--grpc-addr=:50051"
+            - "--config=/etc/loxilb-agent/config.yaml"
+            - "--log-level=$(LOG_LEVEL)"
+            - "--prometheus-addr=$(PROMETHEUS_ADDR)"
+            - "--grpc-addr=$(GRPC_ADDR)"
+            - "--instance-id=$(NODE_NAME)"
+            # vLLM monitoring (enable as needed)
+            # - "--enable-vllm-monitoring"
+            # - "--enable-common-probe"
+            # MCP server (enable as needed)
+            # - "--enable-mcp-server"
+            # - "--mcp-transport=http"
           ports:
             - name: metrics
               containerPort: 9090
@@ -50,14 +75,19 @@ spec:
               containerPort: 50051
               hostPort: 50051
               protocol: TCP
+            - name: mcp
+              containerPort: 8888
+              hostPort: 8888
+              protocol: TCP
           securityContext:
             privileged: true
             capabilities:
               add:
-                - SYS_ADMIN
-                - NET_ADMIN
-                - SYS_PTRACE
-                - BPF
+                - SYS_ADMIN     # eBPF program loading
+                - NET_ADMIN     # Network probe attachment
+                - SYS_PTRACE    # Process tracing for uprobe
+                - BPF           # eBPF operations
+                - PERFMON       # Perf events for eBPF
           env:
             - name: NODE_NAME
               valueFrom:
@@ -71,24 +101,53 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.namespace
+            # Configurable via env vars (override defaults in config.yaml)
+            - name: LOG_LEVEL
+              value: "info"
+            - name: PROMETHEUS_ADDR
+              value: ":9090"
+            - name: GRPC_ADDR
+              value: ":50051"
+            # NVIDIA container runtime env vars
+            # These are set automatically by nvidia-device-plugin when
+            # the container requests nvidia.com/gpu resources.
+            # For the agent (monitoring only), we don't request GPU resources
+            # but need access to NVIDIA driver libraries for NVML.
+            - name: NVIDIA_VISIBLE_DEVICES
+              value: "all"
+            - name: NVIDIA_DRIVER_CAPABILITIES
+              value: "utility,compute"
           volumeMounts:
+            # eBPF requirements
             - name: sys-kernel-debug
               mountPath: /sys/kernel/debug
               readOnly: false
             - name: sys-fs-bpf
               mountPath: /sys/fs/bpf
               readOnly: false
-            - name: proc
+            # Host process information (for PID-to-pod correlation and CUDA lib discovery)
+            - name: host-proc
               mountPath: /host/proc
               readOnly: true
+            # Kernel headers for eBPF CO-RE
             - name: lib-modules
               mountPath: /lib/modules
               readOnly: true
-            - name: cuda-lib
+            # NVIDIA/CUDA libraries - multiple possible host locations
+            # nvidia-device-plugin typically provides these via container runtime
+            - name: nvidia-driver-lib
+              mountPath: /usr/lib/x86_64-linux-gnu
+              readOnly: true
+            - name: cuda-toolkit
               mountPath: /usr/local/cuda
               readOnly: true
-            - name: nvidia-driver
-              mountPath: /usr/lib/nvidia
+            # Agent configuration
+            - name: config
+              mountPath: /etc/loxilb-agent
+              readOnly: true
+            # Marker library output (shared with initContainer)
+            - name: loxilb-markers
+              mountPath: /opt/loxilb-markers
               readOnly: true
           resources:
             requests:
@@ -118,7 +177,7 @@ spec:
           hostPath:
             path: /sys/fs/bpf
             type: DirectoryOrCreate
-        - name: proc
+        - name: host-proc
           hostPath:
             path: /proc
             type: Directory
@@ -126,11 +185,22 @@ spec:
           hostPath:
             path: /lib/modules
             type: Directory
-        - name: cuda-lib
+        # NVIDIA driver shared libraries (installed by nvidia-driver or nvidia-container-toolkit)
+        - name: nvidia-driver-lib
+          hostPath:
+            path: /usr/lib/x86_64-linux-gnu
+            type: DirectoryOrCreate
+        # CUDA toolkit (installed via apt/yum or NVIDIA CUDA installer)
+        - name: cuda-toolkit
           hostPath:
             path: /usr/local/cuda
             type: DirectoryOrCreate
-        - name: nvidia-driver
+        # Agent configuration from ConfigMap
+        - name: config
+          configMap:
+            name: loxilb-ebpf-agent-config
+        # Marker libraries exposed on host for vLLM pods
+        - name: loxilb-markers
           hostPath:
-            path: /usr/lib/nvidia
+            path: /opt/loxilb-markers
             type: DirectoryOrCreate

@@ -2,10 +2,14 @@
 
 **Document Version:** 1.0  
 **Last Updated:** 2026-01-27  
-**Status:** Design Phase  
+**Status:** 📋 **NOT YET IMPLEMENTED - DESIGN ONLY**  
 **Prerequisites:** 
 - Read [00_IMPLEMENTATION_OVERVIEW.md](./00_IMPLEMENTATION_OVERVIEW.md)
 - Read [01_PHASE1_CPU_RUNTIME_TRACING.md](./01_PHASE1_CPU_RUNTIME_TRACING.md)
+
+---
+
+> ⚠️ **IMPORTANT:** Phase 2 is **NOT IMPLEMENTED**. This document describes planned future enhancements. Phase 1 (CPU-side tracing) provides 80% of production observability needs. GPU-internal tracing will be implemented in future releases if demand justifies the additional complexity.
 
 ---
 
