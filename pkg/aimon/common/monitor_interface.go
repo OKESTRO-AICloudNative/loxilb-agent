@@ -19,6 +19,7 @@ package common
 
 import (
 	"context"
+	"sync"
 
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -188,8 +189,18 @@ type MonitorStatistics struct {
 	ErrorCount      uint64
 }
 
-// MonitorRegistry manages multiple framework monitors
+// MonitorRegistry manages multiple framework monitors.
+//
+// Locking conventions:
+//   - mu protects the monitors map from concurrent access.
+//   - Register and Unregister take a write lock (mu.Lock).
+//   - Get takes a read lock (mu.RLock).
+//   - GetAll takes a read lock and returns a shallow copy of the map,
+//     so callers never hold a reference to the internal map.
+//   - StartAll and StopAll take a read lock to iterate; they do not
+//     modify the map, only call methods on the contained monitors.
 type MonitorRegistry struct {
+	mu       sync.RWMutex
 	monitors map[FrameworkType]FrameworkMonitor
 }
 
@@ -202,22 +213,43 @@ func NewMonitorRegistry() *MonitorRegistry {
 
 // Register adds a framework monitor to the registry
 func (r *MonitorRegistry) Register(ft FrameworkType, monitor FrameworkMonitor) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.monitors[ft] = monitor
+}
+
+// Unregister removes a framework monitor from the registry
+func (r *MonitorRegistry) Unregister(ft FrameworkType) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.monitors, ft)
 }
 
 // Get returns a framework monitor by type
 func (r *MonitorRegistry) Get(ft FrameworkType) (FrameworkMonitor, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	m, ok := r.monitors[ft]
 	return m, ok
 }
 
-// GetAll returns all registered monitors
+// GetAll returns a copy of all registered monitors. The returned map is
+// independent of the registry's internal state and safe to iterate without
+// holding any lock.
 func (r *MonitorRegistry) GetAll() map[FrameworkType]FrameworkMonitor {
-	return r.monitors
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	result := make(map[FrameworkType]FrameworkMonitor, len(r.monitors))
+	for k, v := range r.monitors {
+		result[k] = v
+	}
+	return result
 }
 
 // StartAll starts all registered monitors
 func (r *MonitorRegistry) StartAll(ctx context.Context) error {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	for _, m := range r.monitors {
 		if err := m.Start(ctx); err != nil {
 			return err
@@ -228,6 +260,8 @@ func (r *MonitorRegistry) StartAll(ctx context.Context) error {
 
 // StopAll stops all registered monitors
 func (r *MonitorRegistry) StopAll(ctx context.Context) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	for _, m := range r.monitors {
 		m.Stop(ctx)
 	}

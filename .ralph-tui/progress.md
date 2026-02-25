@@ -11,6 +11,7 @@ after each iteration and it's included in prompts for context.
 - **parseEvent pattern**: `VLLMMarkerMonitor.parseEvent()` deserializes ring buffer bytes using `encoding/binary.LittleEndian` with manual offset math. Header is always `aiEventHeaderSize` bytes, payload follows immediately after.
 - **Channel ownership for restart**: `stopCh` creation belongs exclusively in `Start()`, not in the constructor or `Stop()`. The constructor initializes only stable state; `Start()` creates ephemeral channels; `Stop()` closes and nils them. This prevents closed-channel panics on restart.
 - **Dual constant sets for event types**: The `common` package defines `EventType` constants (e.g., `EventRequestArrive`) used in `ProcessEvent()`, while the `vllm` package has local `AIEvent*` constants (untyped ints) used in `parseEvent()`. Both must mirror the C `#define` values exactly. The `eventtype_test.go` cross-check section catches drift between them.
+- **Registry locking convention**: `MonitorRegistry` uses `sync.RWMutex` — write lock for `Register`/`Unregister`, read lock for `Get`/`GetAll`/`StartAll`/`StopAll`. `GetAll()` always returns a shallow copy so callers never hold a reference to the internal map. Other registries in `pkg/gpumon/` (monitorHandles, BpftimeReader, SharedMemorySubscriber, etc.) already follow this pattern.
 
 ---
 
@@ -117,5 +118,29 @@ after each iteration and it's included in prompts for context.
   - The `handlePrefillStart` implicit request creation path also needed FIFO queue integration — without it, requests that skip the Arrive event would be orphaned in the map but invisible to eviction.
   - `GetStatistics()` return value change was safe because no Go code called `correlator.GetStatistics()` — only documentation references existed. The VLLMMarkerMonitor's own `GetStatistics()` is a different method signature.
   - `container/list` elements store `interface{}` values, requiring a type assertion (`front.Value.(requestKey)`) on retrieval. This is safe because only `handleRequestArrive` and `handlePrefillStart` push values, and they always push `requestKey`.
+---
+
+## 2026-02-25 - US-207
+- What was implemented:
+  - Audited all global/shared monitor registries across `pkg/aimon/` (9 structs) and `pkg/gpumon/` for map reads/writes without locks
+  - Found only `MonitorRegistry` in `pkg/aimon/common/monitor_interface.go` lacked thread safety — all other registries (EventCorrelator, monitorHandles, BpftimeReader, SharedMemorySubscriber, GPUEBPFMonitor, NVMLMonitor, CUDAUprobeMonitor, VLLMMarkerMonitor) already had proper `sync.RWMutex` protection
+  - Added `sync.RWMutex` field `mu` to `MonitorRegistry` struct
+  - `Register()` and new `Unregister()` use write lock (`mu.Lock`)
+  - `Get()` uses read lock (`mu.RLock`)
+  - `GetAll()` uses read lock and returns a shallow copy of the map (not a reference)
+  - `StartAll()` and `StopAll()` use read lock for iteration
+  - Added comprehensive locking convention comment above the `MonitorRegistry` struct
+  - Created `pkg/aimon/common/monitor_registry_test.go` with:
+    - `TestMonitorRegistry_RegisterAndGet` (basic CRUD verification)
+    - `TestMonitorRegistry_Unregister` (removal verification)
+    - `TestMonitorRegistry_GetAllReturnsCopy` (mutation isolation proof)
+    - `TestMonitorRegistry_ConcurrentAccess` (10 goroutines × 200 iterations: register, get, getall, unregister — designed for `go test -race`)
+- Files changed:
+  - `pkg/aimon/common/monitor_interface.go` (added `sync` import, `sync.RWMutex` field, locking in all methods, `Unregister()` method, locking convention comment)
+  - `pkg/aimon/common/monitor_registry_test.go` (new)
+- **Learnings:**
+  - The `common` package has no eBPF dependencies, so test files don't need `//go:build linux` tags (unlike `pkg/aimon/vllm/` tests).
+  - All 8 other registry/shared-map structures in the codebase already had proper locking — only the high-level `MonitorRegistry` was missed, likely because it was initially used single-threaded during startup.
+  - `GetAll()` returning a direct map reference is a subtle but critical concurrency bug: even with internal locking, callers iterating the returned map race with concurrent `Register`/`Unregister` calls that mutate the same map.
 ---
 
