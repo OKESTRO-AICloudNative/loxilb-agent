@@ -128,13 +128,13 @@
         "./scripts/remote-gate.sh 'go test ./pkg/aimon/... -run TestCleanup -v' passes"
       ],
       "priority": 6,
-      "passes": false,
+      "passes": true,
       "notes": "Depends on US-203 because periodicCleanup is the 4th goroutine that must be tracked by the WaitGroup.",
       "commitMessage": "fix(aimon): US-206 add periodic cleanup goroutine and container/list FIFO eviction to EventCorrelator",
       "dependsOn": [
         "US-203"
       ],
-      "completionNotes": ""
+      "completionNotes": "Completed by agent"
     },
     {
       "id": "US-207",
@@ -359,6 +359,6 @@
     }
   ],
   "metadata": {
-    "updatedAt": "2026-02-25T09:37:17.856Z"
+    "updatedAt": "2026-02-25T09:43:26.308Z"
   }
 }

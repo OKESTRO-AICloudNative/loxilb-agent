@@ -87,3 +87,35 @@ after each iteration and it's included in prompts for context.
   - `sync/atomic.AddUint64` works directly on struct fields accessed by `&m.parseErrors` — no need for a separate atomic wrapper type.
 ---
 
+## 2026-02-25 - US-206
+- What was implemented:
+  - Replaced O(n) `evictOldest` (full map scan) with O(1) FIFO `container/list`-based arrival queue in `EventCorrelator`
+  - Added `arrivalQueue *list.List` to `EventCorrelator` and `queueElem *list.Element` to `RequestState`
+  - `handleRequestArrive` pushes to back of queue; `handleRequestComplete` and `CleanupStale` remove from queue before deleting from map
+  - `evictOldest` pops front of queue with lazy deletion: already-completed entries are silently skipped
+  - Added `lastEvictedCount uint64` field; `GetStatistics()` now returns 5 values (added `evicted`)
+  - `handlePrefillStart` implicit request creation also pushes to FIFO queue (prevents orphaned requests)
+  - Added `periodicCleanup(ctx)` goroutine to `VLLMMarkerMonitor` that calls `m.correlator.CleanupStale()` every `m.cleanupInterval`
+  - Added `cleanupInterval time.Duration` field to `VLLMMarkerMonitor` (default 60s) and `CleanupInterval` to `VLLMMarkerMonitorConfig`
+  - Wired `periodicCleanup` into `Start()` as the 4th goroutine (`wg.Add(4)`)
+  - Updated existing stop tests (`wg.Add(3)` → `wg.Add(4)` with 4th mock goroutine)
+  - Created `pkg/aimon/common/event_correlator_test.go` with:
+    - `TestCleanupStale_RemovesOldRequests` (10 backdated requests, all removed)
+    - `TestEvictOldest_NoLeakOnCompletion` (completed request removed from queue, evictOldest is no-op)
+    - `TestEvictOldest_FIFOOrder` (verifies FIFO eviction order)
+    - `TestEvictOldest_LazyDeletion` (completed requests lazily skipped during eviction)
+    - `TestGetStatistics_ReturnsEvictedCount` (5th return value)
+    - `BenchmarkEvictOldest` (7.185 ns/op, 0 allocs — well under <1ms)
+- Files changed:
+  - `pkg/aimon/common/event_correlator.go` (FIFO queue, lastEvictedCount, GetStatistics 5th return, queue management in handleRequestArrive/Complete/PrefillStart/CleanupStale)
+  - `pkg/aimon/common/event_correlator_test.go` (new)
+  - `pkg/aimon/vllm/vllm_marker_monitor.go` (cleanupInterval field, VLLMMarkerMonitorConfig.CleanupInterval, periodicCleanup goroutine, wg.Add(4))
+  - `pkg/aimon/vllm/stop_test.go` (updated wg.Add(3)→wg.Add(4) with 4th mock goroutine in all 3 tests)
+- **Learnings:**
+  - `container/list` provides O(1) PushBack, Front, Remove — ideal for FIFO queues. The `*list.Element` stored on `RequestState` enables O(1) removal when a request completes normally, preventing queue growth on the happy path.
+  - Lazy deletion in `evictOldest` eliminates the need for any index/bookkeeping: pop front, check if key still exists in map, skip if not. This handles the race where a request completes between being queued and being evicted.
+  - The `handlePrefillStart` implicit request creation path also needed FIFO queue integration — without it, requests that skip the Arrive event would be orphaned in the map but invisible to eviction.
+  - `GetStatistics()` return value change was safe because no Go code called `correlator.GetStatistics()` — only documentation references existed. The VLLMMarkerMonitor's own `GetStatistics()` is a different method signature.
+  - `container/list` elements store `interface{}` values, requiring a type assertion (`front.Value.(requestKey)`) on retrieval. This is safe because only `handleRequestArrive` and `handlePrefillStart` push values, and they always push `requestKey`.
+---
+

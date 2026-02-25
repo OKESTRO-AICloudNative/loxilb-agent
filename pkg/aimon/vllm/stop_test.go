@@ -58,11 +58,15 @@ func TestVLLMMarkerMonitorStop_NoLeaks(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	mon.wg.Add(3)
+	mon.wg.Add(4)
 	go mon.readEvents(ctx)
 	go mon.processEvents(ctx)
-	// Use a lightweight replacement for periodicProcessDiscovery that
-	// respects stopCh without scanning /proc.
+	// Use lightweight replacements for periodicProcessDiscovery and
+	// periodicCleanup that respect stopCh without scanning /proc.
+	go func() {
+		defer mon.wg.Done()
+		<-mon.stopCh
+	}()
 	go func() {
 		defer mon.wg.Done()
 		<-mon.stopCh
@@ -90,9 +94,13 @@ func TestVLLMMarkerMonitorStop_Idempotent(t *testing.T) {
 	mon.running = true
 
 	ctx := context.Background()
-	mon.wg.Add(3)
+	mon.wg.Add(4)
 	go mon.readEvents(ctx)
 	go mon.processEvents(ctx)
+	go func() {
+		defer mon.wg.Done()
+		<-mon.stopCh
+	}()
 	go func() {
 		defer mon.wg.Done()
 		<-mon.stopCh
@@ -125,9 +133,13 @@ func TestVLLMMarkerMonitorRestartSafe(t *testing.T) {
 	mon.stopCh = make(chan struct{})
 	mon.running = true
 
-	mon.wg.Add(3)
+	mon.wg.Add(4)
 	go mon.readEvents(ctx)
 	go mon.processEvents(ctx)
+	go func() {
+		defer mon.wg.Done()
+		<-mon.stopCh
+	}()
 	go func() {
 		defer mon.wg.Done()
 		<-mon.stopCh

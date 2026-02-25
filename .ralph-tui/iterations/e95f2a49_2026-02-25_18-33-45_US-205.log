@@ -1,0 +1,109 @@
+# Iteration 4 Log
+
+## Metadata
+
+- **Task ID**: US-205
+- **Task Title**: EventType Enum Completeness
+- **Description**: As a developer, I want the Go EventType constants in pkg/aimon/common/ to mirror the complete set defined in gpu-ebpf/headers/ai_framework_common.bpf.h so that new event types never silently fall thro...
+- **Status**: completed
+- **Task Completed**: Yes
+- **Promise Detected**: Yes
+- **Started At**: 2026-02-25T09:33:45.918Z
+- **Ended At**: 2026-02-25T09:37:17.855Z
+- **Duration**: 3m 31s
+- **Input Tokens**: 84
+- **Output Tokens**: 12965
+- **Total Tokens**: 13049
+- **Agent**: claude
+- **Model**: claude-opus-4-6
+- **Sandbox Mode**: auto
+- **Sandbox Network**: Enabled
+--- RAW OUTPUT ---
+
+
+I'll start by reading the progress file and understanding the current state, then implement US-205.
+[94m[Read][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/.ralph-tui/progress.md[0m
+[94m[Read][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/gpu-ebpf/headers/ai_framework_common.bpf.h[0m
+[94m[TodoWrite][0m
+Now let me find and read the existing Go event type constants and the parseEvent/ProcessEvent methods.
+[94m[Grep][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon[0m pattern: [96mEventType|Event.*Start|Event.*End|Event.*Alloc|Event.*Free|Event.*Hit|Event.*Arrive|Event.*Complete|Event.*Preempt|Event.*Error[0m
+[94m[Grep][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon[0m pattern: [96mparseEvent|ProcessEvent|parseErrors[0m
+Good. Now let me read the key files I need to modify in more detail.
+[94m[Read][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/common/monitor_interface.go[0m
+[94m[Read][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/vllm/vllm_marker_monitor.go[0m
+[94m[Read][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/vllm/vllm_marker_monitor.go[0m
+[94m[Read][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/vllm/vllm_marker_monitor.go[0m
+[94m[Read][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/vllm/vllm_marker_monitor.go[0m
+Now I have a complete picture. Let me also check the existing test file for patterns.
+[94m[Read][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/vllm/parse_test.go[0m
+Audit complete. Here's what's missing:
+
+**`common/monitor_interface.go`**: Missing `EventAttentionStart=28`, `EventAttentionEnd=29`, `EventDraftStart=45`, `EventDraftEnd=46`
+
+**`vllm/vllm_marker_monitor.go`**: Missing `AIEventRequestError=4`, `AIEventBatchStart=10`, `AIEventBatchEnd=11`, `AIEventInferenceStart=20`, `AIEventInferenceEnd=21`
+
+**Both `parseEvent()` and `ProcessEvent()`**: No `default` branch — unknown events silently ignored. `parseErrors` field already exists on struct.
+
+Let me implement all changes now.
+[94m[TodoWrite][0m
+[94m[Edit][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/common/monitor_interface.go[0m edit: "	EventForwardStart    EventType = 26
+	EventForward..." → "	EventForwardStart    EventType = 26
+	EventForward..."
+[94m[Edit][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/common/monitor_interface.go[0m edit: "	EventSampleStart     EventType = 40
+	EventSampleE..." → "	EventSampleStart     EventType = 40
+	EventSampleE..."
+[94m[Edit][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/vllm/vllm_marker_monitor.go[0m edit: "	AIEventRequestArrive   = 1
+	AIEventRequestComplet..." → "	AIEventRequestArrive   = 1
+	AIEventRequestComplet..."
+[94m[Edit][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/vllm/vllm_marker_monitor.go[0m edit: "	AIEventScheduleEnd     = 13
+	AIEventPrefillStart ..." → "	AIEventScheduleEnd     = 13
+	AIEventInferenceStar..."
+Good, the pre-existing diagnostics are unrelated to my changes. Now let me add the default branches in `parseEvent()` and `ProcessEvent()`.
+[94m[TodoWrite][0m
+Now let me read the exact lines around the switch statement endings in both `parseEvent()` and `ProcessEvent()` to make precise edits.
+[94m[Read][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/vllm/vllm_marker_monitor.go[0m
+[94m[Edit][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/vllm/vllm_marker_monitor.go[0m edit: "	case AIEventKVCacheHit:
+		if len(payload) >= 24 {..." → "	case AIEventKVCacheHit:
+		if len(payload) >= 24 {..."
+Now add the default branch to `ProcessEvent()`.
+[94m[Read][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/vllm/vllm_marker_monitor.go[0m
+[94m[Edit][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/vllm/vllm_marker_monitor.go[0m edit: "	case common.EventType(AIEventKVCacheHit):
+		// KV..." → "	case common.EventType(AIEventKVCacheHit):
+		// KV..."
+[94m[TodoWrite][0m
+Now create the test file. It needs `//go:build linux` tag since it's in the vllm package, and it needs to test both the local `AIEvent*` constants and the `common.Event*` constants against their expected integer values.
+[94m[Write][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/vllm/eventtype_test.go[0m "//go:build linux
+// +build linux
+
+package vllm
+
+import (
+	"testing"
+
+	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/aimon/common"
+)
+
+// TestEventTypeValues asserts that every Go EventType constant match... (6780 chars)"
+Now let me run quality checks — `go vet` and test compilation with `GOOS=linux`.
+[94m[TodoWrite][0m
+[94m[Bash][0m Run go vet on vllm package with Linux target $ go vet ./pkg/aimon/vllm/ 2>&1
+[94m[Bash][0m Run go vet on common package with Linux target $ go vet ./pkg/aimon/common/ 2>&1
+[94m[Bash][0m Cross-compile test binary for Linux to verify all tests compile $ go test -c -o /dev/null ./pkg/aimon/vllm/ 2>&1
+Both `go vet` and test compilation pass cleanly. Now let me also verify the `common` package tests compile.
+[94m[Bash][0m Cross-compile common package tests $ go test -c -o /dev/null ./pkg/aimon/common/ 2>&1
+Good — no test files there, and no compilation errors. Let me also verify the full `make build` would pass by checking the broader package compiles.
+[94m[Bash][0m Build all aimon packages for Linux $ go build ./pkg/aimon/... 2>&1
+All quality checks pass. Now let me update progress.md.
+[94m[TodoWrite][0m
+[94m[Edit][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/.ralph-tui/progress.md[0m edit: "- **Channel ownership for restart**: `stopCh` crea..." → "- **Channel ownership for restart**: `stopCh` crea..."
+[94m[Edit][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/.ralph-tui/progress.md[0m edit: "  - When moving channel creation out of a construc..." → "  - When moving channel creation out of a construc..."
+[94m[TodoWrite][0m
+All acceptance criteria met:
+
+- **Audited** all 27 `AI_EVENT_*` defines in the C header
+- **Added missing constants**: `EventAttentionStart=28`, `EventAttentionEnd=29`, `EventDraftStart=45`, `EventDraftEnd=46` to `common/monitor_interface.go`; `AIEventRequestError=4`, `AIEventBatchStart=10`, `AIEventBatchEnd=11`, `AIEventInferenceStart=20`, `AIEventInferenceEnd=21` to `vllm/vllm_marker_monitor.go`
+- **Added `default` branches** with `atomic.AddUint64(&m.parseErrors, 1)` in both `parseEvent()` and `ProcessEvent()`
+- **Created `eventtype_test.go`** with `TestEventTypeValues` (78 subtests covering local, common, and cross-check) plus `TestParseEventUnknownTypeIncrementsParseErrors`
+- **`go vet`** passes cleanly; **test compilation** succeeds; **`go build ./pkg/aimon/...`** succeeds
+
+<promise>COMPLETE</promise>

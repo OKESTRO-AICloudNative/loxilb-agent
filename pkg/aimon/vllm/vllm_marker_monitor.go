@@ -115,8 +115,9 @@ type VLLMMarkerMonitor struct {
 	wg          sync.WaitGroup
 
 	// Event processing
-	eventCh    chan *common.AIFrameworkEvent
-	correlator *common.EventCorrelator
+	eventCh         chan *common.AIFrameworkEvent
+	correlator      *common.EventCorrelator
+	cleanupInterval time.Duration
 
 	// Metrics
 	metrics        *common.VLLMMetrics
@@ -132,9 +133,10 @@ type VLLMMarkerMonitor struct {
 
 // VLLMMarkerMonitorConfig holds configuration for the monitor
 type VLLMMarkerMonitorConfig struct {
-	MarkerLibPath string // Path to libvllm_markers.so
-	BPFObjPath    string // Path to compiled BPF object
-	EventChanSize int    // Event channel buffer size
+	MarkerLibPath   string        // Path to libvllm_markers.so
+	BPFObjPath      string        // Path to compiled BPF object
+	EventChanSize   int           // Event channel buffer size
+	CleanupInterval time.Duration // Stale request cleanup interval (default: 60s)
 }
 
 // NewVLLMMarkerMonitor creates a new vLLM marker monitor
@@ -142,6 +144,8 @@ func NewVLLMMarkerMonitor(cfg *VLLMMarkerMonitorConfig) *VLLMMarkerMonitor {
 	markerLibPath := "/usr/local/lib/libvllm_markers.so"
 	bpfObjPath := "/etc/loxilb/ebpf/vllm_marker_uprobe.bpf.o"
 	eventChanSize := 10000
+
+	cleanupInterval := 60 * time.Second
 
 	if cfg != nil {
 		if cfg.MarkerLibPath != "" {
@@ -153,16 +157,20 @@ func NewVLLMMarkerMonitor(cfg *VLLMMarkerMonitorConfig) *VLLMMarkerMonitor {
 		if cfg.EventChanSize > 0 {
 			eventChanSize = cfg.EventChanSize
 		}
+		if cfg.CleanupInterval > 0 {
+			cleanupInterval = cfg.CleanupInterval
+		}
 	}
 
 	return &VLLMMarkerMonitor{
-		markerLibPath: markerLibPath,
-		bpfObjPath:    bpfObjPath,
-		eventCh:       make(chan *common.AIFrameworkEvent, eventChanSize),
-		correlator:    common.NewEventCorrelator(5*time.Minute, 10000),
-		attachedPIDs:  make(map[int]struct{}),
-		instance:      "localhost",
-		deviceID:      "0",
+		markerLibPath:   markerLibPath,
+		bpfObjPath:      bpfObjPath,
+		eventCh:         make(chan *common.AIFrameworkEvent, eventChanSize),
+		correlator:      common.NewEventCorrelator(5*time.Minute, 10000),
+		cleanupInterval: cleanupInterval,
+		attachedPIDs:    make(map[int]struct{}),
+		instance:        "localhost",
+		deviceID:        "0",
 	}
 }
 
@@ -493,6 +501,27 @@ func (m *VLLMMarkerMonitor) periodicProcessDiscovery(ctx context.Context) {
 	}
 }
 
+// periodicCleanup periodically evicts stale requests from the correlator
+func (m *VLLMMarkerMonitor) periodicCleanup(ctx context.Context) {
+	defer m.wg.Done()
+	ticker := time.NewTicker(m.cleanupInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-m.stopCh:
+			return
+		case <-ticker.C:
+			removed := m.correlator.CleanupStale()
+			if removed > 0 {
+				log.Printf("[vllm-marker-monitor] Cleaned up %d stale requests", removed)
+			}
+		}
+	}
+}
+
 // Start begins event processing
 func (m *VLLMMarkerMonitor) Start(ctx context.Context) error {
 	m.mu.Lock()
@@ -528,11 +557,12 @@ func (m *VLLMMarkerMonitor) Start(ctx context.Context) error {
 	}
 
 	// Launch background goroutines with WaitGroup tracking for graceful shutdown
-	m.wg.Add(3)
+	m.wg.Add(4)
 
 	go m.readEvents(ctx)
 	go m.processEvents(ctx)
 	go m.periodicProcessDiscovery(ctx)
+	go m.periodicCleanup(ctx)
 
 	log.Printf("[vllm-marker-monitor] Started event processing")
 	return nil
@@ -915,7 +945,7 @@ func (m *VLLMMarkerMonitor) Stop(ctx context.Context) error {
 		m.ringBuf.Close()
 	}
 
-	// Wait for all three goroutines (readEvents, processEvents, periodicProcessDiscovery)
+	// Wait for all four goroutines (readEvents, processEvents, periodicProcessDiscovery, periodicCleanup)
 	waitCh := make(chan struct{})
 	go func() {
 		m.wg.Wait()

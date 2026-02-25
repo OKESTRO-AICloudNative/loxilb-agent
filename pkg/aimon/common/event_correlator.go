@@ -17,6 +17,7 @@
 package common
 
 import (
+	"container/list"
 	"sync"
 	"time"
 )
@@ -48,12 +49,18 @@ type RequestState struct {
 	Preempted  bool
 	HasError   bool
 	ErrorCode  uint32
+
+	// FIFO queue element for O(1) eviction
+	queueElem *list.Element
 }
 
 // EventCorrelator correlates events across framework phases and processes
 type EventCorrelator struct {
 	mu       sync.RWMutex
 	requests map[requestKey]*RequestState
+
+	// FIFO arrival queue for O(1) eviction; elements are requestKey values
+	arrivalQueue *list.List
 
 	// Configuration
 	requestTimeout time.Duration
@@ -64,6 +71,7 @@ type EventCorrelator struct {
 	completedRequests uint64
 	preemptedRequests uint64
 	timedOutRequests  uint64
+	lastEvictedCount  uint64
 }
 
 type requestKey struct {
@@ -83,6 +91,7 @@ func NewEventCorrelator(requestTimeout time.Duration, maxRequests int) *EventCor
 
 	return &EventCorrelator{
 		requests:       make(map[requestKey]*RequestState),
+		arrivalQueue:   list.New(),
 		requestTimeout: requestTimeout,
 		maxRequests:    maxRequests,
 	}
@@ -132,12 +141,14 @@ func (c *EventCorrelator) handleRequestArrive(key requestKey, event *AIFramework
 		PromptTokens:  event.Tokens,
 	}
 
-	// Enforce max requests limit with LRU eviction
+	// Enforce max requests limit with FIFO eviction
 	if len(c.requests) >= c.maxRequests {
 		c.evictOldest()
 	}
 
 	c.requests[key] = state
+	// Push to back of FIFO queue; store element for O(1) removal on completion
+	state.queueElem = c.arrivalQueue.PushBack(key)
 	c.totalRequests++
 	return state
 }
@@ -154,6 +165,12 @@ func (c *EventCorrelator) handleRequestComplete(key requestKey, event *AIFramewo
 	state.InDecode = false
 
 	c.completedRequests++
+
+	// Remove from FIFO queue before deleting from map (prevents queue leak)
+	if state.queueElem != nil {
+		c.arrivalQueue.Remove(state.queueElem)
+		state.queueElem = nil
+	}
 
 	// Remove from active tracking
 	delete(c.requests, key)
@@ -187,6 +204,8 @@ func (c *EventCorrelator) handlePrefillStart(key requestKey, event *AIFrameworkE
 			ArriveTime:    time.Now(),
 		}
 		c.requests[key] = state
+		// Track in FIFO queue for eviction
+		state.queueElem = c.arrivalQueue.PushBack(key)
 	}
 
 	state.InPrefill = true
@@ -231,23 +250,27 @@ func (c *EventCorrelator) handleDecodeEnd(key requestKey, event *AIFrameworkEven
 	return state
 }
 
-// evictOldest removes the oldest request to make room for new ones
+// evictOldest pops the front of the FIFO arrival queue in O(1).
+// Already-completed requests (removed from map but still in queue) are
+// lazily skipped without any index bookkeeping.
 func (c *EventCorrelator) evictOldest() {
-	var oldestKey requestKey
-	var oldestTime time.Time
+	for c.arrivalQueue.Len() > 0 {
+		front := c.arrivalQueue.Front()
+		c.arrivalQueue.Remove(front)
+		key := front.Value.(requestKey)
 
-	first := true
-	for k, v := range c.requests {
-		if first || v.ArriveTime.Before(oldestTime) {
-			oldestKey = k
-			oldestTime = v.ArriveTime
-			first = false
+		state, exists := c.requests[key]
+		if !exists {
+			// Already completed — lazy deletion, skip to next
+			continue
 		}
-	}
 
-	if !first {
-		delete(c.requests, oldestKey)
+		// Clear queue element reference and evict
+		state.queueElem = nil
+		delete(c.requests, key)
 		c.timedOutRequests++
+		c.lastEvictedCount++
+		return
 	}
 }
 
@@ -261,6 +284,11 @@ func (c *EventCorrelator) CleanupStale() int {
 
 	for k, v := range c.requests {
 		if v.ArriveTime.Before(cutoff) {
+			// Remove from FIFO queue before deleting from map
+			if v.queueElem != nil {
+				c.arrivalQueue.Remove(v.queueElem)
+				v.queueElem = nil
+			}
 			delete(c.requests, k)
 			c.timedOutRequests++
 			removed++
@@ -278,10 +306,10 @@ func (c *EventCorrelator) GetActiveRequests() int {
 }
 
 // GetStatistics returns correlator statistics
-func (c *EventCorrelator) GetStatistics() (total, completed, preempted, timedOut uint64) {
+func (c *EventCorrelator) GetStatistics() (total, completed, preempted, timedOut, evicted uint64) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return c.totalRequests, c.completedRequests, c.preemptedRequests, c.timedOutRequests
+	return c.totalRequests, c.completedRequests, c.preemptedRequests, c.timedOutRequests, c.lastEvictedCount
 }
 
 // GetRequest returns the state of a specific request
