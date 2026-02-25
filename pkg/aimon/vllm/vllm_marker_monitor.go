@@ -106,7 +106,7 @@ type VLLMMarkerMonitor struct {
 	// eBPF resources
 	collection *ebpf.Collection
 	ringBuf    ringBufReader
-	links      []link.Link
+	links      map[int][]link.Link
 
 	// State
 	initialized bool
@@ -168,6 +168,7 @@ func NewVLLMMarkerMonitor(cfg *VLLMMarkerMonitorConfig) *VLLMMarkerMonitor {
 		eventCh:         make(chan *common.AIFrameworkEvent, eventChanSize),
 		correlator:      common.NewEventCorrelator(5*time.Minute, 10000),
 		cleanupInterval: cleanupInterval,
+		links:           make(map[int][]link.Link),
 		attachedPIDs:    make(map[int]struct{}),
 		instance:        "localhost",
 		deviceID:        "0",
@@ -338,6 +339,7 @@ func (m *VLLMMarkerMonitor) AttachProbes(ctx context.Context, pid int) error {
 		return fmt.Errorf("failed to open executable %s: %w", m.markerLibPath, err)
 	}
 
+	var pidLinks []link.Link
 	for _, target := range probeTargets {
 		prog := m.collection.Programs[target.progName]
 		if prog == nil {
@@ -352,11 +354,12 @@ func (m *VLLMMarkerMonitor) AttachProbes(ctx context.Context, pid int) error {
 			log.Printf("[vllm-marker-monitor] Warning: failed to attach uprobe %s: %v", target.funcName, err)
 			continue
 		}
-		m.links = append(m.links, l)
+		pidLinks = append(pidLinks, l)
 	}
 
+	m.links[pid] = pidLinks
 	m.attachedPIDs[pid] = struct{}{}
-	log.Printf("[vllm-marker-monitor] Attached %d uprobes to PID %d", len(m.links), pid)
+	log.Printf("[vllm-marker-monitor] Attached %d uprobes to PID %d", len(pidLinks), pid)
 	return nil
 }
 
@@ -369,11 +372,13 @@ func (m *VLLMMarkerMonitor) DetachProbes(ctx context.Context, pid int) error {
 		return nil // Not attached
 	}
 
-	// Close all links
-	for _, l := range m.links {
-		l.Close()
+	// Close only links belonging to this PID
+	if pidLinks, ok := m.links[pid]; ok {
+		for _, l := range pidLinks {
+			l.Close()
+		}
+		delete(m.links, pid)
 	}
-	m.links = nil
 	delete(m.attachedPIDs, pid)
 
 	log.Printf("[vllm-marker-monitor] Detached uprobes from PID %d", pid)
@@ -960,8 +965,10 @@ func (m *VLLMMarkerMonitor) Stop(ctx context.Context) error {
 	}
 
 	// eBPF resource cleanup happens AFTER goroutines have finished
-	for _, l := range m.links {
-		l.Close()
+	for _, pidLinks := range m.links {
+		for _, l := range pidLinks {
+			l.Close()
+		}
 	}
 
 	if m.collection != nil {
@@ -974,7 +981,7 @@ func (m *VLLMMarkerMonitor) Stop(ctx context.Context) error {
 	m.stopCh = nil
 	m.ringBuf = nil
 	m.collection = nil
-	m.links = nil
+	m.links = make(map[int][]link.Link)
 	m.attachedPIDs = make(map[int]struct{})
 	m.initialized = false
 	m.mu.Unlock()

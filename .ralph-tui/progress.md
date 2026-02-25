@@ -12,6 +12,7 @@ after each iteration and it's included in prompts for context.
 - **Channel ownership for restart**: `stopCh` creation belongs exclusively in `Start()`, not in the constructor or `Stop()`. The constructor initializes only stable state; `Start()` creates ephemeral channels; `Stop()` closes and nils them. This prevents closed-channel panics on restart.
 - **Dual constant sets for event types**: The `common` package defines `EventType` constants (e.g., `EventRequestArrive`) used in `ProcessEvent()`, while the `vllm` package has local `AIEvent*` constants (untyped ints) used in `parseEvent()`. Both must mirror the C `#define` values exactly. The `eventtype_test.go` cross-check section catches drift between them.
 - **Registry locking convention**: `MonitorRegistry` uses `sync.RWMutex` — write lock for `Register`/`Unregister`, read lock for `Get`/`GetAll`/`StartAll`/`StopAll`. `GetAll()` always returns a shallow copy so callers never hold a reference to the internal map. Other registries in `pkg/gpumon/` (monitorHandles, BpftimeReader, SharedMemorySubscriber, etc.) already follow this pattern.
+- **Per-PID uprobe link management**: `VLLMMarkerMonitor.links` is `map[int][]link.Link` keyed by PID. `AttachProbes(pid)` collects links in a local slice then assigns `m.links[pid] = pidLinks`. `DetachProbes(pid)` closes and deletes only `m.links[pid]`. `Stop()` iterates all PIDs, closes all links, then resets to `make(map[int][]link.Link)`. This prevents detaching one exited worker from destroying monitoring for all other PIDs.
 
 ---
 
@@ -142,5 +143,22 @@ after each iteration and it's included in prompts for context.
   - The `common` package has no eBPF dependencies, so test files don't need `//go:build linux` tags (unlike `pkg/aimon/vllm/` tests).
   - All 8 other registry/shared-map structures in the codebase already had proper locking — only the high-level `MonitorRegistry` was missed, likely because it was initially used single-threaded during startup.
   - `GetAll()` returning a direct map reference is a subtle but critical concurrency bug: even with internal locking, callers iterating the returned map race with concurrent `Register`/`Unregister` calls that mutate the same map.
+---
+
+## 2026-02-25 - US-202
+- What was implemented:
+  - Changed `VLLMMarkerMonitor.links` from `[]link.Link` to `map[int][]link.Link` for per-PID uprobe link tracking
+  - Initialized `links` as `make(map[int][]link.Link)` in `NewVLLMMarkerMonitor` constructor
+  - In `AttachProbes(pid)`: collect successfully attached links in a local `pidLinks []link.Link`, assign `m.links[pid] = pidLinks`; log message now reports `len(pidLinks)` instead of total link count
+  - In `DetachProbes(pid)`: close and delete only `m.links[pid]`; links for other PIDs remain untouched
+  - In `Stop()`: iterate `for _, pidLinks := range m.links` to close all remaining links; reset `m.links = make(map[int][]link.Link)` after cleanup
+  - Created `pkg/aimon/vllm/detach_test.go` with `TestDetachProbes_DoesNotAffectOtherPIDs` and `TestStop_ClosesAllPIDLinks`
+- Files changed:
+  - `pkg/aimon/vllm/vllm_marker_monitor.go` (struct field, constructor, AttachProbes, DetachProbes, Stop)
+  - `pkg/aimon/vllm/detach_test.go` (new)
+- **Learnings:**
+  - `link.Link` from `cilium/ebpf` has an unexported `isLink()` method, preventing direct mock implementations from outside the `link` package. For unit tests, use empty `[]link.Link{}` slices (no Close calls triggered) or `make([]link.Link, N)` with nil entries for PIDs that won't be iterated by the code under test.
+  - When changing `links` from a flat slice to a per-PID map, `Stop()` must reset to `make(map[int][]link.Link)` (not `nil`) to match the constructor's initialization pattern and keep the struct restart-safe per US-204.
+  - The old `DetachProbes` had a critical bug: `m.links = nil` closed ALL uprobe links across ALL PIDs when detaching from a single PID. In a multi-worker vLLM deployment, detaching from one exited worker would silently destroy monitoring for all other running workers.
 ---
 
