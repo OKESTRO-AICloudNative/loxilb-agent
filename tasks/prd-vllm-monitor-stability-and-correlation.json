@@ -1,0 +1,364 @@
+{
+  "name": "vLLM Monitor — Stability, Cross-Layer Correlation & Ring Buffer Resilience",
+  "description": "Three independent but related workstreams for the loxilb-ebpf-agent vLLM monitoring layer: (1) Stability — seven correctness and reliability bugs that make the monitor unsafe for production multi-process vLLM deployments; (2) Cross-Layer Correlation — join CUDA GPU events and TCP network events to individual vLLM inference requests tracked by EventCorrelator; (3) Ring Buffer Resilience — automatic recovery from BPF ring buffer failures and self-health Prometheus metrics so operators can distinguish 'vLLM idle' from 'agent broken'.",
+  "branchName": "ralph/vllm-monitor-stability-correlation",
+  "userStories": [
+    {
+      "id": "US-201",
+      "title": "BPF Header Payload Offset Verification",
+      "description": "As a developer, I want a verified aiEventHeaderSize constant that matches the C BPF struct layout so that all event parsing never silently reads wrong bytes due to an incorrect hardcoded offset.",
+      "acceptanceCriteria": [
+        "Create gpu-ebpf/utils/check_sizes.c that prints sizeof(ai_event_header) and offsetof(ai_framework_event, payload) using the actual header gpu-ebpf/headers/ai_framework_common.bpf.h",
+        "Add check-sizes target to gpu-ebpf/Makefile: check-sizes: gcc -I headers/ utils/check_sizes.c -o /tmp/check_sizes && /tmp/check_sizes",
+        "Create pkg/aimon/vllm/parse_test.go with TestParseEventRequestArrive that constructs a synthetic binary blob (24-byte header + known payload) and calls parseEvent; asserts RequestIDHigh, RequestIDLow, and PromptTokens fields parse correctly",
+        "Replace the comment '// Header is 24 bytes: 8+4+4+1+1+1+1+4 = 24' in vllm_marker_monitor.go with a compile-time verified constant using unsafe.Sizeof — NOT a raw integer literal: const aiEventHeaderSize = int(unsafe.Sizeof(EventHeader{})) with doc comment 'Derived from the Go struct at compile time — no magic number. Cross-check with C: make check-sizes confirms sizeof(struct ai_event_header).' Import unsafe if not already present; unsafe.Sizeof is a compile-time constant expression with zero runtime cost.",
+        "Replace all uses of the literal payloadOffset := 24 in parseEvent with payloadOffset := aiEventHeaderSize",
+        "Add TestParseEventAllTypes that verifies non-zero payload fields for at least AIEventScheduleEnd, AIEventPrefillEnd, AIEventDecodeEnd, and AIEventKVCacheAlloc",
+        "./scripts/remote-gate.sh 'go test ./pkg/aimon/vllm/ -run TestParse -v' passes on the remote testbed",
+        "./scripts/remote-gate.sh 'make build' passes with no new warnings"
+      ],
+      "priority": 1,
+      "passes": true,
+      "notes": "",
+      "commitMessage": "fix(aimon): US-201 add aiEventHeaderSize constant and payload offset verification tests",
+      "dependsOn": [],
+      "completionNotes": "Completed by agent"
+    },
+    {
+      "id": "US-202",
+      "title": "Per-PID Uprobe Link Management",
+      "description": "As the monitoring agent, I want uprobe links tracked per-PID so that detaching from one exited vLLM worker process does not silently destroy monitoring for all other running workers.",
+      "acceptanceCriteria": [
+        "Change VLLMMarkerMonitor.links from []link.Link to map[int][]link.Link in pkg/aimon/vllm/vllm_marker_monitor.go",
+        "Initialize links as make(map[int][]link.Link) in NewVLLMMarkerMonitor",
+        "In AttachProbes(pid): collect all successfully attached links in a local slice pidLinks []link.Link, then assign m.links[pid] = pidLinks at the end; log '[vllm-marker-monitor] Attached %d uprobes to PID %d' using len(pidLinks)",
+        "In DetachProbes(pid): close and delete only m.links[pid]; links for other PIDs remain untouched; delete from m.attachedPIDs[pid] after closing",
+        "In Stop(): iterate for pid, pidLinks := range m.links to close all remaining links; reset m.links = make(map[int][]link.Link) after",
+        "Unit test TestDetachProbes_DoesNotAffectOtherPIDs: create two fake PID entries in m.links, call DetachProbes(pid1), assert m.links[pid2] still has its links and m.links[pid1] is absent",
+        "Unit test TestStop_ClosesAllPIDLinks: populate m.links with two PIDs, call Stop(), assert len(m.links) == 0",
+        "./scripts/remote-gate.sh 'go test ./pkg/aimon/vllm/ -run TestDetach -v' passes"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Depends on US-207 so that the registry is safe when AttachProbes/DetachProbes are called concurrently.",
+      "commitMessage": "fix(aimon): US-202 track uprobe links per-PID to prevent cross-PID detach interference",
+      "dependsOn": [
+        "US-207"
+      ],
+      "completionNotes": ""
+    },
+    {
+      "id": "US-203",
+      "title": "Graceful Shutdown WaitGroup",
+      "description": "As a platform engineer, I want Stop() to wait for all three background goroutines (readEvents, processEvents, periodicProcessDiscovery) to finish before closing eBPF resources so that there are no goroutine leaks or use-after-free panics.",
+      "acceptanceCriteria": [
+        "Add wg sync.WaitGroup field to VLLMMarkerMonitor struct",
+        "In Start(), call m.wg.Add(3) before launching goroutines; each goroutine calls defer m.wg.Done() as its first statement",
+        "Remove defer close(m.doneCh) from readEvents; doneCh can be retired or repurposed as a secondary signal",
+        "In Stop(), replace the doneCh select with: waitCh := make(chan struct{}); go func() { m.wg.Wait(); close(waitCh) }(); select { case <-waitCh: case <-time.After(5 * time.Second): log timeout }",
+        "eBPF resource cleanup (m.ringBuf.Close(), link closes, m.collection.Close()) only happens AFTER the wg.Wait() / timeout block",
+        "Add goleak as a test dependency (go get github.com/uber-go/goleak); add TestVLLMMarkerMonitorStop_NoLeaks with defer goleak.VerifyNone(t) that starts and stops the monitor with a mock ring buffer",
+        "./scripts/remote-gate.sh 'go test ./pkg/aimon/vllm/ -run TestStop -race -v' passes with no data-race warnings",
+        "./scripts/remote-gate.sh 'make build' passes with no new warnings"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": "Must be completed before US-204 (channel recreation) and US-206 (4th goroutine).",
+      "commitMessage": "fix(aimon): US-203 add WaitGroup to Stop() for leak-free shutdown of all goroutines",
+      "dependsOn": [],
+      "completionNotes": ""
+    },
+    {
+      "id": "US-204",
+      "title": "Re-Start After Stop Channel Recreation",
+      "description": "As a platform engineer upgrading the agent without a process restart, I want Stop() followed by Start() to succeed without panicking on a closed channel. Stop() is a destructor and must only tear down state — channel creation belongs exclusively in Start().",
+      "acceptanceCriteria": [
+        "Stop() only tears down state after goroutines finish and eBPF resources are released — it never calls make(chan struct{}): close(m.stopCh) then set m.stopCh = nil; set m.ringBuf = nil, m.collection = nil; set m.initialized = false, m.running = false",
+        "At the top of Start(), before m.wg.Add(...) and goroutine launches, recreate channels: m.stopCh = make(chan struct{}); m.doneCh = make(chan struct{})",
+        "Start() guards against double-start: if m.running { return nil } before channel recreation",
+        "Unit test TestVLLMMarkerMonitorRestartSafe: calls Start() -> Stop() -> Start() with a mock ring buffer; asserts no panic and second Start() returns nil",
+        "Second Start() successfully calls Initialize() and LoadEBPFPrograms() again",
+        "./scripts/remote-gate.sh 'go test ./pkg/aimon/vllm/ -run TestRestart -v' passes"
+      ],
+      "priority": 4,
+      "passes": false,
+      "notes": "",
+      "commitMessage": "fix(aimon): US-204 recreate channels and reset state at end of Stop() to allow restart",
+      "dependsOn": [
+        "US-203"
+      ],
+      "completionNotes": ""
+    },
+    {
+      "id": "US-205",
+      "title": "EventType Enum Completeness",
+      "description": "As a developer, I want the Go EventType constants in pkg/aimon/common/ to mirror the complete set defined in gpu-ebpf/headers/ai_framework_common.bpf.h so that new event types never silently fall through the default case.",
+      "acceptanceCriteria": [
+        "Audit all AI_EVENT_* defines in ai_framework_common.bpf.h (REQUEST_ARRIVE=1, REQUEST_COMPLETE=2, REQUEST_PREEMPT=3, REQUEST_ERROR=4, BATCH_START=10, BATCH_END=11, SCHEDULE_START=12, SCHEDULE_END=13, INFERENCE_START=20, INFERENCE_END=21, PREFILL_START=22, PREFILL_END=23, DECODE_START=24, DECODE_END=25, FORWARD_START=26, FORWARD_END=27, ATTENTION_START=28, ATTENTION_END=29, KV_CACHE_ALLOC=30, KV_CACHE_FREE=31, KV_CACHE_HIT=32, SAMPLE_START=40, SAMPLE_END=41, DRAFT_START=45, DRAFT_END=46)",
+        "Add any missing constants (at minimum: EventAttentionStart=28, EventAttentionEnd=29, EventDraftStart=45, EventDraftEnd=46) to pkg/aimon/common/monitor_interface.go or a new pkg/aimon/common/event_types.go; constants must exactly match the C #define values",
+        "In parseEvent() and ProcessEvent(): add a default: atomic.AddUint64(&m.parseErrors, 1) branch so unknown event types are counted, not silently ignored",
+        "Add pkg/aimon/vllm/eventtype_test.go with TestEventTypeValues that asserts each constant equals the expected integer value (prevents future drift)",
+        "./scripts/remote-gate.sh 'go test ./pkg/aimon/... -run TestEventType -v' passes",
+        "./scripts/remote-gate.sh 'make build' passes with no new warnings"
+      ],
+      "priority": 5,
+      "passes": false,
+      "notes": "Standalone — no dependencies. Should be done early as it unblocks switch statement completeness in other stories.",
+      "commitMessage": "fix(aimon): US-205 add missing EventType constants and default parse-error counter branch",
+      "dependsOn": [],
+      "completionNotes": ""
+    },
+    {
+      "id": "US-206",
+      "title": "CleanupStale Periodic Goroutine and O(1) FIFO Eviction",
+      "description": "As a production operator, I want stale request states to be evicted on a regular schedule so that memory does not grow unboundedly under high request rates, and I want evictOldest to use a FIFO queue rather than a heap so that eviction is O(1) with no index bookkeeping. container/heap was rejected: without removing completed requests from the heap it leaks memory; with removal it requires O(n) search. Requests arrive chronologically so a FIFO queue gives O(1) eviction and O(1) removal on completion.",
+      "acceptanceCriteria": [
+        "Add periodicCleanup(ctx context.Context) goroutine to VLLMMarkerMonitor that calls m.correlator.CleanupStale() every m.cleanupInterval (default: 60s)",
+        "Add cleanupInterval time.Duration field to VLLMMarkerMonitor; default 60s; configurable via VLLMMarkerMonitorConfig",
+        "Wire periodicCleanup into Start() as the 4th goroutine (update wg.Add(3) to wg.Add(4))",
+        "Replace the O(n) evictOldest in EventCorrelator.handleRequestArrive with a container/list-based FIFO arrival queue; add field arrivalQueue *list.List to EventCorrelator; add field queueElem *list.Element to RequestState",
+        "In handleRequestArrive: push requestID string to back of arrivalQueue; store the returned *list.Element in state.queueElem",
+        "In handleRequestComplete (and CleanupStale): call m.arrivalQueue.Remove(state.queueElem) before deleting from requests map — this prevents memory leak on the happy path (critical: without this the queue grows even as requests complete normally)",
+        "evictOldest pops arrivalQueue.Front() in O(1); if the popped request ID no longer exists in requests (already completed), discard and pop next (lazy deletion handles the race without index bookkeeping)",
+        "Add EventCorrelator.lastEvictedCount uint64 field; evictOldest increments it",
+        "GetStatistics() returns lastEvictedCount as an additional return value",
+        "Unit test TestCleanupStale_RemovesOldRequests: inserts 10 requests with ArriveTime backdated by 10 minutes, calls CleanupStale(), asserts all 10 removed",
+        "Unit test TestEvictOldest_NoLeakOnCompletion: complete a request normally then call evictOldest; assert arrivalQueue.Len() == 0 (completed request was removed from queue)",
+        "Benchmark BenchmarkEvictOldest: go test -bench=BenchmarkEvict ./pkg/aimon/common/ with 10,000 active requests; FIFO queue eviction must complete in <1ms",
+        "./scripts/remote-gate.sh 'go test ./pkg/aimon/... -run TestCleanup -v' passes"
+      ],
+      "priority": 6,
+      "passes": false,
+      "notes": "Depends on US-203 because periodicCleanup is the 4th goroutine that must be tracked by the WaitGroup.",
+      "commitMessage": "fix(aimon): US-206 add periodic cleanup goroutine and container/list FIFO eviction to EventCorrelator",
+      "dependsOn": [
+        "US-203"
+      ],
+      "completionNotes": ""
+    },
+    {
+      "id": "US-207",
+      "title": "MonitorRegistry Thread Safety",
+      "description": "As the agent runtime, I want the MonitorRegistry to be safe for concurrent access from the HTTP handler, the start/stop loop, and the process discovery goroutine.",
+      "acceptanceCriteria": [
+        "Audit all global or shared monitor registries in pkg/aimon/ and pkg/gpumon/ for map reads/writes without a lock",
+        "Wrap any unprotected map[string]FrameworkMonitor or equivalent with sync.RWMutex; Register and GetAll use write lock; Get uses read lock",
+        "GetAll() must return a copy of the map values, not a reference to the internal slice",
+        "Add TestMonitorRegistry_ConcurrentAccess using go test -race that registers, looks up, and unregisters monitors from 10 concurrent goroutines",
+        "./scripts/remote-gate.sh 'go test ./pkg/aimon/... -race -count=3' passes with no race detector warnings",
+        "Document the locking conventions in a comment above the registry struct",
+        "./scripts/remote-gate.sh 'make build' passes with no new warnings"
+      ],
+      "priority": 7,
+      "passes": false,
+      "notes": "Standalone — no dependencies. Required before US-202 for safe concurrent attach/detach.",
+      "commitMessage": "fix(aimon): US-207 add sync.RWMutex to MonitorRegistry and fix concurrent map access",
+      "dependsOn": [],
+      "completionNotes": ""
+    },
+    {
+      "id": "US-301",
+      "title": "RequestState Phase Windows and CUDA Phase Stats",
+      "description": "As the correlation engine, I want RequestState to track time windows for prefill and decode phases and accumulate CUDA statistics so that cross-layer events can be attributed to specific inference phases.",
+      "acceptanceCriteria": [
+        "Add TimeWindow struct to pkg/aimon/common/event_correlator.go with fields StartNs, EndNs uint64 and method ContainsNs(tsNs uint64) bool that returns w.EndNs > 0 && tsNs >= w.StartNs && tsNs <= w.EndNs",
+        "Add CUDAPhaseStats struct with fields: PrefillMemAllocBytes, DecodeMemAllocBytes, PrefillKernelCount, DecodeKernelCount, PrefillKernelNs, DecodeKernelNs uint64",
+        "Add NetworkStats struct with fields: SrcAddr string, DstAddr string, BytesReceived uint64, BytesSent uint64, RTTUs uint32, Retransmits uint32",
+        "Add to RequestState: PrefillWindow TimeWindow, DecodeWindows []TimeWindow, CUDA CUDAPhaseStats, Network NetworkStats, currentPhase string",
+        "In handlePrefillStart: set state.currentPhase = 'prefill' and state.PrefillWindow.StartNs = event.TimestampNs",
+        "In handlePrefillEnd: set state.currentPhase = '' and state.PrefillWindow.EndNs = event.TimestampNs",
+        "In handleDecodeStart: set state.currentPhase = 'decode' and append TimeWindow{StartNs: event.TimestampNs} to state.DecodeWindows",
+        "In handleDecodeEnd: close the last decode window (bounds-check len > 0 before indexing); set state.currentPhase = ''",
+        "Add pidIndex map[uint32]map[string]*RequestState as a secondary index to EventCorrelator; initialized in NewEventCorrelator(); maintained in lock-step with requests map: handleRequestArrive adds pidIndex[pid][requestID]=state; handleRequestComplete and CleanupStale delete pidIndex[pid][requestID] and if len(pidIndex[pid])==0 then delete pidIndex[pid] to reclaim memory",
+        "Add LookupActiveRequestForPID(pid uint32, tsNs uint64) *RequestState to EventCorrelator; acquires RLock; looks up pidIndex[pid] first (O(1)) then scans only that PID's typically 1-3 requests for the phase window ContainsNs(tsNs) — NO full scan of all active requests across all PIDs; returns most-recently-arrived request for that PID as fallback",
+        "Unit tests: TestTimeWindow_ContainsNs, TestRequestState_PhaseWindows, TestLookupActiveRequestForPID_HitsCorrectWindow, TestPIDIndex_CleanedUpOnCompletion (assert pidIndex entry removed after request complete)",
+        "./scripts/remote-gate.sh 'go test ./pkg/aimon/common/ -run TestTimeWindow -v' passes"
+      ],
+      "priority": 8,
+      "passes": false,
+      "notes": "Foundation for US-302, US-303, US-304. Depends on US-206 being done so RequestState eviction accounting is stable.",
+      "commitMessage": "feat(aimon): US-301 add TimeWindow, CUDAPhaseStats, NetworkStats and phase tracking to RequestState",
+      "dependsOn": [
+        "US-206"
+      ],
+      "completionNotes": ""
+    },
+    {
+      "id": "US-302",
+      "title": "CrossLayerCorrelator — Standalone Orchestrator",
+      "description": "As the monitoring integration layer, I want a CrossLayerCorrelator that is a standalone orchestrator with its own goroutine, decoupled from any framework-specific monitor, so that adding a TritonMarkerMonitor in future does not require duplicating CUDA/TCP attribution logic. VLLMMarkerMonitor stays clean and knows only about vLLM events.",
+      "acceptanceCriteria": [
+        "Create pkg/aimon/common/cross_layer_correlator.go with //go:build linux build tag",
+        "CrossLayerCorrelator struct: correlator *EventCorrelator, vllmEventCh <-chan AIFrameworkEvent, cudaEventCh <-chan gpumon.CUDATraceEvent, netEventCh <-chan commonmon.NetTCPEvent, metrics *CrossLayerMetrics, stopCh chan struct{}, wg sync.WaitGroup, atomic counters cudaAttributed/cudaMissed/netAttributed/netMissed uint64",
+        "NewCrossLayerCorrelator(correlator *EventCorrelator, metrics *CrossLayerMetrics) *CrossLayerCorrelator",
+        "SetVLLMEventChannel(ch <-chan AIFrameworkEvent), SetCUDAEventChannel(ch <-chan gpumon.CUDATraceEvent), SetNetworkEventChannel(ch <-chan commonmon.NetTCPEvent) setter methods; called from main wiring code, not from any framework monitor",
+        "Start(ctx context.Context) launches a single run() goroutine with wg.Add(1) / defer wg.Done()",
+        "Stop() closes stopCh and waits wg.Wait() with 5s timeout",
+        "run() select loop handles vllmEventCh, cudaEventCh, netEventCh, ctx.Done(), stopCh; nil channels are never selected (Go semantics — no guards needed)",
+        "attributeCUDA: calls LookupActiveRequestForPID; on match updates state.CUDA under write lock releasing RLock first; discriminates CUDAEventMalloc/MallocAsync vs CUDAEventKernelLaunch; on miss increments cudaMissed",
+        "attributeNet: same lookup; fills state.Network.BytesReceived, BytesSent, RTTUs; on miss increments netMissed",
+        "handleVLLMEvent: on AIEventRequestComplete reads state.CUDA and emits cross-layer histograms to metrics",
+        "GetStatistics() (cudaHit, cudaMiss, netHit, netMiss uint64)",
+        "Create pkg/aimon/common/cross_layer_correlator_test.go with: TestAttributeCUDA_Hit, TestAttributeCUDA_Miss (nil return + cudaMissed==1), TestAttributeNet_Hit, TestCrossLayerCorrelator_StartStop (goleak no-leak check)",
+        "./scripts/remote-gate.sh 'go test ./pkg/aimon/common/ -run TestAttribute -v' passes"
+      ],
+      "priority": 9,
+      "passes": false,
+      "notes": "CrossLayerCorrelator is the subscriber/orchestrator. VLLMMarkerMonitor is the publisher. No cross-layer types (gpumon, commonmon) enter the vllm package.",
+      "commitMessage": "feat(aimon): US-302 add CrossLayerCorrelator as standalone orchestrator goroutine",
+      "dependsOn": [
+        "US-301"
+      ],
+      "completionNotes": ""
+    },
+    {
+      "id": "US-303",
+      "title": "VLLMMarkerMonitor Event Channel Exposure",
+      "description": "As the monitoring wiring layer, I want VLLMMarkerMonitor to expose a read-only event channel so that the CrossLayerCorrelator orchestrator can subscribe to vLLM events without the monitor knowing anything about CUDA or TCP. VLLMMarkerMonitor must remain single-responsibility: no gpumon or commonmon imports.",
+      "acceptanceCriteria": [
+        "VLLMMarkerMonitor gains internal buffered channel outEventCh chan AIFrameworkEvent (buffer 1000 — documented constant) populated in processEvents() for events where correlator.ProcessEvent returns AIEventRequestComplete",
+        "Add public method EventCh() <-chan AIFrameworkEvent returning m.outEventCh; wiring code in main passes this to crossCorrelator.SetVLLMEventChannel(monitor.EventCh())",
+        "VLLMMarkerMonitor does NOT import pkg/gpumon or pkg/commonmon packages; enforced by 'go build ./pkg/aimon/vllm/' not transitively pulling in GPU/network packages",
+        "Emit to outEventCh is non-blocking: select { case m.outEventCh <- event: default: m.selfMetrics.EventsDroppedTotal.Inc() }",
+        "Stop() drains and closes outEventCh after wg.Wait() so the orchestrator's channel range loop terminates cleanly",
+        "Unit test TestVLLMMarkerMonitor_EventChPublishes: call ProcessEvent with a mock RequestComplete event; assert one item is received from EventCh()",
+        "Build-level separation check: ./scripts/remote-gate.sh 'go list -deps ./pkg/aimon/vllm/ | grep -c gpumon' returns 0",
+        "./scripts/remote-gate.sh 'go test ./pkg/aimon/vllm/ -run TestVLLMMarkerMonitor_EventCh -v' passes"
+      ],
+      "priority": 10,
+      "passes": false,
+      "notes": "VLLMMarkerMonitor is the publisher only. CrossLayerCorrelator is the subscriber. No cross-layer channel injection into processEvents().",
+      "commitMessage": "feat(aimon): US-303 expose EventCh() from VLLMMarkerMonitor for CrossLayerCorrelator subscription",
+      "dependsOn": [
+        "US-302"
+      ],
+      "completionNotes": ""
+    },
+    {
+      "id": "US-304",
+      "title": "Cross-Layer Prometheus Metrics",
+      "description": "As a platform operator, I want per-request CUDA and network statistics exposed as Prometheus histograms so that I can build Grafana dashboards correlating GPU memory usage and network I/O to inference request lifecycle.",
+      "acceptanceCriteria": [
+        "Add CrossLayerMetrics struct to pkg/aimon/common/metrics_registry.go with fields: PrefillCUDAAllocBytes *prometheus.HistogramVec (labels: instance, device_id), DecodeCUDAAllocBytes *prometheus.HistogramVec, PrefillCUDAKernels *prometheus.HistogramVec, RequestNetBytesReceived *prometheus.HistogramVec, RequestNetBytesSent *prometheus.HistogramVec, CUDAAttributionHits *prometheus.CounterVec (labels: instance), CUDAAttributionMisses *prometheus.CounterVec",
+        "Implement NewCrossLayerMetrics() *CrossLayerMetrics with namespace loxilb_vllm; memory buckets: powers of 2 from 1MB to 64GB; kernel count buckets: 1..1000 logarithmic",
+        "Add CrossLayer *CrossLayerMetrics to VLLMMetrics struct; initialize in NewVLLMMetrics()",
+        "AllCollectors() returns cross-layer collectors; nil-guard CrossLayer before appending",
+        "./scripts/remote-gate.sh 'go test ./pkg/aimon/common/ -run TestNewCrossLayerMetrics -v' passes",
+        "After starting agent with vLLM workload and injected CUDA channel: curl -s http://localhost:9090/metrics | grep loxilb_vllm_prefill_cuda_alloc_bytes returns at least one histogram bucket line",
+        "./scripts/remote-gate.sh 'make build' passes with no new warnings"
+      ],
+      "priority": 11,
+      "passes": false,
+      "notes": "",
+      "commitMessage": "feat(aimon): US-304 add CrossLayerMetrics histograms (CUDA alloc + network bytes) to metrics_registry",
+      "dependsOn": [
+        "US-303"
+      ],
+      "completionNotes": ""
+    },
+    {
+      "id": "US-401",
+      "title": "Ring Buffer Error Classification and Reconnect",
+      "description": "As the agent runtime, I want the ring buffer reader to classify errors as transient (retry with backoff) or fatal (trigger reconnect), and to automatically recreate the ring buffer reader without restarting the process.",
+      "acceptanceCriteria": [
+        "In readEvents(), replace the continue after non-ErrClosed errors with error classification: errors.Is(err, io.EOF) or repeated errors within 1 second enter backoff sequence (50ms, 500ms, 5s); exceeding maxReconnectAttempts calls reconnectRingBuffer()",
+        "If reconnectRingBuffer() returns false: log fatal error and return from the readEvents goroutine cleanly",
+        "Implement reconnectRingBuffer(ctx context.Context, cooldown time.Duration) bool: closes and nils m.ringBuf under write lock; attempts ringbuf.NewReader(m.collection.Maps['vllm_marker_events']) as the only recovery path",
+        "DO NOT fall back to full eBPF ELF reload (loadEBPFProgramsLocked): reloading the eBPF object destroys all existing BPF maps including agent_stats drop counters (US-402) and active PID tracking maps, causing silent unrecoverable data loss in a stateful monitoring agent",
+        "If ringbuf.NewReader fails (BPF map itself is gone): reconnectRingBuffer returns false; caller logs fatal error and the readEvents goroutine exits cleanly, allowing Kubernetes/systemd to restart the pod with fresh eBPF state",
+        "Returns true on successful reader-only recreation; false only when the ring buffer BPF map handle is gone (correct signal for pod restart)",
+        "Add ringbufReconnects uint64 atomic counter to VLLMMarkerMonitor",
+        "Add maxReconnectAttempts int configurable field (default: 3) to VLLMMarkerMonitorConfig",
+        "Unit test TestReadEvents_Reconnects: inject a fake ring buffer that returns errors N times then succeeds; assert ringbufReconnects == 1 and events flow again after reconnect",
+        "./scripts/remote-gate.sh 'go test ./pkg/aimon/vllm/ -run TestReadEvents -v' passes"
+      ],
+      "priority": 12,
+      "passes": false,
+      "notes": "Requires loadEBPFProgramsLocked refactor to avoid double-locking m.mu during reconnect path.",
+      "commitMessage": "fix(aimon): US-401 add ring buffer error classification, backoff, and automatic reconnect",
+      "dependsOn": [
+        "US-203",
+        "US-204"
+      ],
+      "completionNotes": ""
+    },
+    {
+      "id": "US-402",
+      "title": "BPF-Side Drop Counter",
+      "description": "As a platform operator, I want to know when the kernel BPF ring buffer drops events (producer overflow) so that I can diagnose sampling gaps separate from Go-side channel drops.",
+      "acceptanceCriteria": [
+        "Add agent_stats BPF array map (BPF_MAP_TYPE_ARRAY, max_entries=4, key __u32, value __u64) to gpu-ebpf/programs/vllm_marker_uprobe.bpf.c; key=0: events submitted; key=1: events dropped (ring full)",
+        "On bpf_ringbuf_reserve failure (NULL return): increment agent_stats[1] via __sync_fetch_and_add",
+        "Add readBPFDropCounter() uint64 method to VLLMMarkerMonitor that reads agent_stats[1] via ebpf.Map.Lookup; returns 0 gracefully if map is not available",
+        "In periodicCleanup() tick: read BPF drop counter; emit delta to selfMetrics.RingbufBPFDropsTotal",
+        "./scripts/remote-gate.sh 'make build' succeeds with the new BPF map",
+        "Unit test TestReadBPFDropCounter_ReturnsZero: with a freshly loaded map, counter starts at 0",
+        "./scripts/remote-gate.sh 'go test ./pkg/aimon/vllm/ -run TestReadBPFDrop -v' passes"
+      ],
+      "priority": 13,
+      "passes": false,
+      "notes": "Depends on US-401 infrastructure (periodicCleanup is wired by US-206; BPF map read uses selfMetrics from US-403).",
+      "commitMessage": "feat(aimon): US-402 add agent_stats BPF drop counter map and readBPFDropCounter() method",
+      "dependsOn": [
+        "US-401"
+      ],
+      "completionNotes": ""
+    },
+    {
+      "id": "US-403",
+      "title": "Agent Self-Health Prometheus Metrics",
+      "description": "As a platform operator, I want the vLLM monitor to expose its own operational state as Prometheus metrics so that I can alert on agent failures and distinguish 'vLLM idle' from 'agent broken' in Grafana dashboards.",
+      "acceptanceCriteria": [
+        "Add AgentSelfMetrics struct to pkg/aimon/common/metrics_registry.go with 10 fields: EventsReceivedTotal *prometheus.CounterVec (labels: instance, framework), EventsDroppedTotal *prometheus.CounterVec, ParseErrorsTotal *prometheus.CounterVec, RingbufReconnectsTotal *prometheus.CounterVec (labels: instance), RingbufBPFDropsTotal *prometheus.CounterVec (labels: instance, framework), ActivePIDs *prometheus.GaugeVec (labels: instance, framework), ActiveRequests *prometheus.GaugeVec, UprobeAttachErrors *prometheus.CounterVec (labels: instance, symbol), CorrelatorEvictions *prometheus.CounterVec (labels: instance, framework), LastEventTimestamp *prometheus.GaugeVec (Unix ns of last event)",
+        "Implement NewAgentSelfMetrics() *AgentSelfMetrics with namespace loxilb_agent and metric name prefix monitor_",
+        "Add selfMetrics *common.AgentSelfMetrics field to VLLMMarkerMonitor; initialize in Initialize()",
+        "In readEvents(): on each successful Read() call EventsReceivedTotal.WithLabelValues(m.instance, 'vllm').Inc() and update LastEventTimestamp with time.Now().UnixNano()",
+        "On Go-side dropped event: call EventsDroppedTotal.Inc(); on parse error: call ParseErrorsTotal.Inc(); on reconnect: call RingbufReconnectsTotal.Inc()",
+        "On uprobe attach failure per symbol: call UprobeAttachErrors.WithLabelValues(m.instance, target.funcName).Inc()",
+        "In periodicCleanup() tick: set ActivePIDs to len(m.attachedPIDs), set ActiveRequests to m.correlator.GetActiveRequests(), compute timedOut delta from GetStatistics() and call CorrelatorEvictions.Add",
+        "GetMetrics() includes selfMetrics collectors via AllCollectors()",
+        "Add TestAgentSelfMetrics_AllCollectors to pkg/aimon/common/metrics_registry_test.go asserting len(collectors) >= 10",
+        "./scripts/remote-gate.sh 'go test ./pkg/aimon/common/ -run TestAgentSelfMetrics -v' passes",
+        "After starting agent: curl -s http://localhost:9090/metrics | grep loxilb_agent_monitor_events_received_total returns a metric line"
+      ],
+      "priority": 14,
+      "passes": false,
+      "notes": "",
+      "commitMessage": "feat(aimon): US-403 add AgentSelfMetrics (10 counters/gauges) for vLLM monitor operational health",
+      "dependsOn": [
+        "US-401",
+        "US-402"
+      ],
+      "completionNotes": ""
+    },
+    {
+      "id": "US-404",
+      "title": "Agent Health Grafana Dashboard",
+      "description": "As a platform operator, I want a Grafana dashboard JSON for the agent self-health metrics so that I can immediately visualize operational health after deploying the new metrics.",
+      "acceptanceCriteria": [
+        "Create monitoring/grafana/dashboards/agent-health.json following the existing dashboard structure in monitoring/grafana/dashboards/",
+        "Dashboard includes panel for Event throughput rate: rate(loxilb_agent_monitor_events_received_total{framework='vllm'}[1m])",
+        "Dashboard includes panel for Go-side drop rate: rate(loxilb_agent_monitor_events_dropped_total{framework='vllm'}[1m])",
+        "Dashboard includes panel for BPF-side drop rate: rate(loxilb_agent_monitor_ringbuf_bpf_drops_total{framework='vllm'}[1m])",
+        "Dashboard includes panel for Parse error rate: rate(loxilb_agent_monitor_parse_errors_total{framework='vllm'}[1m])",
+        "Dashboard includes panel for Active PIDs: loxilb_agent_monitor_active_pids{framework='vllm'}",
+        "Dashboard includes panel for Active Requests: loxilb_agent_monitor_active_requests{framework='vllm'}",
+        "Dashboard includes panel for Reconnect events (5m window): increase(loxilb_agent_monitor_ringbuf_reconnects_total[5m])",
+        "Dashboard includes panel for Monitor liveness (last event age in seconds): (time() * 1e9 - loxilb_agent_monitor_last_event_timestamp_ns{framework='vllm'}) / 1e9",
+        "Dashboard is loadable in the monitoring/docker-compose.yml Grafana instance: cd monitoring && ./start.sh; open http://localhost:3000 and verify dashboard loads without errors",
+        "Alert thresholds noted as Grafana annotations (not wired alerts): drop rate > 10/min = warning; any BPF-side drop = critical; last event age > 60s during expected traffic = critical"
+      ],
+      "priority": 15,
+      "passes": false,
+      "notes": "Last story — depends on US-403 metrics being defined. Dashboard is manually verified, not automated.",
+      "commitMessage": "feat(monitoring): US-404 add agent-health Grafana dashboard JSON for vLLM monitor self-health",
+      "dependsOn": [
+        "US-403"
+      ],
+      "completionNotes": ""
+    }
+  ],
+  "metadata": {
+    "updatedAt": "2026-02-25T09:23:43.364Z"
+  }
+}

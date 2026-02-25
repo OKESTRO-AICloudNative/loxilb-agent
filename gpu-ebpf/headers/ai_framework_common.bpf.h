@@ -69,7 +69,7 @@ typedef int32_t  __s32;
 
 /*
  * Common event header for all AI framework events
- * 32 bytes, cache-line friendly
+ * 24 bytes packed: 8+4+4+1+1+1+1+4
  */
 struct ai_event_header {
     __u64 timestamp_ns;     /* Kernel timestamp */
@@ -392,8 +392,8 @@ struct ai_framework_event {
 
 /* Verify structure sizes at compile time (only on Linux/BPF) */
 #ifdef __linux__
-_Static_assert(sizeof(struct ai_event_header) == 32,
-               "ai_event_header must be 32 bytes");
+_Static_assert(sizeof(struct ai_event_header) == 24,
+               "ai_event_header must be 24 bytes");
 _Static_assert(sizeof(struct ai_framework_event) <= 128,
                "ai_framework_event should fit in 128 bytes");
 #endif

@@ -1,0 +1,114 @@
+{
+  "version": 1,
+  "sessionId": "e95f2a49-d3e4-4ccd-9abb-8a841c4254d3",
+  "status": "running",
+  "startedAt": "2026-02-25T09:16:02.310Z",
+  "updatedAt": "2026-02-25T09:23:43.369Z",
+  "currentIteration": 0,
+  "maxIterations": 10,
+  "tasksCompleted": 0,
+  "isPaused": false,
+  "agentPlugin": "claude",
+  "trackerState": {
+    "plugin": "json",
+    "prdPath": "./tasks/prd-vllm-monitor-stability-and-correlation.json",
+    "totalTasks": 15,
+    "tasks": [
+      {
+        "id": "US-201",
+        "title": "BPF Header Payload Offset Verification",
+        "status": "open",
+        "completedInSession": false
+      },
+      {
+        "id": "US-202",
+        "title": "Per-PID Uprobe Link Management",
+        "status": "open",
+        "completedInSession": false
+      },
+      {
+        "id": "US-203",
+        "title": "Graceful Shutdown WaitGroup",
+        "status": "open",
+        "completedInSession": false
+      },
+      {
+        "id": "US-204",
+        "title": "Re-Start After Stop Channel Recreation",
+        "status": "open",
+        "completedInSession": false
+      },
+      {
+        "id": "US-205",
+        "title": "EventType Enum Completeness",
+        "status": "open",
+        "completedInSession": false
+      },
+      {
+        "id": "US-206",
+        "title": "CleanupStale Periodic Goroutine and O(1) FIFO Eviction",
+        "status": "open",
+        "completedInSession": false
+      },
+      {
+        "id": "US-207",
+        "title": "MonitorRegistry Thread Safety",
+        "status": "open",
+        "completedInSession": false
+      },
+      {
+        "id": "US-301",
+        "title": "RequestState Phase Windows and CUDA Phase Stats",
+        "status": "open",
+        "completedInSession": false
+      },
+      {
+        "id": "US-302",
+        "title": "CrossLayerCorrelator — Standalone Orchestrator",
+        "status": "open",
+        "completedInSession": false
+      },
+      {
+        "id": "US-303",
+        "title": "VLLMMarkerMonitor Event Channel Exposure",
+        "status": "open",
+        "completedInSession": false
+      },
+      {
+        "id": "US-304",
+        "title": "Cross-Layer Prometheus Metrics",
+        "status": "open",
+        "completedInSession": false
+      },
+      {
+        "id": "US-401",
+        "title": "Ring Buffer Error Classification and Reconnect",
+        "status": "open",
+        "completedInSession": false
+      },
+      {
+        "id": "US-402",
+        "title": "BPF-Side Drop Counter",
+        "status": "open",
+        "completedInSession": false
+      },
+      {
+        "id": "US-403",
+        "title": "Agent Self-Health Prometheus Metrics",
+        "status": "open",
+        "completedInSession": false
+      },
+      {
+        "id": "US-404",
+        "title": "Agent Health Grafana Dashboard",
+        "status": "open",
+        "completedInSession": false
+      }
+    ]
+  },
+  "iterations": [],
+  "skippedTaskIds": [],
+  "cwd": "/Users/gongseoghwan/go/src/loxilb-ebpf-agent",
+  "activeTaskIds": [],
+  "subagentPanelVisible": false
+}

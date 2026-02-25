@@ -132,15 +132,25 @@ subsys:
 	@echo ""
 
 # Generate eBPF Go bindings using bpf2go
+# Output: pkg/gpumon/cudaTrace_bpfel.go — NOT committed to git; must exist before go build.
+# Re-run whenever gpu-ebpf/programs/cuda_runtime_trace.bpf.c changes.
 .PHONY: generate-ebpf
 generate-ebpf: subsys
 	@echo "Generating eBPF Go bindings with bpf2go..."
+	@if ! command -v bpf2go > /dev/null 2>&1; then \
+		echo "bpf2go not found — installing via go install..."; \
+		go install github.com/cilium/ebpf/cmd/bpf2go@latest; \
+	fi
 	cd pkg/gpumon && go generate ./cuda_uprobe.go
 
 subsys-clean:
 	cd gpu-ebpf && $(MAKE) clean
 
-build: subsys
+# build depends on generate-ebpf, NOT subsys directly.
+# Reason: go build needs pkg/gpumon/cudaTrace_bpfel.go (created by bpf2go/go generate).
+# That file is not committed to git — it is generated from the compiled .bpf.o output.
+# Chain: build → generate-ebpf → subsys → (eBPF compile) → (bpf2go) → go build
+build: generate-ebpf
 	@go build $(GO_BUILD_TAGS) -o ${bin} -ldflags="-X 'main.BuildInfo=${shell date '+%Y_%m_%d_%Hh:%Mm'}-${shell git branch --show-current}'"
 	@if [ -n "$(GO_BUILD_TAGS)" ]; then \
 		echo "Built with tags: $(GO_BUILD_TAGS)"; \
@@ -149,6 +159,20 @@ build: subsys
 clean: subsys-clean
 	go clean
 	rm -f ${bin}
+	@echo "Note: bpf2go-generated files (pkg/gpumon/cudaTrace_bpfel.go etc.) are also removed by subsys-clean via go clean"
+
+# Build and install the vLLM instrumentation marker library.
+# One-time setup on the remote testbed — must run before 'make build' or 'make test'.
+# Requires: gcc, make, sudo
+build-markers:
+	@echo "Building and installing vLLM marker library..."
+	cd ai-framework-markers/vllm && sudo make clean && sudo make && sudo make install
+	sudo ldconfig
+	@echo "✅ Marker library installed to /usr/local/lib/libvllm_markers.so"
+
+# Run linter
+lint:
+	golangci-lint run ./...
 
 test:
 	go test ./...
@@ -201,6 +225,8 @@ deps:
 		libyaml-cpp-dev
 	@echo "Installing bpftool from source (following loxilb pattern)..."
 	./scripts/install-bpftool.sh
+	@echo "Installing bpf2go (required for 'make generate-ebpf' / 'make build')..."
+	go install github.com/cilium/ebpf/cmd/bpf2go@latest
 	@echo ""
 	@echo "✅ All dependencies installed successfully!"
 	@echo ""
@@ -228,4 +254,4 @@ test-scenarios: test-workloads
 	@echo "Running comprehensive test scenarios..."
 	cd test-workloads && ./test_scenarios.sh
 
-.PHONY: build clean test run docker subsys subsys-clean test-ebpf test-nvml api-gen deps test-workloads test-basic test-scenarios
+.PHONY: build clean test run docker subsys subsys-clean generate-ebpf test-ebpf test-nvml test-commonmon api-gen deps build-markers lint test-workloads test-basic test-scenarios

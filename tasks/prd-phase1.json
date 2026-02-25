@@ -1,0 +1,187 @@
+{
+  "name": "LoxiLB AI Gateway Phase 1: Per-Tenant API Key Management",
+  "description": "Per-tenant API key management with data-plane enforcement via CGO bridge. Keys stored in MySQL, validated and rate-limited inside the C sockproxy, managed via operator control plane REST API.",
+  "branchName": "ralph/ai-gateway-phase1",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "API Key data model and DB schema",
+      "description": "As a platform operator, I want a persistent API key store so that keys survive loxilb restarts and are available to the data-plane enforcement layer immediately on startup.",
+      "acceptanceCriteria": [
+        "Add ApiKeyEntry struct to common/common.go with fields: KeyID, KeyHash (json:\"-\"), TenantID, Name, AllowedModels []string, RateLimitRPS, BurstSize, TokensPerMin, CreatedAt time.Time, ExpiresAt *time.Time, Enabled bool",
+        "Add ApiKeySummary struct to common/common.go with same fields minus KeyHash",
+        "Add DB migration in pkg/db/db.go: create table api_keys (key_id VARCHAR(64) PK, key_hash VARCHAR(64), tenant_id VARCHAR(128), name VARCHAR(255) DEFAULT '', allowed_models TEXT DEFAULT '', rate_limit_rps INT DEFAULT 0, burst_size INT DEFAULT 0, tokens_per_min INT DEFAULT 0, created_at DATETIME(3), expires_at DATETIME(3) NULL, enabled TINYINT(1) DEFAULT 1, INDEX idx_tenant_id) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+        "Add DB migration in pkg/db/db.go: create table tenant_rate_limits (tenant_id VARCHAR(128) PK, rps INT DEFAULT 0, tokens_per_min INT DEFAULT 0, updated_at DATETIME(3)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+        "Both CREATE TABLE statements use IF NOT EXISTS (idempotent, run every InitDB())",
+        "Follow existing SQL constant string + db.Exec() pattern in pkg/db/db.go",
+        "Unit test: marshal ApiKeyEntry to JSON; verify KeyHash field is absent (json:\"-\"); unmarshal round-trip preserves all other fields",
+        "./scripts/remote-gate.sh \"make\" passes with no new warnings",
+        "./scripts/remote-gate.sh \"GO_TEST_SCOPED\" passes (runs go test on all packages except cicd/ which requires special CGO flags)"
+      ],
+      "priority": 1,
+      "passes": true,
+      "notes": "US-001 code was implemented but remote-gate.sh acceptance criteria were not verified. Re-run to verify: remote-gate.sh make and GO_TEST_SCOPED.",
+      "commitMessage": "feat(ai-gateway): US-001 add API key and tenant rate-limit DB schema",
+      "dependsOn": [],
+      "completionNotes": "Completed by agent"
+    },
+    {
+      "id": "US-002",
+      "title": "API Key CRUD service — core methods",
+      "description": "As a platform operator, I want Go service methods in pkg/user/ for key creation, validation, listing, and revocation so that there is a single authoritative key store shared by REST handlers and the CGO data-plane bridge.",
+      "acceptanceCriteria": [
+        "Create pkg/user/api_key.go",
+        "Implement CreateAPIKey(entry ApiKeyEntry) (rawKey string, err error): generate 32-byte random key with prefix lxb_; store SHA-256 hash only in DB; return raw key once to caller",
+        "Implement ValidateAPIKey(rawKey string) (*ApiKeyEntry, error): go-cache with 5 min TTL as first layer, DB fallback; must complete cache hit in < 5 µs (no syscalls on cache hit)",
+        "Implement ListAPIKeys(tenantID string) ([]ApiKeySummary, error): query api_keys table filtered by tenant_id",
+        "Implement RevokeAPIKey(keyID string) error: set enabled=false in DB AND evict from cache synchronously before returning",
+        "All methods use tk.LogIt with [AIGateway] tag; no fmt.Print or log.*",
+        "Import sections: stdlib / external / internal (3 sections, blank lines between)",
+        "File carries Apache 2.0 license header",
+        "./scripts/remote-gate.sh \"make\" passes with no new warnings",
+        "./scripts/remote-gate.sh \"go test ./pkg/user/\" passes"
+      ],
+      "priority": 2,
+      "passes": true,
+      "notes": "US-002 code was implemented but remote-gate.sh acceptance criteria were not verified. Re-run to verify: remote-gate.sh make and go test ./pkg/user/.",
+      "commitMessage": "feat(ai-gateway): US-002 add API key CRUD service (create/validate/list/revoke)",
+      "dependsOn": [
+        "US-001"
+      ],
+      "completionNotes": "Completed by agent"
+    },
+    {
+      "id": "US-003",
+      "title": "API Key CRUD service — rate limit methods and unit tests",
+      "description": "As a platform operator, I want rate limit getter/setter methods and ≥80% unit test coverage for the API key service so that control plane and data plane share a single source of truth for per-tenant limits.",
+      "acceptanceCriteria": [
+        "Add SetTenantRateLimit(tenantID string, rps, tokensPerMin int) error to pkg/user/api_key.go: upsert into tenant_rate_limits table",
+        "Add GetTenantRateLimit(tenantID string) (rps, tokensPerMin int) to pkg/user/api_key.go: read from DB with in-memory cache",
+        "Unit tests ≥ 80% line coverage using a mock DB interface (no real MySQL required)",
+        "BenchmarkValidateAPIKey benchmark: ./scripts/remote-gate.sh \"go test -bench=BenchmarkValidateAPIKey ./pkg/user/\" must show < 5 µs/op on cache hit",
+        "./scripts/remote-gate.sh \"make\" passes",
+        "./scripts/remote-gate.sh \"go test ./pkg/user/\" passes"
+      ],
+      "priority": 3,
+      "passes": true,
+      "notes": "US-003 code was implemented but remote-gate.sh acceptance criteria were not verified. Re-run to verify: remote-gate.sh make and go test ./pkg/user/.",
+      "commitMessage": "feat(ai-gateway): US-003 add tenant rate-limit methods and unit tests (>=80% coverage)",
+      "dependsOn": [
+        "US-002"
+      ],
+      "completionNotes": "Completed by agent"
+    },
+    {
+      "id": "US-004",
+      "title": "Control plane Swagger spec for API key endpoints",
+      "description": "As a platform operator, I want REST endpoints declared in api/swagger.yml so that generated server code exposes the API key lifecycle API on port 11111.",
+      "acceptanceCriteria": [
+        "Add fully-typed path definitions to api/swagger.yml under /config/ai/: POST /config/ai/apikey (body: $ref ApiKeyCreateRequest, 201 response ref ApiKeyCreateResponse), GET /config/ai/apikey?tenant_id= (200 response array of ApiKeySummary), GET /config/ai/apikey/{key_id} (200 ref ApiKeySummary), DELETE /config/ai/apikey/{key_id} (204), POST /config/ai/tenant/ratelimit (body ref TenantRateLimitMod, 204), GET /config/ai/tenant/ratelimit/{tenant_id} (200 ref TenantRateLimitEntry)",
+        "Add to swagger.yml definitions: ApiKeyCreateRequest (properties: tenant_id string required, name string, allowed_models array of string, rate_limit_rps integer, burst_size integer, tokens_per_min integer, expires_at string date-time)",
+        "Add to swagger.yml definitions: ApiKeyCreateResponse (properties: raw_key string required — this is the ONLY place the raw key is ever returned)",
+        "Add to swagger.yml definitions: ApiKeySummary (properties: key_id string, tenant_id string, name string, allowed_models array of string, rate_limit_rps integer, burst_size integer, tokens_per_min integer, created_at string date-time, expires_at string date-time, enabled boolean) — NO key_hash field",
+        "Add to swagger.yml definitions: TenantRateLimitMod (properties: tenant_id string required, rps integer, tokens_per_min integer) and TenantRateLimitEntry (same plus updated_at string date-time)",
+        "Run build_api.sh on the remote testbed via ./scripts/remote-gate.sh \"cd api && ./build_api.sh\" (docker run uses -i not -it so it works over non-interactive SSH)",
+        "After codegen: api/models/api_key_create_request.go, api/models/api_key_create_response.go, api/models/api_key_summary.go, api/models/tenant_rate_limit_mod.go exist and compile",
+        "After codegen: api/restapi/operations/ contains PostConfigAiApikeyHandlerFunc, GetConfigAiApikeyHandlerFunc, GetConfigAiApikeyKeyIDHandlerFunc, DeleteConfigAiApikeyKeyIDHandlerFunc, PostConfigAiTenantRatelimitHandlerFunc, GetConfigAiTenantRatelimitTenantIDHandlerFunc",
+        "./scripts/remote-gate.sh \"make\" passes with no new warnings"
+      ],
+      "priority": 4,
+      "passes": true,
+      "notes": "",
+      "commitMessage": "feat(ai-gateway): US-004 add /config/ai/ paths and definitions to swagger.yml; regen api/",
+      "dependsOn": [
+        "US-001"
+      ],
+      "completionNotes": "Completed by agent"
+    },
+    {
+      "id": "US-005",
+      "title": "Control plane REST handler implementation",
+      "description": "As a platform operator, I want REST handler implementations for all /config/ai/ endpoints so that API key lifecycle can be managed via the operator control plane (port 11111).",
+      "acceptanceCriteria": [
+        "Create api/restapi/handler/ai_apikey.go following the ipfilter.go handler pattern; function signatures use generated types e.g. ConfigPostAIApikey(params operations.PostConfigAiApikeyParams, principal interface{}) middleware.Responder",
+        "POST /config/ai/apikey handler: build ApiKeyEntry from params.Attr (typed *models.ApiKeyCreateRequest); call user.CreateAPIKey(); return 201 with &models.ApiKeyCreateResponse{RawKey: rawKey}; never log the raw key",
+        "GET /config/ai/apikey handler: call user.ListAPIKeys(params.TenantID); return 200 with []models.ApiKeySummary",
+        "GET /config/ai/apikey/{key_id} handler: return single ApiKeySummary (params.KeyID) or 404",
+        "DELETE /config/ai/apikey/{key_id} handler: call user.RevokeAPIKey(params.KeyID); return 204; cache eviction completes before response is sent",
+        "POST /config/ai/tenant/ratelimit handler: call user.SetTenantRateLimit() from params.Attr (*models.TenantRateLimitMod); return 204",
+        "GET /config/ai/tenant/ratelimit/{tenant_id} handler: return *models.TenantRateLimitEntry or 404",
+        "Register ALL six handlers in api/restapi/configure_loxilb_rest_api.go (follow the ipfilter registration pattern at ~line 195): api.PostConfigAiApikeyHandler = operations.PostConfigAiApikeyHandlerFunc(handler.ConfigPostAIApikey), api.GetConfigAiApikeyHandler = ..., api.GetConfigAiApikeyKeyIDHandler = ..., api.DeleteConfigAiApikeyKeyIDHandler = ..., api.PostConfigAiTenantRatelimitHandler = ..., api.GetConfigAiTenantRatelimitTenantIDHandler = ...",
+        "All endpoints use existing Bearer / ManualToken auth middleware (already wired in configureAPI; principal interface{} parameter handles it)",
+        "File carries Apache 2.0 license header; imports in 3 sections",
+        "./scripts/remote-gate.sh \"make\" passes",
+        "./scripts/remote-gate.sh \"GO_TEST_SCOPED\" passes (runs go test on all packages except cicd/)",
+        "./scripts/remote-gate.sh \"make lint\" passes"
+      ],
+      "priority": 5,
+      "passes": true,
+      "notes": "",
+      "commitMessage": "feat(ai-gateway): US-005 add REST handlers and configure_loxilb_rest_api.go registrations",
+      "dependsOn": [
+        "US-002",
+        "US-003",
+        "US-004"
+      ],
+      "completionNotes": "Completed by agent"
+    },
+    {
+      "id": "US-006",
+      "title": "CGO bridge — API key validation export",
+      "description": "As the C sockproxy, I need an exported Go function llb_ai_validate_key to validate the X-API-Key HTTP header on every incoming user query so that invalid or unauthorised keys are rejected by the data plane before any backend connection is opened.",
+      "acceptanceCriteria": [
+        "Create pkg/loxinet/ai_gateway_dp.go (new file, parallel to ai_security.go)",
+        "Define ai_gw_decision_t C struct in CGO preamble: int decision (0=allow,1=deny_401,2=deny_403,3=deny_429), int retry_after, char tenant_id[128], char model_name[128], char key_id[64], char error_code[64]",
+        "Export llb_ai_validate_key(rawKey *C.char, modelName *C.char, result *C.ai_gw_decision_t) C.int",
+        "Implementation: (1) call user.ValidateAPIKey(rawKey); (2) missing/disabled/expired → decision=1, error_code=invalid_api_key, return -1; (3) AllowedModels non-empty AND modelName not in set → decision=2, error_code=model_not_allowed, return -1; (4) valid → populate tenant_id/key_id/model_name, decision=0, return 0",
+        "Create loxilb-ebpf/common/sockproxy_ai_gw.h with extern declaration: extern int llb_ai_validate_key(char *raw_key, char *model_name, ai_gw_decision_t *result)",
+        "Unit tests: table-driven covering invalid key, expired key, wrong model, success cases",
+        "All tk.LogIt calls use [AIGateway] tag",
+        "File carries Apache 2.0 license header; imports in 3 sections",
+        "./scripts/remote-gate.sh \"make\" passes (CGO bridge must compile)",
+        "./scripts/remote-gate.sh \"go test ./pkg/loxinet/\" passes"
+      ],
+      "priority": 6,
+      "passes": true,
+      "commitMessage": "feat(ai-gateway): US-006 add CGO llb_ai_validate_key export and sockproxy_ai_gw.h",
+      "notes": "C sockproxy integration (calling llb_ai_validate_key from sockproxy.c) is a manual [DP-TEST] step after this story: curl -sk https://<VIP>/v1/chat/completions -d '{}' -w \"%{http_code}\" | grep 401",
+      "dependsOn": [
+        "US-002"
+      ],
+      "completionNotes": "Completed by agent"
+    },
+    {
+      "id": "US-007",
+      "title": "CGO bridge — RPS rate limiter export",
+      "description": "As the C sockproxy, I need exported Go functions llb_ai_ratelimit_check and llb_ai_ratelimit_update to enforce per-key and per-tenant RPS limits so that bursting clients are throttled at the data plane with HTTP 429.",
+      "acceptanceCriteria": [
+        "Create pkg/ratelimit/ratelimit.go with RateLimiterStore: goroutine-safe map of ID → *rate.Limiter using golang.org/x/time/rate",
+        "Implement CheckKey(keyID string, rps, burst int) (allowed bool, retryAfterSecs int)",
+        "Implement CheckTenant(tenantID string, rps int) (allowed bool, retryAfterSecs int)",
+        "Implement UpdateKey(keyID string, rps, burst int) and UpdateTenant(tenantID string, rps int)",
+        "Implement Cleanup() goroutine: remove entries inactive for > 10 min",
+        "Add llb_ai_ratelimit_check(keyID *C.char, tenantID *C.char, result *C.ai_gw_decision_t) C.int export to pkg/loxinet/ai_gateway_dp.go: per-key checked first, then per-tenant; denied → decision=3, appropriate error_code, retry_after set",
+        "Add llb_ai_ratelimit_update export to ai_gateway_dp.go: synchronously updates in-memory bucket when control plane changes config",
+        "Add extern declarations for both exports in loxilb-ebpf/common/sockproxy_ai_gw.h",
+        "Unit tests: burst absorption, sustained limit, per-tenant isolation",
+        "pkg/ratelimit/ratelimit.go carries Apache 2.0 license header; imports in 3 sections",
+        "./scripts/remote-gate.sh \"make\" passes",
+        "./scripts/remote-gate.sh \"go test ./pkg/ratelimit/\" passes",
+        "./scripts/remote-gate.sh \"GO_TEST_SCOPED\" passes (runs go test on all packages except cicd/)",
+        "./scripts/remote-gate.sh \"make lint\" passes"
+      ],
+      "priority": 7,
+      "passes": true,
+      "commitMessage": "feat(ai-gateway): US-007 add CGO llb_ai_ratelimit_check/update exports and RateLimiterStore",
+      "notes": "Manual [DP-TEST] after this story: key with rate_limit_rps=2; send 10 rapid requests to VIP:443; verify at least 7 of last 8 receive HTTP 429.",
+      "dependsOn": [
+        "US-003",
+        "US-006"
+      ],
+      "completionNotes": "Completed by agent"
+    }
+  ],
+  "metadata": {
+    "updatedAt": "2026-02-25T04:37:19.592Z"
+  }
+}

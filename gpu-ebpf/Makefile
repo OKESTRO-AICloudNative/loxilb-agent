@@ -40,7 +40,7 @@ BPFTIME_ACTUAL_LIB = $(shell [ -f $(BPFTIME_USER_LIB) ] && echo "$(BPFTIME_USER_
 # Enable GPU device monitoring (requires bpftime)
 ENABLE_GPU_DEVICE ?= 0
 
-.PHONY: clean $(ALL_TARGETS) $(KERN_CLEAN) $(KERN_INST) check-submodule check-bpftime
+.PHONY: clean $(ALL_TARGETS) $(KERN_CLEAN) $(KERN_INST) check-submodule check-bpftime check-sizes
 
 all: check-submodule $(ALL_TARGETS)
 clean: $(KERN_CLEAN)
@@ -89,6 +89,10 @@ $(KERN_INST):
 	@mkdir -p $(kerninstalldir)
 	@echo dp-release path : $(kerninstalldir)
 	$(MAKE) -C $(subst _install,,$@) install
+
+# Verify BPF struct sizes match Go constants
+check-sizes:
+	gcc -I headers/ utils/check_sizes.c -o /tmp/check_sizes && /tmp/check_sizes
 
 # Clean including libbpf
 distclean: clean

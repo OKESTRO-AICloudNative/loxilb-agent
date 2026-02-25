@@ -68,6 +68,10 @@ const (
 // Framework type constant
 const AIFrameworkVLLM = 1
 
+// aiEventHeaderSize is derived from the Go struct at compile time — no magic number.
+// Cross-check with C: make check-sizes confirms sizeof(struct ai_event_header).
+const aiEventHeaderSize = int(unsafe.Sizeof(EventHeader{}))
+
 // EventHeader matches struct ai_event_header from BPF
 type EventHeader struct {
 	TimestampNs   uint64
@@ -610,8 +614,7 @@ func (m *VLLMMarkerMonitor) parseEvent(data []byte) (*common.AIFrameworkEvent, e
 	log.Printf("[vllm-marker-monitor] 📥 Received event: type=%d pid=%d tid=%d", header.EventType, header.PID, header.TID)
 
 	// Parse event-specific data based on type
-	// Header is 24 bytes: 8+4+4+1+1+1+1+4 = 24
-	payloadOffset := 24
+	payloadOffset := aiEventHeaderSize
 	payload := data[payloadOffset:]
 
 	switch header.EventType {
