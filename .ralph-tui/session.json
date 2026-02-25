@@ -3,10 +3,10 @@
   "sessionId": "e95f2a49-d3e4-4ccd-9abb-8a841c4254d3",
   "status": "running",
   "startedAt": "2026-02-25T09:16:02.310Z",
-  "updatedAt": "2026-02-25T09:33:44.847Z",
-  "currentIteration": 2,
+  "updatedAt": "2026-02-25T09:37:17.858Z",
+  "currentIteration": 3,
   "maxIterations": 10,
-  "tasksCompleted": 2,
+  "tasksCompleted": 3,
   "isPaused": false,
   "agentPlugin": "claude",
   "trackerState": {
@@ -35,8 +35,8 @@
       {
         "id": "US-204",
         "title": "Re-Start After Stop Channel Recreation",
-        "status": "open",
-        "completedInSession": false
+        "status": "completed",
+        "completedInSession": true
       },
       {
         "id": "US-205",
@@ -126,6 +126,16 @@
       "durationMs": 253697,
       "startedAt": "2026-02-25T09:23:44.454Z",
       "endedAt": "2026-02-25T09:27:58.151Z"
+    },
+    {
+      "iteration": 3,
+      "status": "completed",
+      "taskId": "US-204",
+      "taskTitle": "Re-Start After Stop Channel Recreation",
+      "taskCompleted": true,
+      "durationMs": 345619,
+      "startedAt": "2026-02-25T09:27:59.224Z",
+      "endedAt": "2026-02-25T09:33:44.843Z"
     }
   ],
   "skippedTaskIds": [],

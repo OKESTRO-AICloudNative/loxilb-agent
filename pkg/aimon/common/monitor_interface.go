@@ -73,11 +73,15 @@ const (
 	EventDecodeEnd       EventType = 25
 	EventForwardStart    EventType = 26
 	EventForwardEnd      EventType = 27
+	EventAttentionStart  EventType = 28
+	EventAttentionEnd    EventType = 29
 	EventCacheAlloc      EventType = 30
 	EventCacheFree       EventType = 31
 	EventCacheHit        EventType = 32
 	EventSampleStart     EventType = 40
 	EventSampleEnd       EventType = 41
+	EventDraftStart      EventType = 45
+	EventDraftEnd        EventType = 46
 	EventHello           EventType = 50
 )
 

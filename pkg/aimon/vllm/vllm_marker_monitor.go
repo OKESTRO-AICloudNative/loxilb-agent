@@ -45,8 +45,13 @@ const (
 	AIEventRequestArrive   = 1
 	AIEventRequestComplete = 2
 	AIEventRequestPreempt  = 3
+	AIEventRequestError    = 4
+	AIEventBatchStart      = 10
+	AIEventBatchEnd        = 11
 	AIEventScheduleStart   = 12
 	AIEventScheduleEnd     = 13
+	AIEventInferenceStart  = 20
+	AIEventInferenceEnd    = 21
 	AIEventPrefillStart    = 22
 	AIEventPrefillEnd      = 23
 	AIEventDecodeStart     = 24
@@ -731,6 +736,10 @@ func (m *VLLMMarkerMonitor) parseEvent(data []byte) (*common.AIFrameworkEvent, e
 			event.RequestIDLow = binary.LittleEndian.Uint64(payload[8:16])
 			event.BlocksHit = binary.LittleEndian.Uint32(payload[16:20])
 		}
+
+	default:
+		atomic.AddUint64(&m.parseErrors, 1)
+		log.Printf("[vllm-marker-monitor] ⚠️  Unknown event type in parseEvent: %d", header.EventType)
 	}
 
 	return event, nil
@@ -863,6 +872,10 @@ func (m *VLLMMarkerMonitor) ProcessEvent(ctx context.Context, event *common.AIFr
 
 	case common.EventType(AIEventKVCacheHit):
 		// KVCache hit tracking - not available in current metrics
+
+	default:
+		atomic.AddUint64(&m.parseErrors, 1)
+		log.Printf("[vllm-marker-monitor] ⚠️  Unknown event type in ProcessEvent: %d", event.EventType)
 	}
 
 	// Correlate events for request lifecycle tracking

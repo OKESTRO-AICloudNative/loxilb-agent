@@ -10,6 +10,7 @@ after each iteration and it's included in prompts for context.
 - **ringBufReader interface for testability**: `ringBufReader` (in `vllm_marker_monitor.go`) abstracts `ringbuf.Reader` to `Read()/Close()`. The mock (`mockRingBufReader` in `stop_test.go`) blocks on Read until Close, matching real ringbuf behavior. Use this pattern to test goroutine lifecycle without real BPF objects.
 - **parseEvent pattern**: `VLLMMarkerMonitor.parseEvent()` deserializes ring buffer bytes using `encoding/binary.LittleEndian` with manual offset math. Header is always `aiEventHeaderSize` bytes, payload follows immediately after.
 - **Channel ownership for restart**: `stopCh` creation belongs exclusively in `Start()`, not in the constructor or `Stop()`. The constructor initializes only stable state; `Start()` creates ephemeral channels; `Stop()` closes and nils them. This prevents closed-channel panics on restart.
+- **Dual constant sets for event types**: The `common` package defines `EventType` constants (e.g., `EventRequestArrive`) used in `ProcessEvent()`, while the `vllm` package has local `AIEvent*` constants (untyped ints) used in `parseEvent()`. Both must mirror the C `#define` values exactly. The `eventtype_test.go` cross-check section catches drift between them.
 
 ---
 
@@ -67,5 +68,22 @@ after each iteration and it's included in prompts for context.
   - `sync.WaitGroup` resets to zero-value automatically after all Done() calls match Add() calls. No explicit reset needed for restart — the next Start() can call Add(3) on the same wg.
   - `ebpf.Collection{}` (empty struct) is safe to Close() — it ranges over nil maps which is a no-op. Useful for test mocks that bypass real BPF loading.
   - When moving channel creation out of a constructor, all tests that manually wire goroutines (bypassing Start) must be updated to create the channel themselves.
+---
+
+## 2026-02-25 - US-205
+- What was implemented:
+  - Audited all 27 AI_EVENT_* defines in `ai_framework_common.bpf.h` against Go constants in both `pkg/aimon/common/monitor_interface.go` and `pkg/aimon/vllm/vllm_marker_monitor.go`
+  - Added 4 missing constants to `common/monitor_interface.go`: `EventAttentionStart=28`, `EventAttentionEnd=29`, `EventDraftStart=45`, `EventDraftEnd=46`
+  - Added 5 missing constants to `vllm/vllm_marker_monitor.go`: `AIEventRequestError=4`, `AIEventBatchStart=10`, `AIEventBatchEnd=11`, `AIEventInferenceStart=20`, `AIEventInferenceEnd=21`
+  - Added `default: atomic.AddUint64(&m.parseErrors, 1)` branch to both `parseEvent()` and `ProcessEvent()` so unknown event types are counted, not silently ignored
+  - Created `pkg/aimon/vllm/eventtype_test.go` with `TestEventTypeValues` (3 test sections: local constants, common constants, cross-check between them — 78 subtests total) and `TestParseEventUnknownTypeIncrementsParseErrors`
+- Files changed:
+  - `pkg/aimon/common/monitor_interface.go` (added 4 missing EventType constants)
+  - `pkg/aimon/vllm/vllm_marker_monitor.go` (added 5 missing AIEvent constants, added default branches in parseEvent and ProcessEvent)
+  - `pkg/aimon/vllm/eventtype_test.go` (new)
+- **Learnings:**
+  - The `common` and `vllm` packages maintained separate constant sets that had drifted apart. The `vllm` local constants had Attention/Draft types that `common` lacked, while `vllm` was missing RequestError, Batch*, and Inference* types. The C header was the source of truth for both.
+  - The `parseErrors` field already existed on `VLLMMarkerMonitor` (added in a prior iteration) but was never incremented — this was the perfect place to wire up the default branch.
+  - `sync/atomic.AddUint64` works directly on struct fields accessed by `&m.parseErrors` — no need for a separate atomic wrapper type.
 ---
 
