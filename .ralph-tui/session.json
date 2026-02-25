@@ -3,10 +3,10 @@
   "sessionId": "e95f2a49-d3e4-4ccd-9abb-8a841c4254d3",
   "status": "running",
   "startedAt": "2026-02-25T09:16:02.310Z",
-  "updatedAt": "2026-02-25T09:58:13.014Z",
-  "currentIteration": 7,
+  "updatedAt": "2026-02-25T10:20:46.508Z",
+  "currentIteration": 8,
   "maxIterations": 10,
-  "tasksCompleted": 7,
+  "tasksCompleted": 8,
   "isPaused": false,
   "agentPlugin": "claude",
   "trackerState": {
@@ -59,8 +59,8 @@
       {
         "id": "US-301",
         "title": "RequestState Phase Windows and CUDA Phase Stats",
-        "status": "open",
-        "completedInSession": false
+        "status": "completed",
+        "completedInSession": true
       },
       {
         "id": "US-302",
@@ -176,6 +176,16 @@
       "durationMs": 299930,
       "startedAt": "2026-02-25T09:47:48.956Z",
       "endedAt": "2026-02-25T09:52:48.886Z"
+    },
+    {
+      "iteration": 8,
+      "status": "completed",
+      "taskId": "US-301",
+      "taskTitle": "RequestState Phase Windows and CUDA Phase Stats",
+      "taskCompleted": true,
+      "durationMs": 323060,
+      "startedAt": "2026-02-25T09:52:49.949Z",
+      "endedAt": "2026-02-25T09:58:13.009Z"
     }
   ],
   "skippedTaskIds": [],

@@ -14,6 +14,8 @@ after each iteration and it's included in prompts for context.
 - **Registry locking convention**: `MonitorRegistry` uses `sync.RWMutex` — write lock for `Register`/`Unregister`, read lock for `Get`/`GetAll`/`StartAll`/`StopAll`. `GetAll()` always returns a shallow copy so callers never hold a reference to the internal map. Other registries in `pkg/gpumon/` (monitorHandles, BpftimeReader, SharedMemorySubscriber, etc.) already follow this pattern.
 - **Per-PID uprobe link management**: `VLLMMarkerMonitor.links` is `map[int][]link.Link` keyed by PID. `AttachProbes(pid)` collects links in a local slice then assigns `m.links[pid] = pidLinks`. `DetachProbes(pid)` closes and deletes only `m.links[pid]`. `Stop()` iterates all PIDs, closes all links, then resets to `make(map[int][]link.Link)`. This prevents detaching one exited worker from destroying monitoring for all other PIDs.
 - **pidIndex secondary index pattern**: `EventCorrelator.pidIndex` is `map[uint32]map[string]*RequestState` for O(1) PID→request lookup. Inner key is `"high:low"` via `pidIndexKey()`. Must be maintained in lock-step with the `requests` map at every insertion point (handleRequestArrive, handlePrefillStart implicit creation) and every deletion point (handleRequestComplete, CleanupStale, evictOldest). When the inner map becomes empty, delete the outer PID key to reclaim memory.
+- **Import cycle avoidance via bridge types**: `pkg/aimon/common` cannot import `pkg/gpumon` because `gpumon → aimon/vllm → common` creates a cycle. Define bridge types (e.g., `CUDACrossLayerEvent`, `CUDAEventType`) in `common` that mirror the fields needed from `gpumon`. The wiring code (in a higher-level package) converts `gpumon.CUDATraceEvent` to the bridge type before sending on channels. `commonmon` has no such cycle and can be imported directly from `common`.
+- **CrossLayerCorrelator lock upgrade pattern**: `attributeCUDA`/`attributeNet` call `LookupActiveRequestForPID` (acquires/releases RLock) to get a `*RequestState` pointer, then take the correlator's write lock (`c.correlator.mu.Lock()`) to modify `state.CUDA`/`state.Network`. The pointer remains valid between locks because Go GC keeps it alive even if the map entry is concurrently evicted. Both files in the `common` package have access to the unexported `mu` field.
 
 ---
 
@@ -187,5 +189,31 @@ after each iteration and it's included in prompts for context.
   - `currentPhase` is unexported (lowercase) because it's internal state used by the correlator for CUDA attribution in upcoming US-302/303, not part of the public API. Tests in the same package can still access it directly.
   - `TimeWindow.ContainsNs` with `EndNs == 0` returning false is important: an open (in-progress) phase window should not match CUDA events because we don't yet know the full extent. Callers like `LookupActiveRequestForPID` fall back to the most-recently-arrived request when no closed window matches.
   - DecodeWindows grows by append; each decode iteration creates a new window. The bounds-check `len(state.DecodeWindows) > 0` in handleDecodeEnd prevents index-out-of-range if a stale DecodeEnd arrives without a matching DecodeStart.
+---
+
+## 2026-02-25 - US-302
+- What was implemented:
+  - Created `pkg/aimon/common/cross_layer_correlator.go` with `//go:build linux` tag — standalone orchestrator decoupled from any framework monitor
+  - `CrossLayerCorrelator` struct with: `correlator *EventCorrelator`, three event channels (`vllmEventCh`, `cudaEventCh`, `netEventCh`), `metrics *CrossLayerMetrics`, `stopCh chan struct{}`, `wg sync.WaitGroup`, atomic counters `cudaAttributed/cudaMissed/netAttributed/netMissed uint64`
+  - `CUDACrossLayerEvent` and `CUDAEventType` bridge types to avoid import cycle (`common → gpumon → vllm → common`). Constants: `CUDAEventMalloc=1`, `CUDAEventMallocAsync=3`, `CUDAEventKernelLaunch=20`
+  - `CrossLayerMetrics` struct with 3 Prometheus histogram vectors: CUDA memory, CUDA kernels, network bytes per request
+  - `NewCrossLayerCorrelator(correlator, metrics)` constructor; `Set{VLLM,CUDA,Network}EventChannel()` setters
+  - `Start(ctx)` creates stopCh, launches single `run()` goroutine with `wg.Add(1)`/`defer wg.Done()`
+  - `Stop()` closes stopCh, waits `wg.Wait()` with 5s timeout, nils stopCh (idempotent)
+  - `run()` select loop handles all 3 event channels + `ctx.Done()` + `stopCh`; nil channels never selected
+  - `attributeCUDA()`: calls `LookupActiveRequestForPID`, takes write lock, discriminates Malloc/MallocAsync vs KernelLaunch, updates `state.CUDA.{Prefill,Decode}MemAllocBytes` or `{Prefill,Decode}KernelCount` based on `state.currentPhase`
+  - `attributeNet()`: same lookup pattern, fills `state.Network.BytesSent/BytesReceived/RTTUs` based on TCP event type
+  - `handleVLLMEvent()`: forwards to `correlator.ProcessEvent()`, emits cross-layer histograms on `EventRequestComplete`
+  - `GetStatistics()` returns `(cudaHit, cudaMiss, netHit, netMiss uint64)` via atomic loads
+  - Created `pkg/aimon/common/cross_layer_correlator_test.go` with 8 tests: `TestAttributeCUDA_Hit`, `TestAttributeCUDA_Miss`, `TestAttributeNet_Hit`, `TestAttributeNet_Miss`, `TestCrossLayerCorrelator_StartStop` (goleak), `TestCrossLayerCorrelator_StartStop_ContextCancel`, `TestCrossLayerCorrelator_ChannelClose`, `TestCrossLayerCorrelator_EventFlow` (end-to-end through channels)
+- Files changed:
+  - `pkg/aimon/common/cross_layer_correlator.go` (new)
+  - `pkg/aimon/common/cross_layer_correlator_test.go` (new)
+- **Learnings:**
+  - `pkg/gpumon/vllm_marker_monitor_wrapper.go` imports `pkg/aimon/vllm`, creating the dependency chain `gpumon → vllm → common`. Any import of `gpumon` from `common` creates a cycle. The solution is bridge types (`CUDACrossLayerEvent`) that mirror only the fields needed for cross-layer correlation. This is architecturally sound — the common package stays dependency-free from gpumon.
+  - `pkg/commonmon` has no dependency on `aimon/common` or `gpumon`, so it can be imported from `common` without cycles. Only `gpumon` has the cycle issue.
+  - The lock upgrade pattern (RLock in Lookup → Write Lock for modification) works because `*RequestState` pointers remain valid in Go even after map eviction — the GC keeps the struct alive as long as any reference exists. The TOCTOU window between locks is benign: worst case we modify an already-evicted request (no-op from the system's perspective).
+  - `commonmon.EventTypeTCPSendMsg` (`0x10`) and `EventTypeTCPRecvMsg` (`0x11`) are untyped constants, compatible with `uint8` for switch comparison against `EventHeader.EventType`.
+  - The `//go:build linux` tag is necessary because importing `commonmon` pulls in files with CGO (`#include <bpf/bpf.h>`) that fail on macOS. The tag excludes the file from macOS compilation while `GOOS=linux go vet` validates it from macOS.
 ---
 

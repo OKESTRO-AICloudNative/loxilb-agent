@@ -203,13 +203,13 @@
         "./scripts/remote-gate.sh 'go test ./pkg/aimon/common/ -run TestAttribute -v' passes"
       ],
       "priority": 9,
-      "passes": false,
+      "passes": true,
       "notes": "CrossLayerCorrelator is the subscriber/orchestrator. VLLMMarkerMonitor is the publisher. No cross-layer types (gpumon, commonmon) enter the vllm package.",
       "commitMessage": "feat(aimon): US-302 add CrossLayerCorrelator as standalone orchestrator goroutine",
       "dependsOn": [
         "US-301"
       ],
-      "completionNotes": ""
+      "completionNotes": "Completed by agent"
     },
     {
       "id": "US-303",
@@ -359,6 +359,6 @@
     }
   ],
   "metadata": {
-    "updatedAt": "2026-02-25T09:58:13.010Z"
+    "updatedAt": "2026-02-25T10:20:46.504Z"
   }
 }
