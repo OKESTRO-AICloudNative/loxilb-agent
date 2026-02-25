@@ -7,6 +7,7 @@ after each iteration and it's included in prompts for context.
 
 - **BPF struct ↔ Go struct size verification**: The C header `gpu-ebpf/headers/ai_framework_common.bpf.h` uses `__attribute__((packed))` structs. The Go `EventHeader` in `pkg/aimon/vllm/vllm_marker_monitor.go` mirrors the C layout. Use `unsafe.Sizeof(GoStruct{})` for compile-time constants and `gpu-ebpf/utils/check_sizes.c` (via `make check-sizes`) to cross-verify C sizes.
 - **Build tag gating**: All files in `pkg/aimon/vllm/` require `//go:build linux` because they depend on eBPF libraries (cilium/ebpf). Tests must also have this tag. Use `GOOS=linux go vet` / `go test -c` to cross-compile from macOS.
+- **ringBufReader interface for testability**: `ringBufReader` (in `vllm_marker_monitor.go`) abstracts `ringbuf.Reader` to `Read()/Close()`. The mock (`mockRingBufReader` in `stop_test.go`) blocks on Read until Close, matching real ringbuf behavior. Use this pattern to test goroutine lifecycle without real BPF objects.
 - **parseEvent pattern**: `VLLMMarkerMonitor.parseEvent()` deserializes ring buffer bytes using `encoding/binary.LittleEndian` with manual offset math. Header is always `aiEventHeaderSize` bytes, payload follows immediately after.
 
 ---
@@ -28,5 +29,25 @@ after each iteration and it's included in prompts for context.
   - The C header had `_Static_assert(sizeof(struct ai_event_header) == 32, ...)` but the packed struct is actually 24 bytes. The assert was guarded by `#ifdef __linux__` so it never triggered on macOS dev. Always run `make check-sizes` after modifying BPF headers.
   - Go struct layout for `EventHeader` happens to match the packed C layout at 24 bytes because all fields align naturally (uint64 at 0, uint32 at 8/12, uint8s at 16-19, uint32 at 20). This is coincidental — if fields were reordered, Go padding could diverge from C packed layout.
   - `unsafe.Sizeof` is a compile-time constant expression in Go — zero runtime cost, safe to use in `const` declarations.
+---
+
+## 2026-02-25 - US-203
+- What was implemented:
+  - Replaced `doneCh chan struct{}` with `wg sync.WaitGroup` in `VLLMMarkerMonitor` for tracking all 3 background goroutines (readEvents, processEvents, periodicProcessDiscovery)
+  - Each goroutine now calls `defer m.wg.Done()` as its first deferred statement
+  - `Start()` calls `m.wg.Add(3)` before launching goroutines
+  - `Stop()` rewritten: signals stopCh, closes ringBuf to unblock readEvents, then waits for wg.Wait() with 5s timeout before cleaning up eBPF resources (links, collection)
+  - Introduced `ringBufReader` interface (Read/Close) to abstract `ringbuf.Reader` for testability
+  - Added `go.uber.org/goleak` test dependency
+  - Created `stop_test.go` with `TestVLLMMarkerMonitorStop_NoLeaks` (goleak + mock ring buffer) and `TestVLLMMarkerMonitorStop_Idempotent`
+- Files changed:
+  - `pkg/aimon/vllm/vllm_marker_monitor.go` (struct field doneCh→wg, ringBufReader interface, Start/Stop/readEvents/processEvents/periodicProcessDiscovery changes)
+  - `pkg/aimon/vllm/stop_test.go` (new)
+  - `go.mod` / `go.sum` (added go.uber.org/goleak)
+- **Learnings:**
+  - `ringbuf.Reader.Read()` blocks until data arrives or `Close()` is called. In `Stop()`, closing the ring buffer *before* waiting on the WaitGroup is essential — otherwise `readEvents` never unblocks and the wait times out.
+  - The old `doneCh` pattern only tracked one goroutine (readEvents). The other two (processEvents, periodicProcessDiscovery) had no shutdown coordination, meaning Stop() could return while they were still accessing shared state.
+  - `ringbuf.Reader` satisfies `ringBufReader` interface implicitly — no adapter needed. The interface is just `Read() (ringbuf.Record, error)` + `Close() error`.
+  - For goleak tests that bypass `Start()`, the mock periodicProcessDiscovery goroutine just blocks on `<-m.stopCh` instead of scanning `/proc`. This avoids flaky test failures from filesystem access.
 ---
 

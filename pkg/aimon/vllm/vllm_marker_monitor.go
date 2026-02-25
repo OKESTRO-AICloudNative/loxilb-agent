@@ -84,6 +84,12 @@ type EventHeader struct {
 	Padding       uint32
 }
 
+// ringBufReader abstracts ringbuf.Reader for testability.
+type ringBufReader interface {
+	Read() (ringbuf.Record, error)
+	Close() error
+}
+
 // VLLMMarkerMonitor implements the FrameworkMonitor interface for vLLM
 type VLLMMarkerMonitor struct {
 	mu sync.RWMutex
@@ -94,14 +100,14 @@ type VLLMMarkerMonitor struct {
 
 	// eBPF resources
 	collection *ebpf.Collection
-	ringBuf    *ringbuf.Reader
+	ringBuf    ringBufReader
 	links      []link.Link
 
 	// State
 	initialized bool
 	running     bool
 	stopCh      chan struct{}
-	doneCh      chan struct{}
+	wg          sync.WaitGroup
 
 	// Event processing
 	eventCh    chan *common.AIFrameworkEvent
@@ -148,11 +154,12 @@ func NewVLLMMarkerMonitor(cfg *VLLMMarkerMonitorConfig) *VLLMMarkerMonitor {
 		markerLibPath: markerLibPath,
 		bpfObjPath:    bpfObjPath,
 		stopCh:        make(chan struct{}),
-		doneCh:        make(chan struct{}),
 		eventCh:       make(chan *common.AIFrameworkEvent, eventChanSize),
 		correlator:    common.NewEventCorrelator(5*time.Minute, 10000),
-		attachedPIDs:  make(map[int]struct{}), instance: "localhost",
-		deviceID: "0"}
+		attachedPIDs:  make(map[int]struct{}),
+		instance:      "localhost",
+		deviceID:      "0",
+	}
 }
 
 // GetFrameworkName returns the framework name
@@ -465,6 +472,7 @@ func (m *VLLMMarkerMonitor) extractLibraryPath(maps string) string {
 
 // periodicProcessDiscovery periodically checks for new vLLM processes
 func (m *VLLMMarkerMonitor) periodicProcessDiscovery(ctx context.Context) {
+	defer m.wg.Done()
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
 
@@ -514,13 +522,11 @@ func (m *VLLMMarkerMonitor) Start(ctx context.Context) error {
 		log.Printf("[vllm-marker-monitor] You can manually attach to a vLLM process using AttachProbes(pid)")
 	}
 
-	// Start ring buffer reader goroutine
+	// Launch background goroutines with WaitGroup tracking for graceful shutdown
+	m.wg.Add(3)
+
 	go m.readEvents(ctx)
-
-	// Start event processor goroutine
 	go m.processEvents(ctx)
-
-	// Start process discovery goroutine (periodic check for new processes)
 	go m.periodicProcessDiscovery(ctx)
 
 	log.Printf("[vllm-marker-monitor] Started event processing")
@@ -529,7 +535,7 @@ func (m *VLLMMarkerMonitor) Start(ctx context.Context) error {
 
 // readEvents reads events from the ring buffer
 func (m *VLLMMarkerMonitor) readEvents(ctx context.Context) {
-	defer close(m.doneCh)
+	defer m.wg.Done()
 
 	log.Printf("[vllm-marker-monitor] 🔔 Ring buffer reader started")
 
@@ -732,6 +738,7 @@ func (m *VLLMMarkerMonitor) parseEvent(data []byte) (*common.AIFrameworkEvent, e
 
 // processEvents processes events from the channel
 func (m *VLLMMarkerMonitor) processEvents(ctx context.Context) {
+	defer m.wg.Done()
 	log.Printf("[vllm-marker-monitor] 📬 Event processor started")
 
 	for {
@@ -887,26 +894,33 @@ func (m *VLLMMarkerMonitor) Stop(ctx context.Context) error {
 	m.running = false
 	m.mu.Unlock()
 
+	// Signal all goroutines to stop
 	close(m.stopCh)
 
-	// Wait for goroutines to finish
-	select {
-	case <-m.doneCh:
-	case <-time.After(5 * time.Second):
-		log.Printf("[vllm-marker-monitor] Stop timed out")
-	}
-
-	// Close ring buffer
+	// Close ring buffer first to unblock readEvents (ringBuf.Read blocks until closed)
 	if m.ringBuf != nil {
 		m.ringBuf.Close()
 	}
 
-	// Close links
+	// Wait for all three goroutines (readEvents, processEvents, periodicProcessDiscovery)
+	waitCh := make(chan struct{})
+	go func() {
+		m.wg.Wait()
+		close(waitCh)
+	}()
+
+	select {
+	case <-waitCh:
+		log.Printf("[vllm-marker-monitor] All goroutines stopped gracefully")
+	case <-time.After(5 * time.Second):
+		log.Printf("[vllm-marker-monitor] Stop timed out waiting for goroutines")
+	}
+
+	// eBPF resource cleanup happens AFTER goroutines have finished
 	for _, l := range m.links {
 		l.Close()
 	}
 
-	// Close collection
 	if m.collection != nil {
 		m.collection.Close()
 	}
