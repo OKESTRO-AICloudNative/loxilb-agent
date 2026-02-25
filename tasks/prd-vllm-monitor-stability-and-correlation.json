@@ -226,13 +226,13 @@
         "./scripts/remote-gate.sh 'go test ./pkg/aimon/vllm/ -run TestVLLMMarkerMonitor_EventCh -v' passes"
       ],
       "priority": 10,
-      "passes": false,
+      "passes": true,
       "notes": "VLLMMarkerMonitor is the publisher only. CrossLayerCorrelator is the subscriber. No cross-layer channel injection into processEvents().",
       "commitMessage": "feat(aimon): US-303 expose EventCh() from VLLMMarkerMonitor for CrossLayerCorrelator subscription",
       "dependsOn": [
         "US-302"
       ],
-      "completionNotes": ""
+      "completionNotes": "Completed by agent"
     },
     {
       "id": "US-304",
@@ -359,6 +359,6 @@
     }
   ],
   "metadata": {
-    "updatedAt": "2026-02-25T22:33:15.124Z"
+    "updatedAt": "2026-02-25T22:39:19.137Z"
   }
 }
