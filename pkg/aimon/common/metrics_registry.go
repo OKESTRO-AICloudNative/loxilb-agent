@@ -571,3 +571,143 @@ func (m *VLLMMetrics) AllCollectors() []prometheus.Collector {
 	}
 	return all
 }
+
+// AgentSelfMetrics exposes the monitor's own operational state as Prometheus
+// metrics so operators can distinguish 'vLLM idle' from 'agent broken'.
+type AgentSelfMetrics struct {
+	EventsReceivedTotal    *prometheus.CounterVec
+	EventsDroppedTotal     *prometheus.CounterVec
+	ParseErrorsTotal       *prometheus.CounterVec
+	RingbufReconnectsTotal *prometheus.CounterVec
+	RingbufBPFDropsTotal   *prometheus.CounterVec
+	ActivePIDs             *prometheus.GaugeVec
+	ActiveRequests         *prometheus.GaugeVec
+	UprobeAttachErrors     *prometheus.CounterVec
+	CorrelatorEvictions    *prometheus.CounterVec
+	LastEventTimestamp     *prometheus.GaugeVec
+}
+
+// NewAgentSelfMetrics creates agent self-health metrics with namespace
+// loxilb_agent and subsystem monitor.
+func NewAgentSelfMetrics() *AgentSelfMetrics {
+	const namespace = "loxilb_agent"
+	const subsystem = "monitor"
+
+	return &AgentSelfMetrics{
+		EventsReceivedTotal: prometheus.NewCounterVec(
+			prometheus.CounterOpts{
+				Namespace: namespace,
+				Subsystem: subsystem,
+				Name:      "events_received_total",
+				Help:      "Total events successfully received from ring buffer",
+			},
+			[]string{"instance", "framework"},
+		),
+
+		EventsDroppedTotal: prometheus.NewCounterVec(
+			prometheus.CounterOpts{
+				Namespace: namespace,
+				Subsystem: subsystem,
+				Name:      "events_dropped_total",
+				Help:      "Total events dropped due to full channel",
+			},
+			[]string{"instance", "framework"},
+		),
+
+		ParseErrorsTotal: prometheus.NewCounterVec(
+			prometheus.CounterOpts{
+				Namespace: namespace,
+				Subsystem: subsystem,
+				Name:      "parse_errors_total",
+				Help:      "Total event parse errors",
+			},
+			[]string{"instance", "framework"},
+		),
+
+		RingbufReconnectsTotal: prometheus.NewCounterVec(
+			prometheus.CounterOpts{
+				Namespace: namespace,
+				Subsystem: subsystem,
+				Name:      "ringbuf_reconnects_total",
+				Help:      "Total ring buffer reader reconnect attempts",
+			},
+			[]string{"instance"},
+		),
+
+		RingbufBPFDropsTotal: prometheus.NewCounterVec(
+			prometheus.CounterOpts{
+				Namespace: namespace,
+				Subsystem: subsystem,
+				Name:      "ringbuf_bpf_drops_total",
+				Help:      "Total events dropped by BPF ring buffer",
+			},
+			[]string{"instance", "framework"},
+		),
+
+		ActivePIDs: prometheus.NewGaugeVec(
+			prometheus.GaugeOpts{
+				Namespace: namespace,
+				Subsystem: subsystem,
+				Name:      "active_pids",
+				Help:      "Number of currently monitored process IDs",
+			},
+			[]string{"instance", "framework"},
+		),
+
+		ActiveRequests: prometheus.NewGaugeVec(
+			prometheus.GaugeOpts{
+				Namespace: namespace,
+				Subsystem: subsystem,
+				Name:      "active_requests",
+				Help:      "Number of active in-flight requests",
+			},
+			[]string{"instance", "framework"},
+		),
+
+		UprobeAttachErrors: prometheus.NewCounterVec(
+			prometheus.CounterOpts{
+				Namespace: namespace,
+				Subsystem: subsystem,
+				Name:      "uprobe_attach_errors_total",
+				Help:      "Total uprobe attachment failures per symbol",
+			},
+			[]string{"instance", "symbol"},
+		),
+
+		CorrelatorEvictions: prometheus.NewCounterVec(
+			prometheus.CounterOpts{
+				Namespace: namespace,
+				Subsystem: subsystem,
+				Name:      "correlator_evictions_total",
+				Help:      "Total correlator request evictions due to timeout",
+			},
+			[]string{"instance", "framework"},
+		),
+
+		LastEventTimestamp: prometheus.NewGaugeVec(
+			prometheus.GaugeOpts{
+				Namespace: namespace,
+				Subsystem: subsystem,
+				Name:      "last_event_timestamp_ns",
+				Help:      "Unix timestamp in nanoseconds of the last received event",
+			},
+			[]string{"instance", "framework"},
+		),
+	}
+}
+
+// Collectors returns all agent self-health metrics as Prometheus collectors.
+func (m *AgentSelfMetrics) Collectors() []prometheus.Collector {
+	return []prometheus.Collector{
+		m.EventsReceivedTotal,
+		m.EventsDroppedTotal,
+		m.ParseErrorsTotal,
+		m.RingbufReconnectsTotal,
+		m.RingbufBPFDropsTotal,
+		m.ActivePIDs,
+		m.ActiveRequests,
+		m.UprobeAttachErrors,
+		m.CorrelatorEvictions,
+		m.LastEventTimestamp,
+	}
+}

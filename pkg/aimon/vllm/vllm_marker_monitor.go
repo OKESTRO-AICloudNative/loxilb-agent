@@ -139,6 +139,7 @@ type VLLMMarkerMonitor struct {
 
 	// Metrics
 	metrics        *common.VLLMMetrics
+	selfMetrics    *common.AgentSelfMetrics
 	instance       string
 	deviceID       string
 	eventsReceived uint64
@@ -148,6 +149,9 @@ type VLLMMarkerMonitor struct {
 	// BPF-side drop tracking (US-402)
 	lastBPFDropCount uint64 // snapshot from last periodicCleanup tick
 	bpfDropsTotal    uint64 // cumulative delta emitted
+
+	// Correlator eviction tracking (US-403)
+	lastTimedOut uint64 // snapshot for CorrelatorEvictions delta
 
 	// Per-process tracking
 	attachedPIDs map[int]struct{}
@@ -236,6 +240,7 @@ func (m *VLLMMarkerMonitor) Initialize(ctx context.Context) error {
 
 	// Initialize metrics
 	m.metrics = common.NewVLLMMetrics()
+	m.selfMetrics = common.NewAgentSelfMetrics()
 
 	// Initialize all metrics with default values so they appear in Prometheus
 	// even before any events are received
@@ -390,6 +395,9 @@ func (m *VLLMMarkerMonitor) AttachProbes(ctx context.Context, pid int) error {
 		})
 		if err != nil {
 			log.Printf("[vllm-marker-monitor] Warning: failed to attach uprobe %s: %v", target.funcName, err)
+			if m.selfMetrics != nil {
+				m.selfMetrics.UprobeAttachErrors.WithLabelValues(m.instance, target.funcName).Inc()
+			}
 			continue
 		}
 		pidLinks = append(pidLinks, l)
@@ -569,10 +577,30 @@ func (m *VLLMMarkerMonitor) periodicCleanup(ctx context.Context) {
 			if currentDrops > lastSnapshot {
 				delta := currentDrops - lastSnapshot
 				atomic.AddUint64(&m.bpfDropsTotal, delta)
+				if m.selfMetrics != nil {
+					m.selfMetrics.RingbufBPFDropsTotal.WithLabelValues(m.instance, "vllm").Add(float64(delta))
+				}
 				log.Printf("[vllm-marker-monitor] BPF ring buffer drops: +%d (total=%d)",
 					delta, atomic.LoadUint64(&m.bpfDropsTotal))
 			}
 			atomic.StoreUint64(&m.lastBPFDropCount, currentDrops)
+
+			// Update agent self-health gauges and counters (US-403)
+			if m.selfMetrics != nil {
+				m.mu.RLock()
+				pidCount := len(m.attachedPIDs)
+				m.mu.RUnlock()
+				m.selfMetrics.ActivePIDs.WithLabelValues(m.instance, "vllm").Set(float64(pidCount))
+				m.selfMetrics.ActiveRequests.WithLabelValues(m.instance, "vllm").Set(float64(m.correlator.GetActiveRequests()))
+
+				// Compute correlator eviction delta from timedOut counter
+				_, _, _, timedOut, _ := m.correlator.GetStatistics()
+				lastTO := atomic.LoadUint64(&m.lastTimedOut)
+				if timedOut > lastTO {
+					m.selfMetrics.CorrelatorEvictions.WithLabelValues(m.instance, "vllm").Add(float64(timedOut - lastTO))
+				}
+				atomic.StoreUint64(&m.lastTimedOut, timedOut)
+			}
 		}
 	}
 }
@@ -664,6 +692,9 @@ func (m *VLLMMarkerMonitor) readEvents(ctx context.Context) {
 			}
 
 			atomic.AddUint64(&m.parseErrors, 1)
+			if m.selfMetrics != nil {
+				m.selfMetrics.ParseErrorsTotal.WithLabelValues(m.instance, "vllm").Inc()
+			}
 
 			// Error classification: io.EOF or repeated errors within 1s are transient.
 			now := time.Now()
@@ -698,6 +729,9 @@ func (m *VLLMMarkerMonitor) readEvents(ctx context.Context) {
 					return
 				}
 				atomic.AddUint64(&m.ringbufReconnects, 1)
+				if m.selfMetrics != nil {
+					m.selfMetrics.RingbufReconnectsTotal.WithLabelValues(m.instance).Inc()
+				}
 				consecutiveErrors = 0
 				lastErrorTime = time.Time{}
 				continue
@@ -714,9 +748,18 @@ func (m *VLLMMarkerMonitor) readEvents(ctx context.Context) {
 		consecutiveErrors = 0
 		lastErrorTime = time.Time{}
 
+		// Track every successful ring buffer read (US-403)
+		if m.selfMetrics != nil {
+			m.selfMetrics.EventsReceivedTotal.WithLabelValues(m.instance, "vllm").Inc()
+			m.selfMetrics.LastEventTimestamp.WithLabelValues(m.instance, "vllm").Set(float64(time.Now().UnixNano()))
+		}
+
 		event, err := m.parseEvent(record.RawSample)
 		if err != nil {
 			atomic.AddUint64(&m.parseErrors, 1)
+			if m.selfMetrics != nil {
+				m.selfMetrics.ParseErrorsTotal.WithLabelValues(m.instance, "vllm").Inc()
+			}
 			log.Printf("[vllm-marker-monitor] Parse error: %v", err)
 			continue
 		}
@@ -727,6 +770,9 @@ func (m *VLLMMarkerMonitor) readEvents(ctx context.Context) {
 		case m.eventCh <- event:
 		default:
 			atomic.AddUint64(&m.eventsDropped, 1)
+			if m.selfMetrics != nil {
+				m.selfMetrics.EventsDroppedTotal.WithLabelValues(m.instance, "vllm").Inc()
+			}
 		}
 	}
 }
@@ -1107,9 +1153,13 @@ func (m *VLLMMarkerMonitor) GetMetrics() []prometheus.Collector {
 		return nil
 	}
 
-	// Return all collectors from metrics registry (common + vLLM-specific)
-	// This ensures all defined metrics including histograms are properly registered
-	return m.metrics.AllCollectors()
+	// Return all collectors from metrics registry (common + vLLM-specific + cross-layer)
+	// plus agent self-health metrics (US-403)
+	all := m.metrics.AllCollectors()
+	if m.selfMetrics != nil {
+		all = append(all, m.selfMetrics.Collectors()...)
+	}
+	return all
 }
 
 // Stop stops event processing

@@ -1,0 +1,89 @@
+# Iteration 2 Log
+
+## Metadata
+
+- **Task ID**: US-304
+- **Task Title**: Cross-Layer Prometheus Metrics
+- **Description**: As a platform operator, I want per-request CUDA and network statistics exposed as Prometheus histograms so that I can build Grafana dashboards correlating GPU memory usage and network I/O to inference...
+- **Status**: completed
+- **Task Completed**: Yes
+- **Promise Detected**: Yes
+- **Started At**: 2026-02-25T22:39:20.206Z
+- **Ended At**: 2026-02-25T22:42:45.800Z
+- **Duration**: 3m 25s
+- **Input Tokens**: 68
+- **Output Tokens**: 11479
+- **Total Tokens**: 11547
+- **Agent**: claude
+- **Model**: claude-opus-4-6
+- **Sandbox Mode**: auto
+- **Sandbox Network**: Enabled
+--- RAW OUTPUT ---
+
+
+I'll start by reading the progress file and exploring the existing metrics code to understand the current patterns.
+[94m[TodoWrite][0m
+[94m[Read][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/.ralph-tui/progress.md[0m
+[94m[Glob][0m pattern: [96mpkg/aimon/common/metrics*.go[0m
+[94m[Glob][0m pattern: [96mpkg/aimon/common/*metrics*test*.go[0m
+[94m[Read][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/common/metrics_registry.go[0m
+[94m[Glob][0m pattern: [96mpkg/aimon/common/*test*.go[0m
+[94m[TodoWrite][0m
+Now I have a clear picture. The acceptance criteria require:
+
+1. `CrossLayerMetrics` struct with specific histogram/counter fields
+2. `NewCrossLayerMetrics()` with namespace `loxilb_vllm`, specific bucket ranges
+3. Add `CrossLayer *CrossLayerMetrics` to `VLLMMetrics`, initialize in `NewVLLMMetrics()`
+4. `AllCollectors()` returns cross-layer collectors with nil-guard
+5. Unit test `TestNewCrossLayerMetrics`
+
+Let me implement the `CrossLayerMetrics` struct and constructor. The AC specifies namespace `loxilb_vllm` (different from the existing `loxilb_agent` namespace used by VLLMMetrics), memory buckets as powers of 2 from 1MB to 64GB, and kernel count buckets 1..1000 logarithmic.
+[94m[mcp__sequential-thinking__sequentialthinking][0m
+Now let me implement. I'll add the `CrossLayerMetrics` struct and constructor, then modify `VLLMMetrics` to include it.
+[94m[Edit][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/common/metrics_registry.go[0m edit: "// VLLMMetrics extends CommonMetrics with vLLM-spe..." → "// CrossLayerMetrics exposes per-request CUDA and ..."
+Now add the `CrossLayer` field to `VLLMMetrics`:
+[94m[Edit][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/common/metrics_registry.go[0m edit: "// VLLMMetrics extends CommonMetrics with vLLM-spe..." → "// VLLMMetrics extends CommonMetrics with vLLM-spe..."
+Now initialize `CrossLayer` in `NewVLLMMetrics()`:
+[94m[Edit][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/common/metrics_registry.go[0m edit: "	return &VLLMMetrics{
+		CommonMetrics: NewCommonMe..." → "	return &VLLMMetrics{
+		CommonMetrics: NewCommonMe..."
+Now update `AllCollectors()` to include cross-layer collectors with a nil-guard:
+[94m[Edit][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/common/metrics_registry.go[0m edit: "// AllCollectors returns all collectors (common + ..." → "// AllCollectors returns all collectors (common + ..."
+[94m[TodoWrite][0m
+Now let me write the unit test. The AC requires `TestNewCrossLayerMetrics`.
+[94m[Write][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/common/cross_layer_metrics_test.go[0m "/*
+ * Copyright (c) 2024-2026 LoxiLB Authors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain... (6669 chars)"
+[94m[TodoWrite][0m
+Let me fix the diagnostic hint and run the tests.
+[94m[Edit][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/common/cross_layer_metrics_test.go[0m edit: "	fields := map[string]interface{}{" → "	fields := map[string]any{"
+[94m[Bash][0m Run CrossLayerMetrics unit tests $ go test ./pkg/aimon/common/ -run TestNewCrossLayerMetrics -v -count=1 2>&1
+All 3 `TestNewCrossLayerMetrics*` tests pass. Let me also run the full test suite for the package and the AllCollectors tests:
+[94m[Bash][0m Run VLLMMetrics integration tests $ go test ./pkg/aimon/common/ -run TestVLLMMetrics -v -count=1 2>&1
+[94m[Bash][0m Run go vet on common package $ go vet ./pkg/aimon/common/ 2>&1
+All tests pass and `go vet` is clean. Let me also run all tests in the package to make sure nothing is broken:
+[94m[Bash][0m Run all tests in common package $ go test ./pkg/aimon/common/ -v -count=1 2>&1
+All 18 tests pass. Now let me verify the final state of the metrics_registry.go file looks correct:
+[94m[Read][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/common/metrics_registry.go[0m
+[94m[TodoWrite][0m
+Now document the learnings in progress.md:
+[94m[Read][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/.ralph-tui/progress.md[0m
+[94m[Edit][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/.ralph-tui/progress.md[0m edit: "### Build-Level Package Isolation
+Framework monito..." → "### Build-Level Package Isolation
+Framework monito..."
+[94m[Edit][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/.ralph-tui/progress.md[0m edit: "  - Linux build tags prevent local `go vet` on mac..." → "  - Linux build tags prevent local `go vet` on mac..."
+[94m[TodoWrite][0m
+Let me verify all acceptance criteria are met:
+
+- [x] `CrossLayerMetrics` struct in `metrics_registry.go` with all required fields (PrefillCUDAAllocBytes, DecodeCUDAAllocBytes, PrefillCUDAKernels, RequestNetBytesReceived, RequestNetBytesSent as HistogramVec; CUDAAttributionHits, CUDAAttributionMisses as CounterVec)
+- [x] `NewCrossLayerMetrics()` with namespace `loxilb_vllm`; memory buckets: powers of 2 from 1MB to 64GB (17 buckets); kernel count buckets: 1..1024 logarithmic (11 buckets)
+- [x] `CrossLayer *CrossLayerMetrics` field added to `VLLMMetrics`; initialized in `NewVLLMMetrics()`
+- [x] `AllCollectors()` returns cross-layer collectors with nil-guard before appending
+- [x] `go test ./pkg/aimon/common/ -run TestNewCrossLayerMetrics -v` passes (3 tests)
+- [x] `go vet ./pkg/aimon/common/` passes clean
+- [x] All 18 existing + new tests pass
+
+<promise>COMPLETE</promise>
