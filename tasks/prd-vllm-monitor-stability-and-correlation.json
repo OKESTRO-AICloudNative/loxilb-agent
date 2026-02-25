@@ -273,14 +273,14 @@
         "./scripts/remote-gate.sh 'go test ./pkg/aimon/vllm/ -run TestReadEvents -v' passes"
       ],
       "priority": 12,
-      "passes": false,
+      "passes": true,
       "notes": "Requires loadEBPFProgramsLocked refactor to avoid double-locking m.mu during reconnect path.",
       "commitMessage": "fix(aimon): US-401 add ring buffer error classification, backoff, and automatic reconnect",
       "dependsOn": [
         "US-203",
         "US-204"
       ],
-      "completionNotes": ""
+      "completionNotes": "Completed by agent"
     },
     {
       "id": "US-402",
@@ -359,6 +359,6 @@
     }
   ],
   "metadata": {
-    "updatedAt": "2026-02-25T10:20:46.504Z"
+    "updatedAt": "2026-02-25T14:14:05.813Z"
   }
 }

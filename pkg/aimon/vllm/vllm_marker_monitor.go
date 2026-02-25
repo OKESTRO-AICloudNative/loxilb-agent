@@ -21,7 +21,9 @@ package vllm
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -77,6 +79,10 @@ const AIFrameworkVLLM = 1
 // Cross-check with C: make check-sizes confirms sizeof(struct ai_event_header).
 const aiEventHeaderSize = int(unsafe.Sizeof(EventHeader{}))
 
+// outEventChSize is the buffer size for the cross-layer event publication channel.
+// Large enough to absorb bursts without blocking processEvents.
+const outEventChSize = 1000
+
 // EventHeader matches struct ai_event_header from BPF
 type EventHeader struct {
 	TimestampNs   uint64
@@ -119,6 +125,18 @@ type VLLMMarkerMonitor struct {
 	correlator      *common.EventCorrelator
 	cleanupInterval time.Duration
 
+	// Cross-layer event publication channel.
+	// Populated in ProcessEvent for every processed event.
+	// Subscribers (CrossLayerCorrelator) receive via EventCh().
+	outEventCh       chan common.AIFrameworkEvent
+	outEventsDropped uint64
+
+	// Error recovery
+	maxReconnectAttempts int
+	ringbufReconnects    uint64
+	ringBufFactory       func(*ebpf.Map) (ringBufReader, error)
+	readBackoffs         []time.Duration
+
 	// Metrics
 	metrics        *common.VLLMMetrics
 	instance       string
@@ -133,10 +151,11 @@ type VLLMMarkerMonitor struct {
 
 // VLLMMarkerMonitorConfig holds configuration for the monitor
 type VLLMMarkerMonitorConfig struct {
-	MarkerLibPath   string        // Path to libvllm_markers.so
-	BPFObjPath      string        // Path to compiled BPF object
-	EventChanSize   int           // Event channel buffer size
-	CleanupInterval time.Duration // Stale request cleanup interval (default: 60s)
+	MarkerLibPath        string        // Path to libvllm_markers.so
+	BPFObjPath           string        // Path to compiled BPF object
+	EventChanSize        int           // Event channel buffer size
+	CleanupInterval      time.Duration // Stale request cleanup interval (default: 60s)
+	MaxReconnectAttempts int           // Max retries before ring buffer reconnect (default: 3)
 }
 
 // NewVLLMMarkerMonitor creates a new vLLM marker monitor
@@ -144,8 +163,8 @@ func NewVLLMMarkerMonitor(cfg *VLLMMarkerMonitorConfig) *VLLMMarkerMonitor {
 	markerLibPath := "/usr/local/lib/libvllm_markers.so"
 	bpfObjPath := "/etc/loxilb/ebpf/vllm_marker_uprobe.bpf.o"
 	eventChanSize := 10000
-
 	cleanupInterval := 60 * time.Second
+	maxReconnectAttempts := 3
 
 	if cfg != nil {
 		if cfg.MarkerLibPath != "" {
@@ -160,24 +179,39 @@ func NewVLLMMarkerMonitor(cfg *VLLMMarkerMonitorConfig) *VLLMMarkerMonitor {
 		if cfg.CleanupInterval > 0 {
 			cleanupInterval = cfg.CleanupInterval
 		}
+		if cfg.MaxReconnectAttempts > 0 {
+			maxReconnectAttempts = cfg.MaxReconnectAttempts
+		}
 	}
 
 	return &VLLMMarkerMonitor{
-		markerLibPath:   markerLibPath,
-		bpfObjPath:      bpfObjPath,
-		eventCh:         make(chan *common.AIFrameworkEvent, eventChanSize),
-		correlator:      common.NewEventCorrelator(5*time.Minute, 10000),
-		cleanupInterval: cleanupInterval,
-		links:           make(map[int][]link.Link),
-		attachedPIDs:    make(map[int]struct{}),
-		instance:        "localhost",
-		deviceID:        "0",
+		markerLibPath:        markerLibPath,
+		bpfObjPath:           bpfObjPath,
+		eventCh:              make(chan *common.AIFrameworkEvent, eventChanSize),
+		correlator:           common.NewEventCorrelator(5*time.Minute, 10000),
+		cleanupInterval:      cleanupInterval,
+		maxReconnectAttempts: maxReconnectAttempts,
+		ringBufFactory: func(m *ebpf.Map) (ringBufReader, error) {
+			return ringbuf.NewReader(m)
+		},
+		readBackoffs: []time.Duration{50 * time.Millisecond, 500 * time.Millisecond, 5 * time.Second},
+		outEventCh:   make(chan common.AIFrameworkEvent, outEventChSize),
+		links:        make(map[int][]link.Link),
+		attachedPIDs: make(map[int]struct{}),
+		instance:     "localhost",
+		deviceID:     "0",
 	}
 }
 
 // GetFrameworkName returns the framework name
 func (m *VLLMMarkerMonitor) GetFrameworkName() string {
 	return "vllm"
+}
+
+// EventCh returns a read-only channel of framework events for cross-layer
+// correlation. The wiring code passes this to crossCorrelator.SetVLLMEventChannel().
+func (m *VLLMMarkerMonitor) EventCh() <-chan common.AIFrameworkEvent {
+	return m.outEventCh
 }
 
 // SetInstanceID sets the instance identifier for this monitor
@@ -573,14 +607,19 @@ func (m *VLLMMarkerMonitor) Start(ctx context.Context) error {
 	return nil
 }
 
-// readEvents reads events from the ring buffer
+// readEvents reads events from the ring buffer with error classification
+// and automatic reconnect. Transient errors (io.EOF or repeated errors within
+// 1 second) trigger a backoff sequence. After maxReconnectAttempts consecutive
+// transient failures, reconnectRingBuffer is called to recreate the reader
+// without reloading the eBPF programs.
 func (m *VLLMMarkerMonitor) readEvents(ctx context.Context) {
 	defer m.wg.Done()
 
-	log.Printf("[vllm-marker-monitor] 🔔 Ring buffer reader started")
+	log.Printf("[vllm-marker-monitor] Ring buffer reader started")
 
-	// Heartbeat counter for debugging
 	readCount := uint64(0)
+	consecutiveErrors := 0
+	var lastErrorTime time.Time
 
 	for {
 		select {
@@ -596,10 +635,10 @@ func (m *VLLMMarkerMonitor) readEvents(ctx context.Context) {
 		record, err := m.ringBuf.Read()
 		readCount++
 
-		// Log every 10000 reads for heartbeat
 		if readCount%10000 == 0 {
-			log.Printf("[vllm-marker-monitor] 💓 Heartbeat: %d events received, %d parse errors, %d dropped",
-				atomic.LoadUint64(&m.eventsReceived), atomic.LoadUint64(&m.parseErrors), atomic.LoadUint64(&m.eventsDropped))
+			log.Printf("[vllm-marker-monitor] Heartbeat: %d events received, %d parse errors, %d dropped, %d reconnects",
+				atomic.LoadUint64(&m.eventsReceived), atomic.LoadUint64(&m.parseErrors),
+				atomic.LoadUint64(&m.eventsDropped), atomic.LoadUint64(&m.ringbufReconnects))
 		}
 
 		if err != nil {
@@ -607,15 +646,62 @@ func (m *VLLMMarkerMonitor) readEvents(ctx context.Context) {
 				log.Printf("[vllm-marker-monitor] Ring buffer closed")
 				return
 			}
+
 			atomic.AddUint64(&m.parseErrors, 1)
-			log.Printf("[vllm-marker-monitor] ⚠️  Ring buffer read error: %v", err)
+
+			// Error classification: io.EOF or repeated errors within 1s are transient.
+			now := time.Now()
+			isTransient := errors.Is(err, io.EOF) ||
+				(!lastErrorTime.IsZero() && now.Sub(lastErrorTime) < time.Second)
+			lastErrorTime = now
+
+			if isTransient {
+				consecutiveErrors++
+				if consecutiveErrors <= m.maxReconnectAttempts {
+					backoffIdx := consecutiveErrors - 1
+					if backoffIdx >= len(m.readBackoffs) {
+						backoffIdx = len(m.readBackoffs) - 1
+					}
+					log.Printf("[vllm-marker-monitor] Transient read error (attempt %d/%d), backing off %v: %v",
+						consecutiveErrors, m.maxReconnectAttempts, m.readBackoffs[backoffIdx], err)
+					select {
+					case <-time.After(m.readBackoffs[backoffIdx]):
+					case <-m.stopCh:
+						return
+					case <-ctx.Done():
+						return
+					}
+					continue
+				}
+
+				// Exceeded maxReconnectAttempts — attempt ring buffer reconnect
+				log.Printf("[vllm-marker-monitor] Max retry attempts (%d) exceeded, attempting ring buffer reconnect",
+					m.maxReconnectAttempts)
+				if !m.reconnectRingBuffer(ctx, 0) {
+					log.Printf("[vllm-marker-monitor] FATAL: ring buffer reconnect failed, readEvents exiting")
+					return
+				}
+				atomic.AddUint64(&m.ringbufReconnects, 1)
+				consecutiveErrors = 0
+				lastErrorTime = time.Time{}
+				continue
+			}
+
+			// Non-transient, non-repeated error — log and continue.
+			// Reset backoff counter but record time for repeat detection.
+			consecutiveErrors = 0
+			log.Printf("[vllm-marker-monitor] Ring buffer read error: %v", err)
 			continue
 		}
+
+		// Successful read — reset error tracking
+		consecutiveErrors = 0
+		lastErrorTime = time.Time{}
 
 		event, err := m.parseEvent(record.RawSample)
 		if err != nil {
 			atomic.AddUint64(&m.parseErrors, 1)
-			log.Printf("[vllm-marker-monitor] ⚠️  Parse error: %v", err)
+			log.Printf("[vllm-marker-monitor] Parse error: %v", err)
 			continue
 		}
 
@@ -625,9 +711,56 @@ func (m *VLLMMarkerMonitor) readEvents(ctx context.Context) {
 		case m.eventCh <- event:
 		default:
 			atomic.AddUint64(&m.eventsDropped, 1)
-			log.Printf("[vllm-marker-monitor] ⚠️  Event dropped (channel full)")
 		}
 	}
+}
+
+// reconnectRingBuffer closes the current ring buffer reader and recreates it
+// from the existing BPF map without reloading the eBPF ELF object. This
+// preserves all BPF maps (agent_stats, PID tracking) that would be destroyed
+// by a full eBPF reload. Returns true on success, false if the BPF map handle
+// is gone (correct signal for pod restart via Kubernetes/systemd).
+func (m *VLLMMarkerMonitor) reconnectRingBuffer(ctx context.Context, cooldown time.Duration) bool {
+	if cooldown > 0 {
+		select {
+		case <-time.After(cooldown):
+		case <-m.stopCh:
+			return false
+		case <-ctx.Done():
+			return false
+		}
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	// Close existing reader
+	if m.ringBuf != nil {
+		m.ringBuf.Close()
+		m.ringBuf = nil
+	}
+
+	// Check if BPF map still exists
+	if m.collection == nil {
+		log.Printf("[vllm-marker-monitor] FATAL: BPF collection is nil, cannot reconnect ring buffer")
+		return false
+	}
+	bpfMap := m.collection.Maps["vllm_marker_events"]
+	if bpfMap == nil {
+		log.Printf("[vllm-marker-monitor] FATAL: BPF ring buffer map 'vllm_marker_events' is gone")
+		return false
+	}
+
+	// Attempt reader-only recreation (no eBPF ELF reload)
+	rb, err := m.ringBufFactory(bpfMap)
+	if err != nil {
+		log.Printf("[vllm-marker-monitor] FATAL: failed to create new ring buffer reader: %v", err)
+		return false
+	}
+
+	m.ringBuf = rb
+	log.Printf("[vllm-marker-monitor] Ring buffer reader reconnected successfully")
+	return true
 }
 
 // parseEvent parses a raw event from the ring buffer
@@ -918,6 +1051,14 @@ func (m *VLLMMarkerMonitor) ProcessEvent(ctx context.Context, event *common.AIFr
 		m.correlator.ProcessEvent(event)
 	}
 
+	// Non-blocking emit to outEventCh for cross-layer correlation.
+	// Safe: processEvents exits (wg.Wait) before Stop() closes outEventCh.
+	select {
+	case m.outEventCh <- *event:
+	default:
+		atomic.AddUint64(&m.outEventsDropped, 1)
+	}
+
 	return nil
 }
 
@@ -945,9 +1086,14 @@ func (m *VLLMMarkerMonitor) Stop(ctx context.Context) error {
 	// Signal all goroutines to stop
 	close(m.stopCh)
 
-	// Close ring buffer first to unblock readEvents (ringBuf.Read blocks until closed)
-	if m.ringBuf != nil {
-		m.ringBuf.Close()
+	// Close ring buffer to unblock readEvents (ringBuf.Read blocks until closed).
+	// Use RLock to coordinate with reconnectRingBuffer which holds the write lock
+	// when swapping the reader — prevents nil-pointer race on m.ringBuf.
+	m.mu.RLock()
+	rb := m.ringBuf
+	m.mu.RUnlock()
+	if rb != nil {
+		rb.Close()
 	}
 
 	// Wait for all four goroutines (readEvents, processEvents, periodicProcessDiscovery, periodicCleanup)
@@ -964,6 +1110,19 @@ func (m *VLLMMarkerMonitor) Stop(ctx context.Context) error {
 		log.Printf("[vllm-marker-monitor] Stop timed out waiting for goroutines")
 	}
 
+	// Drain and close outEventCh so the orchestrator's channel range loop
+	// terminates cleanly. Safe because all goroutines that write to
+	// outEventCh (via ProcessEvent) have exited after wg.Wait().
+drainOutCh:
+	for {
+		select {
+		case <-m.outEventCh:
+		default:
+			break drainOutCh
+		}
+	}
+	close(m.outEventCh)
+
 	// eBPF resource cleanup happens AFTER goroutines have finished
 	for _, pidLinks := range m.links {
 		for _, l := range pidLinks {
@@ -976,13 +1135,15 @@ func (m *VLLMMarkerMonitor) Stop(ctx context.Context) error {
 	}
 
 	// Reset state so a subsequent Start() can reinitialize cleanly.
-	// Channel recreation belongs in Start(), not here.
+	// stopCh recreation belongs in Start(); outEventCh is recreated here
+	// because Stop() closed it (subscribers need the close signal).
 	m.mu.Lock()
 	m.stopCh = nil
 	m.ringBuf = nil
 	m.collection = nil
 	m.links = make(map[int][]link.Link)
 	m.attachedPIDs = make(map[int]struct{})
+	m.outEventCh = make(chan common.AIFrameworkEvent, outEventChSize)
 	m.initialized = false
 	m.mu.Unlock()
 

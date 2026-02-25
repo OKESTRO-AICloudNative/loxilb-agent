@@ -16,6 +16,7 @@ after each iteration and it's included in prompts for context.
 - **pidIndex secondary index pattern**: `EventCorrelator.pidIndex` is `map[uint32]map[string]*RequestState` for O(1) PID→request lookup. Inner key is `"high:low"` via `pidIndexKey()`. Must be maintained in lock-step with the `requests` map at every insertion point (handleRequestArrive, handlePrefillStart implicit creation) and every deletion point (handleRequestComplete, CleanupStale, evictOldest). When the inner map becomes empty, delete the outer PID key to reclaim memory.
 - **Import cycle avoidance via bridge types**: `pkg/aimon/common` cannot import `pkg/gpumon` because `gpumon → aimon/vllm → common` creates a cycle. Define bridge types (e.g., `CUDACrossLayerEvent`, `CUDAEventType`) in `common` that mirror the fields needed from `gpumon`. The wiring code (in a higher-level package) converts `gpumon.CUDATraceEvent` to the bridge type before sending on channels. `commonmon` has no such cycle and can be imported directly from `common`.
 - **CrossLayerCorrelator lock upgrade pattern**: `attributeCUDA`/`attributeNet` call `LookupActiveRequestForPID` (acquires/releases RLock) to get a `*RequestState` pointer, then take the correlator's write lock (`c.correlator.mu.Lock()`) to modify `state.CUDA`/`state.Network`. The pointer remains valid between locks because Go GC keeps it alive even if the map entry is concurrently evicted. Both files in the `common` package have access to the unexported `mu` field.
+- **Ring buffer error classification and reconnect**: `readEvents()` classifies errors as transient (`io.EOF` or repeated within 1s) vs non-transient. Transient errors enter a configurable backoff sequence (`readBackoffs` field, default 50ms/500ms/5s). After `maxReconnectAttempts` (default 3) consecutive transient failures, `reconnectRingBuffer()` recreates the reader from the existing BPF map *without* reloading the eBPF ELF — preserving all stateful maps (drop counters, PID tracking). The `ringBufFactory` function field abstracts `ringbuf.NewReader` for testability, following the same pattern as the `ringBufReader` interface. Stop() uses RLock when closing ringBuf to coordinate with reconnect's write lock.
 
 ---
 
@@ -215,5 +216,31 @@ after each iteration and it's included in prompts for context.
   - The lock upgrade pattern (RLock in Lookup → Write Lock for modification) works because `*RequestState` pointers remain valid in Go even after map eviction — the GC keeps the struct alive as long as any reference exists. The TOCTOU window between locks is benign: worst case we modify an already-evicted request (no-op from the system's perspective).
   - `commonmon.EventTypeTCPSendMsg` (`0x10`) and `EventTypeTCPRecvMsg` (`0x11`) are untyped constants, compatible with `uint8` for switch comparison against `EventHeader.EventType`.
   - The `//go:build linux` tag is necessary because importing `commonmon` pulls in files with CGO (`#include <bpf/bpf.h>`) that fail on macOS. The tag excludes the file from macOS compilation while `GOOS=linux go vet` validates it from macOS.
+---
+
+## 2026-02-25 - US-401
+- What was implemented:
+  - Replaced the simple `continue` after non-ErrClosed errors in `readEvents()` with error classification: `io.EOF` or repeated errors within 1 second are classified as transient and enter a backoff sequence (50ms, 500ms, 5s by default)
+  - After `maxReconnectAttempts` (default 3) consecutive transient failures, `reconnectRingBuffer()` is called
+  - Implemented `reconnectRingBuffer(ctx context.Context, cooldown time.Duration) bool`: closes and nils `m.ringBuf` under write lock, attempts `ringbuf.NewReader` via `ringBufFactory` as the only recovery path — does NOT fall back to full eBPF ELF reload
+  - If `ringbuf.NewReader` fails (BPF map gone): returns false, readEvents exits cleanly
+  - Added `ringbufReconnects uint64` atomic counter to track successful reconnections
+  - Added `maxReconnectAttempts int` configurable field (default: 3) to both struct and `VLLMMarkerMonitorConfig`
+  - Added `ringBufFactory func(*ebpf.Map) (ringBufReader, error)` for testability — defaults to `ringbuf.NewReader` in constructor, overridden in tests
+  - Added `readBackoffs []time.Duration` field for test-configurable backoff durations
+  - Updated `Stop()` to use `RLock` when closing ringBuf to coordinate with `reconnectRingBuffer`'s write lock — prevents nil-pointer race
+  - Created `pkg/aimon/vllm/reconnect_test.go` with 3 tests:
+    - `TestReadEvents_Reconnects`: injects reader returning io.EOF 3 times, verifies reconnect fires and events flow again (ringbufReconnects == 1)
+    - `TestReadEvents_ReconnectFails`: nil collection → reconnect fails → readEvents exits cleanly
+    - `TestReadEvents_NonTransientErrorNoReconnect`: single non-io.EOF error does not trigger reconnect
+- Files changed:
+  - `pkg/aimon/vllm/vllm_marker_monitor.go` (imports, struct fields, config, constructor, readEvents rewrite, reconnectRingBuffer new method, Stop lock fix)
+  - `pkg/aimon/vllm/reconnect_test.go` (new)
+- **Learnings:**
+  - The `ringBufFactory` function field pattern mirrors the `ringBufReader` interface pattern — both abstract away real BPF resources for testability. The factory handles creation, the interface handles usage.
+  - `reconnectRingBuffer` must hold the write lock for the entire close-and-replace cycle to prevent `Stop()` from observing a nil `m.ringBuf` between the close and the new reader assignment. Stop() uses RLock when reading `m.ringBuf` to coordinate.
+  - For tests, `readBackoffs` must be very short (1-3ms) to avoid 5+ second test durations. Making backoffs a struct field rather than hardcoded constants enables this without adding config surface area.
+  - `ebpf.Collection` with `Maps: map[string]*ebpf.Map{"vllm_marker_events": nil}` is sufficient for test mocks — the `ringBufFactory` ignores the `*ebpf.Map` argument in tests, so the nil value works fine. The key just needs to exist in the map for the nil-check to pass.
+  - The error classification distinguishes between io.EOF (always transient) and other errors (transient only if repeated within 1 second). First occurrence of a non-io.EOF error just logs and continues, starting the 1-second window for repeat detection.
 ---
 

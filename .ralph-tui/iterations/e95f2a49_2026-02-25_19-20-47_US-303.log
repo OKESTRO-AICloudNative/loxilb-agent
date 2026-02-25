@@ -1,0 +1,107 @@
+# Iteration 10 Log
+
+## Metadata
+
+- **Task ID**: US-303
+- **Task Title**: VLLMMarkerMonitor Event Channel Exposure
+- **Description**: As the monitoring wiring layer, I want VLLMMarkerMonitor to expose a read-only event channel so that the CrossLayerCorrelator orchestrator can subscribe to vLLM events without the monitor knowing anyt...
+- **Status**: failed
+- **Task Completed**: No
+- **Promise Detected**: No
+- **Started At**: 2026-02-25T10:20:47.580Z
+- **Ended At**: 2026-02-25T10:27:46.502Z
+- **Duration**: 6m 58s
+- **Input Tokens**: 89
+- **Output Tokens**: 23448
+- **Total Tokens**: 23537
+- **Agent**: claude
+- **Model**: claude-opus-4-6
+- **Sandbox Mode**: auto
+- **Sandbox Network**: Enabled
+--- RAW OUTPUT ---
+[94m[TodoWrite][0m
+[94m[Read][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/.ralph-tui/progress.md[0m
+[94m[mcp__serena__get_symbols_overview][0m
+[94m[mcp__serena__get_symbols_overview][0m
+[94m[mcp__serena__activate_project][0m
+Let me use native tools instead since the Serena project doesn't match. Let me read the key files.
+[94m[Read][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/vllm/vllm_marker_monitor.go[0m
+[94m[Read][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/common/monitor_interface.go[0m
+[94m[Read][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/common/cross_layer_correlator.go[0m
+Let me also check the `EventCorrelator.ProcessEvent` signature and the existing tests.
+[94m[Grep][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/common[0m pattern: [96mfunc.*EventCorrelator.*ProcessEvent[0m
+[94m[Read][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/vllm/stop_test.go[0m
+[94m[TodoWrite][0m
+Now I have a clear picture of the codebase. Let me implement the changes.
+
+**Step 1: Add the constant, struct field, constructor init, and EventCh() method.**
+[94m[Edit][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/vllm/vllm_marker_monitor.go[0m edit: "// aiEventHeaderSize is derived from the Go struct..." → "// aiEventHeaderSize is derived from the Go struct..."
+[94m[Edit][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/vllm/vllm_marker_monitor.go[0m edit: "	// Event processing
+	eventCh         chan *common..." → "	// Event processing
+	eventCh         chan *common..."
+Now add initialization in the constructor and the `EventCh()` method.
+[94m[Edit][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/vllm/vllm_marker_monitor.go[0m edit: "	return &VLLMMarkerMonitor{
+		markerLibPath:   mar..." → "	return &VLLMMarkerMonitor{
+		markerLibPath:   mar..."
+Now add the `EventCh()` method. I'll add it after `GetFrameworkName`:
+[94m[Edit][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/vllm/vllm_marker_monitor.go[0m edit: "// SetInstanceID sets the instance identifier for ..." → "// EventCh returns a read-only channel of framewor..."
+[94m[TodoWrite][0m
+**Step 2: Add non-blocking emit at the end of ProcessEvent().**
+[94m[Edit][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/vllm/vllm_marker_monitor.go[0m edit: "	// Correlate events for request lifecycle trackin..." → "	// Correlate events for request lifecycle trackin..."
+[94m[TodoWrite][0m
+**Step 3: Update Stop() to drain and close outEventCh after wg.Wait(), then recreate in reset section.**
+[94m[Edit][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/vllm/vllm_marker_monitor.go[0m edit: "	select {
+	case <-waitCh:
+		log.Printf("[vllm-mark..." → "	select {
+	case <-waitCh:
+		log.Printf("[vllm-mark..."
+Now add the recreation of outEventCh in the reset section:
+[94m[Edit][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/vllm/vllm_marker_monitor.go[0m edit: "	m.mu.Lock()
+	m.stopCh = nil
+	m.ringBuf = nil
+	m.c..." → "	m.mu.Lock()
+	m.stopCh = nil
+	m.ringBuf = nil
+	m.c..."
+[94m[TodoWrite][0m
+**Step 4: Write the unit test.**
+[94m[Write][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/vllm/eventch_test.go[0m "//go:build linux
+// +build linux
+
+package vllm
+
+import (
+	"context"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/aimon/common"
+)
+
+// TestVLLMMarkerMonitor_EventChPub... (3640 chars)"
+[94m[TodoWrite][0m
+**Step 5: Run quality checks.** Let me verify the code compiles and the build separation requirement is met.
+[94m[Bash][0m Cross-compile vet check for vllm package $ go vet ./pkg/aimon/vllm/ 2>&1
+[94m[Bash][0m Check build separation: vllm package must not depend on gpumon $ go list -deps ./pkg/aimon/vllm/ 2>/dev/null | grep -c gpumon
+Both pass. Let me also verify the test compiles:
+[94m[Bash][0m Verify test compilation for vllm package $ go test -c -o /dev/null ./pkg/aimon/vllm/ 2>&1
+All quality checks pass. Let me verify the final state of the modified file to make sure everything looks correct:
+[94m[Read][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/vllm/vllm_marker_monitor.go[0m
+[94m[Read][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/vllm/vllm_marker_monitor.go[0m
+[94m[Read][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/vllm/vllm_marker_monitor.go[0m
+[94m[Read][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/vllm/vllm_marker_monitor.go[0m
+[94m[Read][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/vllm/vllm_marker_monitor.go[0m
+Let me also check the reset section:
+[94m[Read][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/vllm/vllm_marker_monitor.go[0m
+Everything looks correct. The comment "Channel recreation belongs in Start(), not here." is about stopCh — outEventCh is different because we close it (to signal subscribers), so it must be recreated here for restart safety. Let me update that comment slightly:
+[94m[Edit][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/vllm/vllm_marker_monitor.go[0m edit: "	// Reset state so a subsequent Start() can reinit..." → "	// Reset state so a subsequent Start() can reinit..."
+Now let me do a final `go vet` to confirm everything is clean:
+[94m[Bash][0m Final go vet verification $ go vet ./pkg/aimon/vllm/ 2>&1 && echo "PASS" || echo "FAIL"
+[94m[Bash][0m Final test compilation check $ go test -c -o /dev/null ./pkg/aimon/vllm/ 2>&1 && echo "PASS" || echo "FAIL"
+[94m[Bash][0m Build separation: check no gpumon or commonmon dependencies $ go list -deps ./pkg/aimon/vllm/ 2>/dev/null | grep -c -E 'gpumon|commonmon'
+Let me check what matched:
+[94m[Bash][0m Identify which dependency matched $ go list -deps ./pkg/aimon/vllm/ 2>/dev/null | grep -E 'gpumon|commonmon'
+You've hit your limit · resets 11pm (Asia/Seoul)
+
+[91m[Error: rate_limit][0m
