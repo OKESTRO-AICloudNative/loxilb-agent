@@ -13,6 +13,7 @@ after each iteration and it's included in prompts for context.
 - **Dual constant sets for event types**: The `common` package defines `EventType` constants (e.g., `EventRequestArrive`) used in `ProcessEvent()`, while the `vllm` package has local `AIEvent*` constants (untyped ints) used in `parseEvent()`. Both must mirror the C `#define` values exactly. The `eventtype_test.go` cross-check section catches drift between them.
 - **Registry locking convention**: `MonitorRegistry` uses `sync.RWMutex` — write lock for `Register`/`Unregister`, read lock for `Get`/`GetAll`/`StartAll`/`StopAll`. `GetAll()` always returns a shallow copy so callers never hold a reference to the internal map. Other registries in `pkg/gpumon/` (monitorHandles, BpftimeReader, SharedMemorySubscriber, etc.) already follow this pattern.
 - **Per-PID uprobe link management**: `VLLMMarkerMonitor.links` is `map[int][]link.Link` keyed by PID. `AttachProbes(pid)` collects links in a local slice then assigns `m.links[pid] = pidLinks`. `DetachProbes(pid)` closes and deletes only `m.links[pid]`. `Stop()` iterates all PIDs, closes all links, then resets to `make(map[int][]link.Link)`. This prevents detaching one exited worker from destroying monitoring for all other PIDs.
+- **pidIndex secondary index pattern**: `EventCorrelator.pidIndex` is `map[uint32]map[string]*RequestState` for O(1) PID→request lookup. Inner key is `"high:low"` via `pidIndexKey()`. Must be maintained in lock-step with the `requests` map at every insertion point (handleRequestArrive, handlePrefillStart implicit creation) and every deletion point (handleRequestComplete, CleanupStale, evictOldest). When the inner map becomes empty, delete the outer PID key to reclaim memory.
 
 ---
 
@@ -160,5 +161,31 @@ after each iteration and it's included in prompts for context.
   - `link.Link` from `cilium/ebpf` has an unexported `isLink()` method, preventing direct mock implementations from outside the `link` package. For unit tests, use empty `[]link.Link{}` slices (no Close calls triggered) or `make([]link.Link, N)` with nil entries for PIDs that won't be iterated by the code under test.
   - When changing `links` from a flat slice to a per-PID map, `Stop()` must reset to `make(map[int][]link.Link)` (not `nil`) to match the constructor's initialization pattern and keep the struct restart-safe per US-204.
   - The old `DetachProbes` had a critical bug: `m.links = nil` closed ALL uprobe links across ALL PIDs when detaching from a single PID. In a multi-worker vLLM deployment, detaching from one exited worker would silently destroy monitoring for all other running workers.
+---
+
+## 2026-02-25 - US-301
+- What was implemented:
+  - Added `TimeWindow` struct with `ContainsNs(tsNs uint64) bool` method that checks closed windows (EndNs must be > 0)
+  - Added `CUDAPhaseStats` struct with 6 uint64 fields for prefill/decode memory allocation, kernel count, and kernel nanoseconds
+  - Added `NetworkStats` struct with SrcAddr, DstAddr strings and BytesReceived, BytesSent uint64 and RTTUs, Retransmits uint32
+  - Extended `RequestState` with `PrefillWindow TimeWindow`, `DecodeWindows []TimeWindow`, `CUDA CUDAPhaseStats`, `Network NetworkStats`, `currentPhase string`
+  - Updated `handlePrefillStart` to set `currentPhase="prefill"` and `PrefillWindow.StartNs`
+  - Updated `handlePrefillEnd` to set `currentPhase=""` and `PrefillWindow.EndNs`
+  - Updated `handleDecodeStart` to set `currentPhase="decode"` and append new `TimeWindow` to `DecodeWindows`
+  - Updated `handleDecodeEnd` to set `currentPhase=""` and close the last decode window (with bounds-check)
+  - Added `pidIndex map[uint32]map[string]*RequestState` secondary index to `EventCorrelator`, initialized in `NewEventCorrelator()`
+  - Maintained `pidIndex` in lock-step at all 5 mutation points: `handleRequestArrive` (add), `handlePrefillStart` implicit creation (add), `handleRequestComplete` (delete), `CleanupStale` (delete), `evictOldest` (delete)
+  - When inner map becomes empty after deletion, outer PID key is deleted to prevent memory leaks
+  - Added `LookupActiveRequestForPID(pid uint32, tsNs uint64) *RequestState` — uses `pidIndex` for O(1) PID lookup then scans only that PID's requests for phase window match; falls back to most-recently-arrived
+  - Added `pidIndexKey(high, low uint64) string` helper using `fmt.Sprintf`
+  - Created 5 new test functions: `TestTimeWindow_ContainsNs` (7 subtests), `TestRequestState_PhaseWindows`, `TestLookupActiveRequestForPID_HitsCorrectWindow`, `TestPIDIndex_CleanedUpOnCompletion`, `TestPIDIndex_CleanedUpByCleanupStale`
+- Files changed:
+  - `pkg/aimon/common/event_correlator.go` (new structs, RequestState fields, handler updates, pidIndex, LookupActiveRequestForPID)
+  - `pkg/aimon/common/event_correlator_test.go` (5 new test functions appended)
+- **Learnings:**
+  - The `pidIndex` must be maintained at 5 separate mutation points — 2 insertions (handleRequestArrive, handlePrefillStart implicit path) and 3 deletions (handleRequestComplete, CleanupStale, evictOldest). Missing any single point causes a memory leak or stale reference. The evictOldest path is easy to forget since it's called internally from handleRequestArrive.
+  - `currentPhase` is unexported (lowercase) because it's internal state used by the correlator for CUDA attribution in upcoming US-302/303, not part of the public API. Tests in the same package can still access it directly.
+  - `TimeWindow.ContainsNs` with `EndNs == 0` returning false is important: an open (in-progress) phase window should not match CUDA events because we don't yet know the full extent. Callers like `LookupActiveRequestForPID` fall back to the most-recently-arrived request when no closed window matches.
+  - DecodeWindows grows by append; each decode iteration creates a new window. The bounds-check `len(state.DecodeWindows) > 0` in handleDecodeEnd prevents index-out-of-range if a stale DecodeEnd arrives without a matching DecodeStart.
 ---
 

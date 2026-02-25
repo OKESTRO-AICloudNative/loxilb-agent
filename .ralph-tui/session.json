@@ -3,10 +3,10 @@
   "sessionId": "e95f2a49-d3e4-4ccd-9abb-8a841c4254d3",
   "status": "running",
   "startedAt": "2026-02-25T09:16:02.310Z",
-  "updatedAt": "2026-02-25T09:52:48.890Z",
-  "currentIteration": 6,
+  "updatedAt": "2026-02-25T09:58:13.014Z",
+  "currentIteration": 7,
   "maxIterations": 10,
-  "tasksCompleted": 6,
+  "tasksCompleted": 7,
   "isPaused": false,
   "agentPlugin": "claude",
   "trackerState": {
@@ -23,8 +23,8 @@
       {
         "id": "US-202",
         "title": "Per-PID Uprobe Link Management",
-        "status": "open",
-        "completedInSession": false
+        "status": "completed",
+        "completedInSession": true
       },
       {
         "id": "US-203",
@@ -166,6 +166,16 @@
       "durationMs": 260505,
       "startedAt": "2026-02-25T09:43:27.389Z",
       "endedAt": "2026-02-25T09:47:47.894Z"
+    },
+    {
+      "iteration": 7,
+      "status": "completed",
+      "taskId": "US-202",
+      "taskTitle": "Per-PID Uprobe Link Management",
+      "taskCompleted": true,
+      "durationMs": 299930,
+      "startedAt": "2026-02-25T09:47:48.956Z",
+      "endedAt": "2026-02-25T09:52:48.886Z"
     }
   ],
   "skippedTaskIds": [],
