@@ -9,6 +9,7 @@ after each iteration and it's included in prompts for context.
 - **Build tag gating**: All files in `pkg/aimon/vllm/` require `//go:build linux` because they depend on eBPF libraries (cilium/ebpf). Tests must also have this tag. Use `GOOS=linux go vet` / `go test -c` to cross-compile from macOS.
 - **ringBufReader interface for testability**: `ringBufReader` (in `vllm_marker_monitor.go`) abstracts `ringbuf.Reader` to `Read()/Close()`. The mock (`mockRingBufReader` in `stop_test.go`) blocks on Read until Close, matching real ringbuf behavior. Use this pattern to test goroutine lifecycle without real BPF objects.
 - **parseEvent pattern**: `VLLMMarkerMonitor.parseEvent()` deserializes ring buffer bytes using `encoding/binary.LittleEndian` with manual offset math. Header is always `aiEventHeaderSize` bytes, payload follows immediately after.
+- **Channel ownership for restart**: `stopCh` creation belongs exclusively in `Start()`, not in the constructor or `Stop()`. The constructor initializes only stable state; `Start()` creates ephemeral channels; `Stop()` closes and nils them. This prevents closed-channel panics on restart.
 
 ---
 
@@ -49,5 +50,22 @@ after each iteration and it's included in prompts for context.
   - The old `doneCh` pattern only tracked one goroutine (readEvents). The other two (processEvents, periodicProcessDiscovery) had no shutdown coordination, meaning Stop() could return while they were still accessing shared state.
   - `ringbuf.Reader` satisfies `ringBufReader` interface implicitly — no adapter needed. The interface is just `Read() (ringbuf.Record, error)` + `Close() error`.
   - For goleak tests that bypass `Start()`, the mock periodicProcessDiscovery goroutine just blocks on `<-m.stopCh` instead of scanning `/proc`. This avoids flaky test failures from filesystem access.
+---
+
+## 2026-02-25 - US-204
+- What was implemented:
+  - Moved `stopCh` creation from `NewVLLMMarkerMonitor()` constructor to `Start()`, so each Start creates a fresh channel
+  - `Stop()` now resets all state after goroutine cleanup: `m.stopCh = nil`, `m.ringBuf = nil`, `m.collection = nil`, `m.links = nil`, `m.attachedPIDs = make(...)`, `m.initialized = false`
+  - `Start()` recreates `m.stopCh = make(chan struct{})` alongside setting `m.running = true` (under the same lock)
+  - Updated existing tests (`TestVLLMMarkerMonitorStop_NoLeaks`, `TestVLLMMarkerMonitorStop_Idempotent`) to manually create `stopCh` since constructor no longer does it
+  - Added `TestVLLMMarkerMonitorRestartSafe`: exercises full Start→Stop→Start cycle, verifies state reset after Stop, verifies second Start re-initializes (calls Initialize), verifies no panic from closed channel
+- Files changed:
+  - `pkg/aimon/vllm/vllm_marker_monitor.go` (Stop state reset, Start channel recreation, constructor stopCh removal)
+  - `pkg/aimon/vllm/stop_test.go` (existing test fixes, new TestVLLMMarkerMonitorRestartSafe)
+- **Learnings:**
+  - Closing a nil channel panics in Go, but reading from a nil channel blocks forever. After Stop() nils out stopCh, a subsequent Start() must recreate it before any goroutine references it.
+  - `sync.WaitGroup` resets to zero-value automatically after all Done() calls match Add() calls. No explicit reset needed for restart — the next Start() can call Add(3) on the same wg.
+  - `ebpf.Collection{}` (empty struct) is safe to Close() — it ranges over nil maps which is a no-op. Useful for test mocks that bypass real BPF loading.
+  - When moving channel creation out of a constructor, all tests that manually wire goroutines (bypassing Start) must be updated to create the channel themselves.
 ---
 

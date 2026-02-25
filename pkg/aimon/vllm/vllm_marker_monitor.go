@@ -153,7 +153,6 @@ func NewVLLMMarkerMonitor(cfg *VLLMMarkerMonitorConfig) *VLLMMarkerMonitor {
 	return &VLLMMarkerMonitor{
 		markerLibPath: markerLibPath,
 		bpfObjPath:    bpfObjPath,
-		stopCh:        make(chan struct{}),
 		eventCh:       make(chan *common.AIFrameworkEvent, eventChanSize),
 		correlator:    common.NewEventCorrelator(5*time.Minute, 10000),
 		attachedPIDs:  make(map[int]struct{}),
@@ -513,6 +512,7 @@ func (m *VLLMMarkerMonitor) Start(ctx context.Context) error {
 	}
 
 	m.mu.Lock()
+	m.stopCh = make(chan struct{})
 	m.running = true
 	m.mu.Unlock()
 
@@ -924,6 +924,17 @@ func (m *VLLMMarkerMonitor) Stop(ctx context.Context) error {
 	if m.collection != nil {
 		m.collection.Close()
 	}
+
+	// Reset state so a subsequent Start() can reinitialize cleanly.
+	// Channel recreation belongs in Start(), not here.
+	m.mu.Lock()
+	m.stopCh = nil
+	m.ringBuf = nil
+	m.collection = nil
+	m.links = nil
+	m.attachedPIDs = make(map[int]struct{})
+	m.initialized = false
+	m.mu.Unlock()
 
 	log.Printf("[vllm-marker-monitor] Stopped. Events: received=%d dropped=%d errors=%d",
 		atomic.LoadUint64(&m.eventsReceived),
