@@ -63,3 +63,28 @@ VLLMMetrics uses `loxilb_agent` namespace for framework-level metrics (schedule,
   - Nil-guard selfMetrics in all instrumentation sites since it's initialized in Initialize() but methods may be called in test scenarios without full initialization
 ---
 
+## 2026-02-26 - US-404
+- **What was implemented**: Grafana dashboard JSON for agent self-health metrics (AgentSelfMetrics from US-403)
+- **Files changed**:
+  - `monitoring/grafana/dashboards/agent-health.json` — New dashboard with 9 panels (4 stat, 5 timeseries) covering all US-403 self-health metrics, plus 3 annotation-based alert thresholds
+- **Dashboard panels**:
+  - Monitor Liveness (stat + timeseries): `(time() * 1e9 - last_event_timestamp_ns) / 1e9`
+  - Active PIDs (stat): `active_pids{framework='vllm'}`
+  - Active Requests (stat): `active_requests{framework='vllm'}`
+  - Reconnect Events 5m (stat): `increase(ringbuf_reconnects_total[5m])`
+  - Event Throughput (timeseries): `rate(events_received_total[1m])`
+  - Go-Side Drop Rate (timeseries): `rate(events_dropped_total[1m])`
+  - BPF-Side Drop Rate (timeseries): `rate(ringbuf_bpf_drops_total[1m])`
+  - Parse Error Rate (timeseries): `rate(parse_errors_total[1m])`
+- **Alert annotations**:
+  - Drop rate > 10/min = orange warning
+  - Any BPF-side drop = red critical
+  - Last event age > 60s = red critical
+- **Learnings:**
+  - Grafana annotations (not wired alerts) are set via the `annotations.list[]` array with `expr`, `iconColor`, and `titleFormat` — they overlay on all timeseries panels automatically without per-panel configuration
+  - Reconnect metric uses only `instance` label (no `framework`) since ring buffer reconnection is eBPF infrastructure-level, not framework-specific — dashboard query must omit `framework` filter for this metric
+  - Existing dashboards use `schemaVersion: 38`, `datasource uid: "prometheus"`, and `refresh: "5s"` — matching these ensures consistent behavior with Grafana 10.2.2 in docker-compose
+  - Dashboard provisioning auto-loads all JSON files from `/var/lib/grafana/dashboards` — no need to modify `dashboards.yml` or `docker-compose.yml` to include new dashboards
+  - The `thresholdsStyle.mode: "line+area"` on timeseries panels visually highlights when values cross alert thresholds directly in the graph, complementing the annotation overlays
+---
+

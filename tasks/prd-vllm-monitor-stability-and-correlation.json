@@ -349,16 +349,16 @@
         "Alert thresholds noted as Grafana annotations (not wired alerts): drop rate > 10/min = warning; any BPF-side drop = critical; last event age > 60s during expected traffic = critical"
       ],
       "priority": 15,
-      "passes": false,
+      "passes": true,
       "notes": "Last story — depends on US-403 metrics being defined. Dashboard is manually verified, not automated.",
       "commitMessage": "feat(monitoring): US-404 add agent-health Grafana dashboard JSON for vLLM monitor self-health",
       "dependsOn": [
         "US-403"
       ],
-      "completionNotes": ""
+      "completionNotes": "Completed by agent"
     }
   ],
   "metadata": {
-    "updatedAt": "2026-02-25T22:49:31.166Z"
+    "updatedAt": "2026-02-25T22:52:36.911Z"
   }
 }
