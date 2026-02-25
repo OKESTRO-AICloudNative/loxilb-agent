@@ -16,6 +16,7 @@ after each iteration and it's included in prompts for context.
 - **pidIndex secondary index pattern**: `EventCorrelator.pidIndex` is `map[uint32]map[string]*RequestState` for O(1) PID→request lookup. Inner key is `"high:low"` via `pidIndexKey()`. Must be maintained in lock-step with the `requests` map at every insertion point (handleRequestArrive, handlePrefillStart implicit creation) and every deletion point (handleRequestComplete, CleanupStale, evictOldest). When the inner map becomes empty, delete the outer PID key to reclaim memory.
 - **Import cycle avoidance via bridge types**: `pkg/aimon/common` cannot import `pkg/gpumon` because `gpumon → aimon/vllm → common` creates a cycle. Define bridge types (e.g., `CUDACrossLayerEvent`, `CUDAEventType`) in `common` that mirror the fields needed from `gpumon`. The wiring code (in a higher-level package) converts `gpumon.CUDATraceEvent` to the bridge type before sending on channels. `commonmon` has no such cycle and can be imported directly from `common`.
 - **CrossLayerCorrelator lock upgrade pattern**: `attributeCUDA`/`attributeNet` call `LookupActiveRequestForPID` (acquires/releases RLock) to get a `*RequestState` pointer, then take the correlator's write lock (`c.correlator.mu.Lock()`) to modify `state.CUDA`/`state.Network`. The pointer remains valid between locks because Go GC keeps it alive even if the map entry is concurrently evicted. Both files in the `common` package have access to the unexported `mu` field.
+- **BPF-side stats via agent_stats array map**: `agent_stats` (BPF_MAP_TYPE_ARRAY, 4 entries) tracks kernel-side event counters. `submit_event()` in `vllm_marker_uprobe.bpf.c` wraps `bpf_ringbuf_output` and atomically increments key=0 (submitted) or key=1 (dropped/ring-full) via `__sync_fetch_and_add`. Go reads via `readBPFDropCounter()` using `ebpf.Map.Lookup(uint32(1), &value)`. Always nil-check both `m.collection` and the map before `Lookup` — nil `*ebpf.Map` panics. Delta tracking in `periodicCleanup()` compares current vs last snapshot since BPF counters are monotonically increasing.
 - **Ring buffer error classification and reconnect**: `readEvents()` classifies errors as transient (`io.EOF` or repeated within 1s) vs non-transient. Transient errors enter a configurable backoff sequence (`readBackoffs` field, default 50ms/500ms/5s). After `maxReconnectAttempts` (default 3) consecutive transient failures, `reconnectRingBuffer()` recreates the reader from the existing BPF map *without* reloading the eBPF ELF — preserving all stateful maps (drop counters, PID tracking). The `ringBufFactory` function field abstracts `ringbuf.NewReader` for testability, following the same pattern as the `ringBufReader` interface. Stop() uses RLock when closing ringBuf to coordinate with reconnect's write lock.
 
 ---
@@ -242,5 +243,27 @@ after each iteration and it's included in prompts for context.
   - For tests, `readBackoffs` must be very short (1-3ms) to avoid 5+ second test durations. Making backoffs a struct field rather than hardcoded constants enables this without adding config surface area.
   - `ebpf.Collection` with `Maps: map[string]*ebpf.Map{"vllm_marker_events": nil}` is sufficient for test mocks — the `ringBufFactory` ignores the `*ebpf.Map` argument in tests, so the nil value works fine. The key just needs to exist in the map for the nil-check to pass.
   - The error classification distinguishes between io.EOF (always transient) and other errors (transient only if repeated within 1 second). First occurrence of a non-io.EOF error just logs and continues, starting the 1-second window for repeat detection.
+---
+
+## 2026-02-26 - US-402
+- What was implemented:
+  - Added `agent_stats` BPF array map (BPF_MAP_TYPE_ARRAY, max_entries=4, key __u32, value __u64) to `gpu-ebpf/programs/vllm_marker_uprobe.bpf.c`: key=0 tracks events submitted, key=1 tracks events dropped (ring full)
+  - Created `submit_event()` inline helper that wraps `bpf_ringbuf_output` — on success increments agent_stats[0] via `__sync_fetch_and_add`, on failure (return < 0) increments agent_stats[1]
+  - Replaced all 17 direct `bpf_ringbuf_output` calls across all uprobe handlers with `submit_event(event)` for uniform drop tracking
+  - Added `readBPFDropCounter() uint64` method to `VLLMMarkerMonitor` that reads agent_stats[1] via `ebpf.Map.Lookup`; returns 0 gracefully if collection is nil, map doesn't exist, or lookup fails
+  - Added `lastBPFDropCount` and `bpfDropsTotal` uint64 fields to `VLLMMarkerMonitor` for delta tracking
+  - Extended `periodicCleanup()` to read BPF drop counter each tick, compute delta from last snapshot, and accumulate to `bpfDropsTotal` with log output
+  - Created `pkg/aimon/vllm/bpf_drop_counter_test.go` with `TestReadBPFDropCounter_ReturnsZero` (3 subtests: nil collection, missing map, nil map entry) and `TestPeriodicCleanup_ReadsBPFDropCounter`
+- Files changed:
+  - `gpu-ebpf/programs/vllm_marker_uprobe.bpf.c` (agent_stats map, submit_event helper, all 17 call sites)
+  - `pkg/aimon/vllm/vllm_marker_monitor.go` (struct fields, readBPFDropCounter method, periodicCleanup delta logic)
+  - `pkg/aimon/vllm/bpf_drop_counter_test.go` (new)
+- **Learnings:**
+  - The existing BPF code uses `bpf_ringbuf_output` (copy-based) rather than `bpf_ringbuf_reserve`/`bpf_ringbuf_submit` (zero-copy). Drop detection works equally well with both: `bpf_ringbuf_output` returns negative on ring-full, while `bpf_ringbuf_reserve` returns NULL. The `submit_event()` wrapper checks the return value and routes to the appropriate stats counter.
+  - BPF array maps (BPF_MAP_TYPE_ARRAY) are zero-initialized by the kernel, so a freshly loaded agent_stats map starts all counters at 0 — no explicit initialization needed in BPF code.
+  - `__sync_fetch_and_add` is the correct BPF atomic operation for concurrent counter increments from per-CPU uprobe handlers. It generates `lock xadd` on x86 — safe for multiple CPUs hitting the same array slot.
+  - The `readBPFDropCounter()` method uses `m.mu.RLock` to safely read `m.collection` since `reconnectRingBuffer` and `Stop()` modify it under the write lock. The pattern mirrors how `Stop()` reads `m.ringBuf`.
+  - `ebpf.Map.Lookup` with a nil `*ebpf.Map` pointer panics, so the nil-check before calling Lookup is mandatory (not just defensive).
+  - Delta tracking (`lastBPFDropCount` snapshot) is necessary because the BPF counter is monotonically increasing — `selfMetrics` (US-403) will need incremental deltas, not absolute values.
 ---
 

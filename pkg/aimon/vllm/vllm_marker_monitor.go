@@ -145,6 +145,10 @@ type VLLMMarkerMonitor struct {
 	eventsDropped  uint64
 	parseErrors    uint64
 
+	// BPF-side drop tracking (US-402)
+	lastBPFDropCount uint64 // snapshot from last periodicCleanup tick
+	bpfDropsTotal    uint64 // cumulative delta emitted
+
 	// Per-process tracking
 	attachedPIDs map[int]struct{}
 }
@@ -541,6 +545,7 @@ func (m *VLLMMarkerMonitor) periodicProcessDiscovery(ctx context.Context) {
 }
 
 // periodicCleanup periodically evicts stale requests from the correlator
+// and reads BPF-side drop counters (US-402).
 func (m *VLLMMarkerMonitor) periodicCleanup(ctx context.Context) {
 	defer m.wg.Done()
 	ticker := time.NewTicker(m.cleanupInterval)
@@ -557,6 +562,17 @@ func (m *VLLMMarkerMonitor) periodicCleanup(ctx context.Context) {
 			if removed > 0 {
 				log.Printf("[vllm-marker-monitor] Cleaned up %d stale requests", removed)
 			}
+
+			// Read BPF-side drop counter and emit delta (US-402)
+			currentDrops := m.readBPFDropCounter()
+			lastSnapshot := atomic.LoadUint64(&m.lastBPFDropCount)
+			if currentDrops > lastSnapshot {
+				delta := currentDrops - lastSnapshot
+				atomic.AddUint64(&m.bpfDropsTotal, delta)
+				log.Printf("[vllm-marker-monitor] BPF ring buffer drops: +%d (total=%d)",
+					delta, atomic.LoadUint64(&m.bpfDropsTotal))
+			}
+			atomic.StoreUint64(&m.lastBPFDropCount, currentDrops)
 		}
 	}
 }
@@ -761,6 +777,29 @@ func (m *VLLMMarkerMonitor) reconnectRingBuffer(ctx context.Context, cooldown ti
 	m.ringBuf = rb
 	log.Printf("[vllm-marker-monitor] Ring buffer reader reconnected successfully")
 	return true
+}
+
+// readBPFDropCounter reads the BPF-side event drop counter (agent_stats[1])
+// from the kernel. Returns 0 gracefully if the collection or map is unavailable.
+func (m *VLLMMarkerMonitor) readBPFDropCounter() uint64 {
+	m.mu.RLock()
+	coll := m.collection
+	m.mu.RUnlock()
+
+	if coll == nil {
+		return 0
+	}
+	bpfMap := coll.Maps["agent_stats"]
+	if bpfMap == nil {
+		return 0
+	}
+
+	var value uint64
+	key := uint32(1) // key=1: events_dropped
+	if err := bpfMap.Lookup(key, &value); err != nil {
+		return 0
+	}
+	return value
 }
 
 // parseEvent parses a raw event from the ring buffer

@@ -296,13 +296,13 @@
         "./scripts/remote-gate.sh 'go test ./pkg/aimon/vllm/ -run TestReadBPFDrop -v' passes"
       ],
       "priority": 13,
-      "passes": false,
+      "passes": true,
       "notes": "Depends on US-401 infrastructure (periodicCleanup is wired by US-206; BPF map read uses selfMetrics from US-403).",
       "commitMessage": "feat(aimon): US-402 add agent_stats BPF drop counter map and readBPFDropCounter() method",
       "dependsOn": [
         "US-401"
       ],
-      "completionNotes": ""
+      "completionNotes": "Completed by agent"
     },
     {
       "id": "US-403",
@@ -359,6 +359,6 @@
     }
   ],
   "metadata": {
-    "updatedAt": "2026-02-25T14:14:05.813Z"
+    "updatedAt": "2026-02-25T22:33:15.124Z"
   }
 }

@@ -39,6 +39,21 @@ struct {
 } vllm_marker_events SEC(".maps");
 
 /* ============================================================
+ * Agent Stats Counters (US-402)
+ *
+ * key=0: events_submitted  (ringbuf output succeeded)
+ * key=1: events_dropped    (ringbuf output failed / ring full)
+ * keys 2-3: reserved for future use
+ * ============================================================ */
+
+struct {
+    __uint(type, BPF_MAP_TYPE_ARRAY);
+    __uint(max_entries, 4);
+    __type(key, __u32);
+    __type(value, __u64);
+} agent_stats SEC(".maps");
+
+/* ============================================================
  * Per-CPU Scratch Space for Event Construction
  * ============================================================ */
 
@@ -104,6 +119,26 @@ static __always_inline void *get_scratch_event(void)
     return bpf_map_lookup_elem(&vllm_scratch_map, &key);
 }
 
+/* submit_event wraps bpf_ringbuf_output and tracks submit/drop stats.
+ * On success (ret == 0): increments agent_stats[0] (events_submitted).
+ * On failure (ret < 0, ring full): increments agent_stats[1] (events_dropped).
+ */
+static __always_inline void submit_event(struct ai_framework_event *event)
+{
+    int ret = bpf_ringbuf_output(&vllm_marker_events, event, sizeof(*event), 0);
+    if (ret < 0) {
+        __u32 key = 1;
+        __u64 *count = bpf_map_lookup_elem(&agent_stats, &key);
+        if (count)
+            __sync_fetch_and_add(count, 1);
+    } else {
+        __u32 key = 0;
+        __u64 *count = bpf_map_lookup_elem(&agent_stats, &key);
+        if (count)
+            __sync_fetch_and_add(count, 1);
+    }
+}
+
 static __always_inline void init_event_header(
     struct ai_event_header *hdr,
     __u8 event_type)
@@ -162,7 +197,7 @@ int uprobe_schedule_start(struct pt_regs *ctx)
     event->schedule_start.running_requests = running_requests;
     event->schedule_start.waiting_requests = waiting_requests;
 
-    bpf_ringbuf_output(&vllm_marker_events, event, sizeof(*event), 0);
+    submit_event(event);
 
     return 0;
 }
@@ -230,7 +265,7 @@ int uprobe_schedule_end(struct pt_regs *ctx)
     bpf_printk("schedule_end: duration_ptr address offset=%llu value=%llu\n",
                (__u64)duration_ptr - (__u64)event, *duration_ptr);
 
-    bpf_ringbuf_output(&vllm_marker_events, event, sizeof(*event), 0);
+    submit_event(event);
 
     /* Clean up flight context */
     bpf_map_delete_elem(&vllm_batch_flight_map, &key);
@@ -272,7 +307,7 @@ int uprobe_prefill_start(struct pt_regs *ctx)
     event->prefill_start.request_id_low = request_id_low;
     event->prefill_start.num_tokens = num_tokens;
 
-    bpf_ringbuf_output(&vllm_marker_events, event, sizeof(*event), 0);
+    submit_event(event);
 
     return 0;
 }
@@ -310,7 +345,7 @@ int uprobe_prefill_end(struct pt_regs *ctx)
                                       ? reported_duration_ns
                                       : measured_duration_ns;
 
-    bpf_ringbuf_output(&vllm_marker_events, event, sizeof(*event), 0);
+    submit_event(event);
 
     /* Clean up flight context */
     bpf_map_delete_elem(&vllm_request_flight_map, &req_key);
@@ -351,7 +386,7 @@ int uprobe_decode_start(struct pt_regs *ctx)
     event->decode_start.batch_size = batch_size;
     event->decode_start.iteration = iteration;
 
-    bpf_ringbuf_output(&vllm_marker_events, event, sizeof(*event), 0);
+    submit_event(event);
 
     return 0;
 }
@@ -387,7 +422,7 @@ int uprobe_decode_end(struct pt_regs *ctx)
                                      ? reported_duration_ns
                                      : measured_duration_ns;
 
-    bpf_ringbuf_output(&vllm_marker_events, event, sizeof(*event), 0);
+    submit_event(event);
 
     bpf_map_delete_elem(&vllm_batch_flight_map, &key);
 
@@ -426,7 +461,7 @@ int uprobe_forward_start(struct pt_regs *ctx)
     event->forward_start.batch_size = batch_size;
     event->forward_start.num_tokens = num_tokens;
 
-    bpf_ringbuf_output(&vllm_marker_events, event, sizeof(*event), 0);
+    submit_event(event);
 
     return 0;
 }
@@ -462,7 +497,7 @@ int uprobe_forward_end(struct pt_regs *ctx)
                                       ? reported_duration_ns
                                       : measured_duration_ns;
 
-    bpf_ringbuf_output(&vllm_marker_events, event, sizeof(*event), 0);
+    submit_event(event);
 
     bpf_map_delete_elem(&vllm_batch_flight_map, &key);
 
@@ -499,7 +534,7 @@ int uprobe_sample_start(struct pt_regs *ctx)
 
     event->sample_start.batch_size = batch_size;
 
-    bpf_ringbuf_output(&vllm_marker_events, event, sizeof(*event), 0);
+    submit_event(event);
 
     return 0;
 }
@@ -535,7 +570,7 @@ int uprobe_sample_end(struct pt_regs *ctx)
                                      ? reported_duration_ns
                                      : measured_duration_ns;
 
-    bpf_ringbuf_output(&vllm_marker_events, event, sizeof(*event), 0);
+    submit_event(event);
 
     bpf_map_delete_elem(&vllm_batch_flight_map, &key);
 
@@ -568,7 +603,7 @@ int uprobe_request_arrive(struct pt_regs *ctx)
     event->request_arrive.request_id_low = request_id_low;
     event->request_arrive.prompt_tokens = prompt_tokens;
 
-    bpf_ringbuf_output(&vllm_marker_events, event, sizeof(*event), 0);
+    submit_event(event);
 
     return 0;
 }
@@ -593,7 +628,7 @@ int uprobe_request_complete(struct pt_regs *ctx)
     event->request_complete.total_tokens = total_tokens;
     event->request_complete.status = status;
 
-    bpf_ringbuf_output(&vllm_marker_events, event, sizeof(*event), 0);
+    submit_event(event);
 
     return 0;
 }
@@ -614,7 +649,7 @@ int uprobe_request_preempt(struct pt_regs *ctx)
     event->request_preempt.request_id_high = request_id_high;
     event->request_preempt.request_id_low = request_id_low;
 
-    bpf_ringbuf_output(&vllm_marker_events, event, sizeof(*event), 0);
+    submit_event(event);
 
     return 0;
 }
@@ -647,7 +682,7 @@ int uprobe_kv_cache_alloc(struct pt_regs *ctx)
     event->kv_cache_alloc.blocks = blocks_allocated;
     event->kv_cache_alloc.bytes = bytes;
 
-    bpf_ringbuf_output(&vllm_marker_events, event, sizeof(*event), 0);
+    submit_event(event);
 
     return 0;
 }
@@ -672,7 +707,7 @@ int uprobe_kv_cache_free(struct pt_regs *ctx)
     event->kv_cache_free.blocks = blocks_freed;
     event->kv_cache_free.bytes = bytes;
 
-    bpf_ringbuf_output(&vllm_marker_events, event, sizeof(*event), 0);
+    submit_event(event);
 
     return 0;
 }
@@ -695,7 +730,7 @@ int uprobe_kv_cache_hit(struct pt_regs *ctx)
     event->kv_cache_hit.request_id_low = request_id_low;
     event->kv_cache_hit.blocks_hit = blocks_hit;
 
-    bpf_ringbuf_output(&vllm_marker_events, event, sizeof(*event), 0);
+    submit_event(event);
 
     return 0;
 }
@@ -723,7 +758,7 @@ int uprobe_attention_start(struct pt_regs *ctx)
     event->attention_start.batch_size = batch_size;
     event->attention_start.seq_len = seq_len;
 
-    bpf_ringbuf_output(&vllm_marker_events, event, sizeof(*event), 0);
+    submit_event(event);
 
     return 0;
 }
@@ -746,7 +781,7 @@ int uprobe_attention_end(struct pt_regs *ctx)
     event->attention_end.seq_len = seq_len;
     event->attention_end.duration_ns = duration_ns;
 
-    bpf_ringbuf_output(&vllm_marker_events, event, sizeof(*event), 0);
+    submit_event(event);
 
     return 0;
 }
@@ -774,7 +809,7 @@ int uprobe_draft_start(struct pt_regs *ctx)
     event->draft_start.batch_size = batch_size;
     event->draft_start.num_draft_tokens = num_draft_tokens;
 
-    bpf_ringbuf_output(&vllm_marker_events, event, sizeof(*event), 0);
+    submit_event(event);
 
     return 0;
 }
@@ -795,7 +830,7 @@ int uprobe_draft_end(struct pt_regs *ctx)
     event->draft_end.batch_size = batch_size;
     event->draft_end.accepted_tokens = accepted_tokens;
 
-    bpf_ringbuf_output(&vllm_marker_events, event, sizeof(*event), 0);
+    submit_event(event);
 
     return 0;
 }
@@ -822,7 +857,7 @@ int uprobe_hello(struct pt_regs *ctx)
     event->hello.magic_number = magic_number;
     event->hello.sequence = sequence;
 
-    bpf_ringbuf_output(&vllm_marker_events, event, sizeof(*event), 0);
+    submit_event(event);
 
     return 0;
 }
