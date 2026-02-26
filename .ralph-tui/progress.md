@@ -79,6 +79,22 @@ after each iteration and it's included in prompts for context.
   - Both parseEvent and ProcessEvent already count unknown event types via `atomic.AddUint64(&m.parseErrors, 1)` in their default branches — no silent fallthrough.
 ---
 
+## 2026-02-26 - US-301
+- What was implemented: All acceptance criteria were already implemented in prior iterations. Verified completeness of structs, phase handlers, pidIndex, LookupActiveRequestForPID, and all unit tests.
+- Files verified (already correct, no changes needed):
+  - `pkg/aimon/common/event_correlator.go` — TimeWindow struct (lines 27-36) with ContainsNs method; CUDAPhaseStats struct (lines 39-46); NetworkStats struct (lines 49-56); RequestState extended with PrefillWindow, DecodeWindows, CUDA, Network, currentPhase (lines 74-78); pidIndex map[uint32]map[string]*RequestState (line 106) initialized in NewEventCorrelator (line 140); pidIndexKey helper (line 148); handlePrefillStart sets currentPhase="prefill" and PrefillWindow.StartNs (lines 289-290); handlePrefillEnd sets currentPhase="" and PrefillWindow.EndNs (lines 302-303); handleDecodeStart sets currentPhase="decode" and appends TimeWindow (lines 317-318); handleDecodeEnd closes last decode window with bounds-check (lines 333-334); handleRequestArrive maintains pidIndex (lines 207-211); handleRequestComplete removes from pidIndex with memory reclaim (lines 236-242); CleanupStale removes from pidIndex (lines 387-393); evictOldest removes from pidIndex (lines 357-363); LookupActiveRequestForPID (lines 437-466) uses RLock, pidIndex O(1) lookup, scans PID's 1-3 requests for phase window ContainsNs, falls back to most-recently-arrived
+  - `pkg/aimon/common/event_correlator_test.go` — TestTimeWindow_ContainsNs (7 subtests: inside, boundaries, before/after, open window, zero window); TestRequestState_PhaseWindows (full prefill→decode lifecycle); TestLookupActiveRequestForPID_HitsCorrectWindow (two concurrent requests, different phases, timestamp lookup); TestPIDIndex_CleanedUpOnCompletion (verifies pidIndex entry removed after request complete); TestPIDIndex_CleanedUpByCleanupStale (verifies pidIndex cleanup via stale removal)
+- Remote-gate ACs executed:
+  - `./scripts/remote-gate.sh 'go test ./pkg/aimon/common/ -run TestTimeWindow -v'` — PASS (7 subtests)
+  - `./scripts/remote-gate.sh 'go test ./pkg/aimon/common/ -run "TestTimeWindow|TestRequestState_PhaseWindows|TestLookupActiveRequestForPID|TestPIDIndex" -v'` — PASS (all 5 tests)
+- **Learnings:**
+  - The pidIndex uses `fmt.Sprintf("%d:%d", high, low)` as the inner map key, creating a string-based composite key for request ID pairs. This avoids needing a struct key for the inner map while maintaining uniqueness.
+  - handlePrefillStart creates implicit RequestState if the request wasn't seen via RequestArrive — this handles cases where the agent starts mid-request. It also maintains pidIndex for these implicit requests.
+  - LookupActiveRequestForPID returns a direct pointer (not a copy) since it's designed for internal correlation within the same lock scope. This differs from GetRequest which returns a copy for external callers.
+  - The pidIndex is maintained in 4 places: handleRequestArrive (add), handleRequestComplete (remove), CleanupStale (remove), evictOldest (remove) — ensuring lock-step consistency with the requests map.
+  - The decode window close uses bounds-check `if n := len(state.DecodeWindows); n > 0` to handle edge case where DecodeEnd arrives without a prior DecodeStart (e.g., agent restart mid-decode).
+---
+
 ## 2026-02-26 - US-206
 - What was implemented: All acceptance criteria were already implemented in prior iterations. Verified correctness, tests, and benchmark, then ran remote-gate validation.
 - Files verified (already correct, no changes needed):

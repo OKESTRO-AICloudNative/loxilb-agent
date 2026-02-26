@@ -175,7 +175,7 @@
         "./scripts/remote-gate.sh 'go test ./pkg/aimon/common/ -run TestTimeWindow -v' passes"
       ],
       "priority": 8,
-      "passes": false,
+      "passes": true,
       "notes": "Foundation for US-302, US-303, US-304. Depends on US-206 being done so RequestState eviction accounting is stable.",
       "commitMessage": "feat(aimon): US-301 add TimeWindow, CUDAPhaseStats, NetworkStats and phase tracking to RequestState",
       "dependsOn": [
@@ -359,7 +359,7 @@
     }
   ],
   "metadata": {
-    "updatedAt": "2026-02-26T00:51:57.627Z",
+    "updatedAt": "2026-02-26T00:54:15.850Z",
     "remoteValidationAdded": "2026-02-26"
   }
 }
