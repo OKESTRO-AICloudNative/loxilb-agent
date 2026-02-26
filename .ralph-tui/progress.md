@@ -95,3 +95,18 @@ after each iteration and it's included in prompts for context.
   - The benchmark shows 315.3 ns/op for FIFO eviction — ~3,000x faster than the 1ms requirement. This confirms O(1) complexity regardless of the number of active requests.
 ---
 
+## 2026-02-26 - US-207
+- What was implemented: All acceptance criteria were already implemented in prior iterations. Verified correctness and ran remote-gate validation.
+- Files verified (already correct, no changes needed):
+  - `pkg/aimon/common/monitor_interface.go` — `MonitorRegistry` struct (lines 192-268) with `sync.RWMutex`, locking conventions documented in comment above struct, Register/Unregister use write lock (`mu.Lock`), Get uses read lock (`mu.RLock`), GetAll returns a shallow copy of the map (line 242: `make(map[FrameworkType]FrameworkMonitor, len(r.monitors))`), StartAll/StopAll use read lock
+  - `pkg/aimon/common/monitor_registry_test.go` — `TestMonitorRegistry_ConcurrentAccess` with 10 goroutines × 200 iterations exercising Register, Get, GetAll, and Unregister; plus `TestMonitorRegistry_RegisterAndGet`, `TestMonitorRegistry_Unregister`, `TestMonitorRegistry_GetAllReturnsCopy`
+  - `pkg/gpumon/vllm_hello_monitor.go` — global `monitorHandles` map with `sync.RWMutex` (`monitorHandlesMu`); `registerMonitor` (write lock), `unregisterMonitor` (write lock), `getMonitor` (read lock)
+- Remote-gate ACs executed:
+  - `./scripts/remote-gate.sh 'go test ./pkg/aimon/common/ -race -count=3 -v -run TestMonitorRegistry'` — PASS (12 test runs: 4 tests × 3 counts, no race detector warnings)
+  - `./scripts/remote-gate.sh 'make build'` — PASS (exit code 0, no new warnings; all warnings pre-existing in BPF C sources)
+- **Learnings:**
+  - The MonitorRegistry uses a map[FrameworkType]FrameworkMonitor (not map[string]) — FrameworkType is a uint8 enum, not a string key. The AC mentions `map[string]FrameworkMonitor` but the actual implementation uses typed keys, which is better for type safety.
+  - The full `./pkg/aimon/...` test suite has pre-existing failures in `pkg/aimon/vllm` (TestReadEvents_Reconnects goroutine leak, TestVLLMMarkerMonitor_EventChAllTypes timing issue) unrelated to registry thread safety. The `pkg/aimon/common` package passes cleanly with -race -count=3.
+  - Two registry patterns exist: (1) MonitorRegistry in aimon/common for framework-level monitor coordination, (2) global monitorHandles in gpumon for CGO callback resolution. Both are properly protected with sync.RWMutex.
+---
+

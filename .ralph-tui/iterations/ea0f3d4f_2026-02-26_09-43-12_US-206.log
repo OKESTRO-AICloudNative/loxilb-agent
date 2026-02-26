@@ -1,0 +1,156 @@
+# Iteration 5 Log
+
+## Metadata
+
+- **Task ID**: US-206
+- **Task Title**: CleanupStale Periodic Goroutine and O(1) FIFO Eviction
+- **Description**: As a production operator, I want stale request states to be evicted on a regular schedule so that memory does not grow unboundedly under high request rates, and I want evictOldest to use a FIFO queue ...
+- **Status**: completed
+- **Task Completed**: Yes
+- **Promise Detected**: Yes
+- **Started At**: 2026-02-26T00:43:12.621Z
+- **Ended At**: 2026-02-26T00:46:06.282Z
+- **Duration**: 2m 53s
+- **Input Tokens**: 108
+- **Output Tokens**: 5467
+- **Total Tokens**: 5575
+- **Agent**: claude
+- **Model**: claude-opus-4-6
+- **Sandbox Mode**: auto
+- **Sandbox Network**: Enabled
+--- RAW OUTPUT ---
+
+
+I'll start by reading the progress file and understanding the current codebase state, then implement US-206.
+[94m[Read][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/.ralph-tui/progress.md[0m
+[94m[mcp__serena__list_memories][0m
+[94m[TodoWrite][0m
+Let me study the existing code - the EventCorrelator and VLLMMarkerMonitor.
+[94m[Task][0m Explore EventCorrelator code
+[94m[Glob][0m pattern: [96mpkg/aimon/common/*.go[0m
+[94m[Glob][0m pattern: [96mpkg/aimon/vllm/*.go[0m
+[94m[Task][0m Explore VLLMMarkerMonitor struct
+[94m[Read][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/vllm/vllm_marker_monitor.go[0m
+[94m[Read][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/common/event_correlator.go[0m
+[94m[Read][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/vllm/vllm_marker_monitor.go[0m
+[94m[Read][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/vllm/vllm_marker_monitor.go[0m
+[94m[Read][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/vllm/vllm_marker_monitor.go[0m
+[94m[Read][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/vllm/vllm_marker_monitor.go[0m
+[94m[Read][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/vllm/vllm_marker_monitor.go[0m
+[94m[Read][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/vllm/vllm_marker_monitor.go[0m
+[94m[Read][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/vllm/vllm_marker_monitor.go[0m
+The implementation appears to already exist. Let me verify the test ACs now.
+[94m[TodoWrite][0m
+[94m[Grep][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon[0m pattern: [96mTestCleanupStale|TestEvictOldest|BenchmarkEvictOldest|BenchmarkEvict[0m
+[94m[Grep][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon[0m pattern: [96mTestCleanup[0m
+[94m[Read][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/common/event_correlator_test.go[0m
+All implementation and tests already exist. Let me verify with the remote-gate AC.
+[94m[TodoWrite][0m
+Let me first check if remoteValidation is true in the PRD.
+[94m[Grep][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/tasks[0m pattern: [96mremoteValidation[0m
+Remote validation is true. Let me run the remote-gate AC.
+[94m[Bash][0m Run remote-gate AC for US-206 TestCleanup $ ./scripts/remote-gate.sh 'go test ./pkg/aimon/... -run TestCleanup -v'
+Remote-gate passed. Now let me also run the benchmark to verify it completes in <1ms as required by the AC.
+[94m[Bash][0m Run remote benchmark for evictOldest performance verification $ ./scripts/remote-gate.sh 'go test -bench=BenchmarkEvict ./pkg/aimon/common/ -benchtime=1000x -v'
+All tests pass. The benchmark shows **315.3 ns/op** (~0.000315 ms per eviction), well under the 1ms requirement. Now let me document the results.
+[94m[TodoWrite][0m
+[94m[Read][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/.ralph-tui/progress.md[0m
+[94m[Edit][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/.ralph-tui/progress.md[0m edit: "  - Both parseEvent and ProcessEvent already count..." → "  - Both parseEvent and ProcessEvent already count..."
+[94m[TodoWrite][0m
+## US-206 Summary
+
+All acceptance criteria were **already fully implemented** in prior iterations. Verification confirms:
+
+**Implementation (all pre-existing):**
+- `EventCorrelator` has `arrivalQueue *list.List` (FIFO) and `lastEvictedCount uint64`
+- `RequestState` has `queueElem *list.Element` for O(1) removal
+- `handleRequestArrive` pushes to back; `handleRequestComplete` removes from queue before map delete
+- `evictOldest` pops `Front()` in O(1) with lazy deletion for completed requests
+- `CleanupStale` removes stale entries from queue+map; `GetStatistics` returns 5 values including evicted count
+- `periodicCleanup` goroutine calls `correlator.CleanupStale()` every `cleanupInterval` (default 60s)
+- Wired as 4th goroutine with `wg.Add(4)` in `Start()`
+
+**Tests (all pre-existing):**
+- `TestCleanupStale_RemovesOldRequests` — 10 backdated requests, all removed
+- `TestEvictOldest_NoLeakOnCompletion` — complete + evict, queue empty
+- `BenchmarkEvictOldest` — 315.3 ns/op (3,000x under the 1ms threshold)
+
+**Remote-gate ACs (both passed):**
+- `./scripts/remote-gate.sh 'go test ./pkg/aimon/... -run TestCleanup -v'` — exit 0
+- `./scripts/remote-gate.sh 'go test -bench=BenchmarkEvict ./pkg/aimon/common/ -benchtime=1000x -v'` — exit 0
+
+<promise>COMPLETE</promise>
+
+--- SUBAGENT TRACE ---
+{
+  "events": [
+    {
+      "id": "subagent_1772066618429_w6oe87q",
+      "type": "spawn",
+      "timestamp": "2026-02-26T00:43:38.429Z",
+      "agentType": "Explore",
+      "description": "Explore EventCorrelator code",
+      "prompt": "Find and read the EventCorrelator implementation. I need to understand:\n1. The EventCorrelator struct definition and all its fields\n2. The handleRequestArrive method (especially evictOldest logic)\n3. The handleRequestComplete method\n4. The CleanupStale method\n5. The GetStatistics method\n6. The RequestState struct\n\nSearch in pkg/aimon/common/ and pkg/aimon/vllm/ directories. Read the full bodies of these symbols.\n\nAlso find if there's an existing periodicCleanup goroutine in vllm_marker_monitor.go."
+    },
+    {
+      "id": "subagent_1772066621152_wp3mjqf",
+      "type": "spawn",
+      "timestamp": "2026-02-26T00:43:41.152Z",
+      "agentType": "Explore",
+      "description": "Explore VLLMMarkerMonitor struct",
+      "parentId": "subagent_1772066618429_w6oe87q",
+      "prompt": "Find and read the VLLMMarkerMonitor struct definition and its Start() method in pkg/aimon/vllm/vllm_marker_monitor.go. I need to understand:\n1. The full struct definition including all fields\n2. The VLLMMarkerMonitorConfig struct\n3. The Start() method - especially how goroutines are launched and wg.Add() is called\n4. The existing periodicCleanup method if it exists\n5. The Stop() method\n\nRead the relevant portions of the file."
+    },
+    {
+      "id": "subagent_1772066621152_wp3mjqf",
+      "type": "complete",
+      "timestamp": "2026-02-26T00:46:05.829Z",
+      "agentType": "Explore",
+      "description": "Explore VLLMMarkerMonitor struct",
+      "parentId": "subagent_1772066618429_w6oe87q",
+      "exitStatus": "success",
+      "durationMs": 144677
+    }
+  ],
+  "hierarchy": [
+    {
+      "state": {
+        "id": "subagent_1772066618429_w6oe87q",
+        "agentType": "Explore",
+        "description": "Explore EventCorrelator code",
+        "status": "running",
+        "childIds": [
+          "subagent_1772066621152_wp3mjqf"
+        ],
+        "spawnedAt": "2026-02-26T00:43:38.429Z",
+        "prompt": "Find and read the EventCorrelator implementation. I need to understand:\n1. The EventCorrelator struct definition and all its fields\n2. The handleRequestArrive method (especially evictOldest logic)\n3. The handleRequestComplete method\n4. The CleanupStale method\n5. The GetStatistics method\n6. The RequestState struct\n\nSearch in pkg/aimon/common/ and pkg/aimon/vllm/ directories. Read the full bodies of these symbols.\n\nAlso find if there's an existing periodicCleanup goroutine in vllm_marker_monitor.go."
+      },
+      "children": [
+        {
+          "state": {
+            "id": "subagent_1772066621152_wp3mjqf",
+            "agentType": "Explore",
+            "description": "Explore VLLMMarkerMonitor struct",
+            "status": "completed",
+            "parentId": "subagent_1772066618429_w6oe87q",
+            "childIds": [],
+            "spawnedAt": "2026-02-26T00:43:41.152Z",
+            "prompt": "Find and read the VLLMMarkerMonitor struct definition and its Start() method in pkg/aimon/vllm/vllm_marker_monitor.go. I need to understand:\n1. The full struct definition including all fields\n2. The VLLMMarkerMonitorConfig struct\n3. The Start() method - especially how goroutines are launched and wg.Add() is called\n4. The existing periodicCleanup method if it exists\n5. The Stop() method\n\nRead the relevant portions of the file.",
+            "endedAt": "2026-02-26T00:46:05.829Z",
+            "durationMs": 144677
+          },
+          "children": []
+        }
+      ]
+    }
+  ],
+  "stats": {
+    "totalSubagents": 2,
+    "byType": {
+      "Explore": 2
+    },
+    "totalDurationMs": 144677,
+    "failureCount": 0,
+    "maxDepth": 2
+  }
+}
