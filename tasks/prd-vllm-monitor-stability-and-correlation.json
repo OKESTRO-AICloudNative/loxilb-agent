@@ -39,7 +39,7 @@
         "./scripts/remote-gate.sh 'go test ./pkg/aimon/vllm/ -run TestDetach -v' passes"
       ],
       "priority": 2,
-      "passes": false,
+      "passes": true,
       "notes": "Depends on US-207 so that the registry is safe when AttachProbes/DetachProbes are called concurrently.",
       "commitMessage": "fix(aimon): US-202 track uprobe links per-PID to prevent cross-PID detach interference",
       "dependsOn": [
@@ -359,7 +359,7 @@
     }
   ],
   "metadata": {
-    "updatedAt": "2026-02-26T00:50:04.176Z",
+    "updatedAt": "2026-02-26T00:51:57.627Z",
     "remoteValidationAdded": "2026-02-26"
   }
 }

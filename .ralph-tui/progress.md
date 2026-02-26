@@ -110,3 +110,16 @@ after each iteration and it's included in prompts for context.
   - Two registry patterns exist: (1) MonitorRegistry in aimon/common for framework-level monitor coordination, (2) global monitorHandles in gpumon for CGO callback resolution. Both are properly protected with sync.RWMutex.
 ---
 
+## 2026-02-26 - US-202
+- What was implemented: All acceptance criteria were already implemented in prior iterations. Verified correctness and ran remote-gate validation.
+- Files verified (already correct, no changes needed):
+  - `pkg/aimon/vllm/vllm_marker_monitor.go` — `links map[int][]link.Link` (line 115); initialized as `make(map[int][]link.Link)` in NewVLLMMarkerMonitor (line 207); AttachProbes collects per-PID `pidLinks` slice and assigns `m.links[pid] = pidLinks` with log `Attached %d uprobes to PID %d` (lines 385-408); DetachProbes closes only `m.links[pid]` then deletes from map and `attachedPIDs` (lines 422-428); Stop() iterates `for _, pidLinks := range m.links` to close all (lines 1216-1220) then resets `m.links = make(map[int][]link.Link)` (line 1233)
+  - `pkg/aimon/vllm/detach_test.go` — `TestDetachProbes_DoesNotAffectOtherPIDs` (two fake PIDs, detach pid1, assert pid2 untouched with 3 links); `TestStop_ClosesAllPIDLinks` (two PIDs, Stop(), assert len(m.links)==0)
+- Remote-gate ACs executed:
+  - `./scripts/remote-gate.sh 'go test ./pkg/aimon/vllm/ -run TestDetach -v'` — PASS (TestDetachProbes_DoesNotAffectOtherPIDs passed)
+- **Learnings:**
+  - The per-PID link management pattern stores `[]link.Link` per PID in a map, enabling isolated detach without affecting other workers. The key insight is the `pidLinks` local slice in AttachProbes — all links are collected first, then atomically stored in `m.links[pid]`.
+  - DetachProbes deletes from `m.links` before `m.attachedPIDs`, ensuring the links are freed before the PID tracking is removed. This order prevents a window where a PID is tracked but its links are gone.
+  - Stop() does not need to clear `attachedPIDs` during the per-PID link iteration because it resets both maps completely at the end (lines 1233-1234).
+---
+
