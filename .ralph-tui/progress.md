@@ -156,6 +156,22 @@ after each iteration and it's included in prompts for context.
   - Stop() does not need to clear `attachedPIDs` during the per-PID link iteration because it resets both maps completely at the end (lines 1233-1234).
 ---
 
+## 2026-02-26 - US-304
+- What was implemented: All acceptance criteria were already implemented in prior iterations. Verified correctness and ran remote-gate validation.
+- Files verified (already correct, no changes needed):
+  - `pkg/aimon/common/metrics_registry.go` — `CrossLayerMetrics` struct (lines 191-208) with 7 fields: PrefillCUDAAllocBytes, DecodeCUDAAllocBytes, PrefillCUDAKernels, RequestNetBytesReceived, RequestNetBytesSent (all *prometheus.HistogramVec with labels instance+device_id), CUDAAttributionHits, CUDAAttributionMisses (both *prometheus.CounterVec with label instance); `NewCrossLayerMetrics()` (lines 213-297) with namespace `loxilb_vllm`, memory buckets 1MB→64GB (17 powers of 2), kernel count buckets 1→1024 (11 log2), network buckets 1KB→1GB (21 powers of 2); `CrossLayer *CrossLayerMetrics` field in VLLMMetrics (line 317) initialized in `NewVLLMMetrics()` (line 357); `AllCollectors()` (lines 566-573) with nil-guard `if m.CrossLayer != nil`; `Collectors()` on CrossLayerMetrics returns all 7 collectors (lines 300-310)
+  - `pkg/aimon/common/cross_layer_metrics_test.go` — `TestNewCrossLayerMetrics` (struct non-nil, 7 collectors, registration, histogram/counter observations, gathered metric name verification), `TestNewCrossLayerMetrics_MemoryBuckets` (17 buckets from 1MB to 64GB), `TestNewCrossLayerMetrics_KernelCountBuckets` (11 buckets from 1 to 1024), `TestVLLMMetrics_AllCollectors_IncludesCrossLayer` (total count = common+vllm+crossLayer), `TestVLLMMetrics_AllCollectors_NilGuardCrossLayer` (nil CrossLayer doesn't panic)
+- Remote-gate ACs executed:
+  - `./scripts/remote-gate.sh 'go test ./pkg/aimon/common/ -run TestNewCrossLayerMetrics -v'` — PASS (3 tests: TestNewCrossLayerMetrics, TestNewCrossLayerMetrics_MemoryBuckets, TestNewCrossLayerMetrics_KernelCountBuckets)
+  - `./scripts/remote-gate.sh 'make build'` — PASS (exit code 0, all warnings pre-existing in BPF C sources)
+- **Learnings:**
+  - The AC specifies `make build --exclude=3rdparty/vllm` but `--exclude` is not valid make syntax — it's an rsync flag already built into `scripts/remote-gate.sh`. Use `make build` directly (same pattern as US-205).
+  - CrossLayerMetrics uses a separate namespace `loxilb_vllm` (not `loxilb_agent`) to distinguish cross-layer correlation metrics from the main agent metrics. This allows independent dashboard organization in Grafana.
+  - The `prometheus.ExponentialBuckets(start, factor, count)` function generates `count` buckets starting at `start` and multiplying by `factor` each step. For powers of 2: `ExponentialBuckets(1<<20, 2, 17)` gives 1MB, 2MB, 4MB, ..., 64GB. The last bucket is `start * factor^(count-1)` = `2^20 * 2^16` = `2^36` = 64GB.
+  - The AllCollectors nil-guard pattern `if m.CrossLayer != nil` is critical for backward compatibility — VLLMMetrics may be constructed without cross-layer if the correlator isn't configured. Tests explicitly verify this path.
+  - The `-run TestNewCrossLayerMetrics` pattern matches all 3 tests (TestNewCrossLayerMetrics, TestNewCrossLayerMetrics_MemoryBuckets, TestNewCrossLayerMetrics_KernelCountBuckets) because Go's `-run` does substring matching.
+---
+
 ## 2026-02-26 - US-303
 - What was implemented: Most acceptance criteria were already implemented in prior iterations. Fixed `TestVLLMMarkerMonitor_EventChAllTypes` test that failed due to PrefillEnd/DecodeEnd events having zero DurationNs, causing early returns in ProcessEvent before reaching the outEventCh emit.
 - Files changed:

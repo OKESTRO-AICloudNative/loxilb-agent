@@ -248,7 +248,7 @@
         "./scripts/remote-gate.sh 'make build --exclude=3rdparty/vllm' passes with no new warnings"
       ],
       "priority": 11,
-      "passes": false,
+      "passes": true,
       "notes": "",
       "commitMessage": "feat(aimon): US-304 add CrossLayerMetrics histograms (CUDA alloc + network bytes) to metrics_registry",
       "dependsOn": [
@@ -359,7 +359,7 @@
     }
   ],
   "metadata": {
-    "updatedAt": "2026-02-26T01:01:02.958Z",
+    "updatedAt": "2026-02-26T01:08:42.503Z",
     "remoteValidationAdded": "2026-02-26"
   }
 }
