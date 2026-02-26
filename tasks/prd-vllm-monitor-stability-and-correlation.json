@@ -102,7 +102,7 @@
         "./scripts/remote-gate.sh 'make build --exclude=3rdparty/vllm' passes with no new warnings"
       ],
       "priority": 5,
-      "passes": false,
+      "passes": true,
       "notes": "Standalone — no dependencies. Should be done early as it unblocks switch statement completeness in other stories.",
       "commitMessage": "fix(aimon): US-205 add missing EventType constants and default parse-error counter branch",
       "dependsOn": [],
@@ -359,7 +359,7 @@
     }
   ],
   "metadata": {
-    "updatedAt": "2026-02-26T00:38:47.040Z",
+    "updatedAt": "2026-02-26T00:43:11.543Z",
     "remoteValidationAdded": "2026-02-26"
   }
 }

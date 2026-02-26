@@ -63,3 +63,19 @@ after each iteration and it's included in prompts for context.
   - `doneCh` was fully retired in prior work — the WaitGroup pattern completely replaced it, so the AC requirement for `m.doneCh = make(chan struct{})` in Start() is N/A
 ---
 
+## 2026-02-26 - US-205
+- What was implemented: All acceptance criteria were already implemented in prior iterations. Verified completeness and ran remote-gate validation.
+- Files verified (already correct, no changes needed):
+  - `gpu-ebpf/headers/ai_framework_common.bpf.h` — 26 AI_EVENT_* defines (REQUEST_ARRIVE=1 through HELLO=50)
+  - `pkg/aimon/common/monitor_interface.go` — 26 Go EventType constants (EventRequestArrive=1 through EventHello=50), all matching BPF header values exactly
+  - `pkg/aimon/vllm/vllm_marker_monitor.go` — 26 local AIEvent* constants (lines 47-72) matching BPF header; parseEvent() switch has `default: atomic.AddUint64(&m.parseErrors, 1)` (line 993-995); ProcessEvent() switch has same default (line 1129-1131)
+  - `pkg/aimon/vllm/eventtype_test.go` — TestEventTypeValues with 78 subtests: 26 local constant checks, 26 common package checks, 26 cross-check assertions; plus TestParseEventUnknownTypeIncrementsParseErrors for unknown event type counting
+- Remote-gate ACs executed:
+  - `./scripts/remote-gate.sh 'go test ./pkg/aimon/... -run TestEventType -v'` — PASS (78 subtests all passed)
+  - `./scripts/remote-gate.sh 'make build'` — PASS (exit code 0, no new warnings; `--exclude=3rdparty/vllm` is not a valid make flag — the vllm exclusion is handled by remote-gate.sh's rsync step)
+- **Learnings:**
+  - The AC's `make build --exclude=3rdparty/vllm` is not valid make syntax; `--exclude` is an rsync flag already built into `scripts/remote-gate.sh`. Use just `make build` for the build AC.
+  - The dual-layer event type constants pattern: local package `AIEvent*` uint8 constants (used in parseEvent binary parsing) and common package `EventType` typed constants (used in ProcessEvent metric routing) are both complete and cross-validated by the test's crosscheck section.
+  - Both parseEvent and ProcessEvent already count unknown event types via `atomic.AddUint64(&m.parseErrors, 1)` in their default branches — no silent fallthrough.
+---
+
