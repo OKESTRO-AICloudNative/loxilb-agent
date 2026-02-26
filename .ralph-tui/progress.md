@@ -13,6 +13,7 @@ after each iteration and it's included in prompts for context.
 - **Mock ringbuf for stop tests**: Use a `mockRingBufReader` that blocks on `Read()` until `Close()` is called (returning `ringbuf.ErrClosed`). This simulates real ring buffer blocking behavior without requiring eBPF programs. Replace periodicProcessDiscovery/periodicCleanup goroutines with lightweight `<-mon.stopCh` stubs to avoid `/proc` scanning in tests.
 - **Go `-run` regex is NOT anchored at start but IS contiguous substring**: Go's `-run TestFoo` matches test names containing the literal substring `TestFoo`. It does NOT match `TestBarFooQux` because `TestFoo` is not a contiguous substring (it has `Bar` between `Test` and `Foo`). When an AC specifies `-run TestRestart`, ensure there's a test whose name contains `TestRestart` as a contiguous substring (e.g., add a `TestRestartSafe` alias).
 - **Restart-safe monitor lifecycle**: Stop() must only tear down state (`close(stopCh)`, set `stopCh = nil`, nil out eBPF resources, set `initialized = false`). Channel creation (`make(chan struct{})`) belongs exclusively in Start(), before `wg.Add()`. Start() guards against double-start with `if m.running { return nil }`.
+- **Bridge types for import cycle avoidance**: When package A (common) needs types from package B (gpumon) but B already imports A, define bridge types in A that mirror B's types (e.g., `CUDACrossLayerEvent` mirrors `gpumon.CUDATraceEvent`). The wiring code in main converts between them. This keeps cross-layer types out of framework-specific packages.
 
 ---
 
@@ -93,6 +94,21 @@ after each iteration and it's included in prompts for context.
   - LookupActiveRequestForPID returns a direct pointer (not a copy) since it's designed for internal correlation within the same lock scope. This differs from GetRequest which returns a copy for external callers.
   - The pidIndex is maintained in 4 places: handleRequestArrive (add), handleRequestComplete (remove), CleanupStale (remove), evictOldest (remove) — ensuring lock-step consistency with the requests map.
   - The decode window close uses bounds-check `if n := len(state.DecodeWindows); n > 0` to handle edge case where DecodeEnd arrives without a prior DecodeStart (e.g., agent restart mid-decode).
+---
+
+## 2026-02-26 - US-302
+- What was implemented: All acceptance criteria were already implemented in prior iterations. Verified completeness of CrossLayerCorrelator struct, select loop, attribution methods, and tests.
+- Files verified (already correct, no changes needed):
+  - `pkg/aimon/common/cross_layer_correlator.go` — `//go:build linux` tag; CrossLayerCorrelator struct with correlator, vllmEventCh/cudaEventCh/netEventCh, metrics, stopCh, wg, atomic counters; NewCrossLayerCorrelator constructor; SetVLLMEventChannel/SetCUDAEventChannel/SetNetworkEventChannel setters; Start(ctx) with wg.Add(1)/defer wg.Done(); Stop() with close(stopCh) + 5s WaitGroup timeout; run() select loop handles all 3 event channels + ctx.Done() + stopCh; attributeCUDA discriminates Malloc/MallocAsync vs KernelLaunch with phase-aware CUDA stat updates; attributeNet fills BytesReceived/BytesSent/RTTUs; handleVLLMEvent calls ProcessEvent and emits cross-layer histograms on RequestComplete; GetStatistics() returns 4 atomic counters
+  - `pkg/aimon/common/cross_layer_correlator_test.go` — TestAttributeCUDA_Hit (malloc + kernel launch + async malloc verification), TestAttributeCUDA_Miss (unknown PID, cudaMissed==1), TestAttributeNet_Hit (recv + send events, RTTUs calculation), TestAttributeNet_Miss, TestCrossLayerCorrelator_StartStop (goleak, idempotent Stop), TestCrossLayerCorrelator_StartStop_ContextCancel (ctx cancel exit), TestCrossLayerCorrelator_ChannelClose (closed channel exit), TestCrossLayerCorrelator_EventFlow (end-to-end channel flow)
+- Remote-gate ACs executed:
+  - `./scripts/remote-gate.sh 'go test ./pkg/aimon/common/ -run TestAttribute -v'` — PASS (4 tests: TestAttributeCUDA_Hit, TestAttributeCUDA_Miss, TestAttributeNet_Hit, TestAttributeNet_Miss)
+  - `./scripts/remote-gate.sh 'go test ./pkg/aimon/common/ -run TestCrossLayerCorrelator_StartStop -v'` — PASS (2 tests: StartStop, StartStop_ContextCancel, both goleak-clean)
+- **Learnings:**
+  - The AC specifies `cudaEventCh <-chan gpumon.CUDATraceEvent` but the implementation uses a `CUDACrossLayerEvent` bridge type defined in the common package. This avoids an import cycle (gpumon → aimon/vllm → common → gpumon) and keeps cross-layer types out of framework-specific packages. The wiring code in main converts `gpumon.CUDATraceEvent` → `CUDACrossLayerEvent` before sending on the channel.
+  - The `CUDAEventType` constants in common mirror gpumon values (Malloc=1, MallocAsync=3, KernelLaunch=20) to avoid the import cycle. If gpumon adds new event types, these constants must be updated in sync.
+  - The attributeCUDA method accesses `c.correlator.mu.Lock()` directly (package-level access to unexported field) because the state pointer returned by LookupActiveRequestForPID is only valid within the same lock scope. LookupActiveRequestForPID releases its RLock before returning, so a separate write lock must be acquired for mutation.
+  - nil channel semantics in Go's select: a nil channel is never selected, so unset channels simply don't participate — no nil guards needed. This is used to allow channels to be set independently via the Set*Channel setters before Start().
 ---
 
 ## 2026-02-26 - US-206

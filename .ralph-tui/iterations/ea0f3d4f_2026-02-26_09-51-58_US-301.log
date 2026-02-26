@@ -1,0 +1,67 @@
+# Iteration 8 Log
+
+## Metadata
+
+- **Task ID**: US-301
+- **Task Title**: RequestState Phase Windows and CUDA Phase Stats
+- **Description**: As the correlation engine, I want RequestState to track time windows for prefill and decode phases and accumulate CUDA statistics so that cross-layer events can be attributed to specific inference pha...
+- **Status**: completed
+- **Task Completed**: Yes
+- **Promise Detected**: Yes
+- **Started At**: 2026-02-26T00:51:58.707Z
+- **Ended At**: 2026-02-26T00:54:15.849Z
+- **Duration**: 2m 17s
+- **Input Tokens**: 52
+- **Output Tokens**: 5168
+- **Total Tokens**: 5220
+- **Agent**: claude
+- **Model**: claude-opus-4-6
+- **Sandbox Mode**: auto
+- **Sandbox Network**: Enabled
+--- RAW OUTPUT ---
+
+
+I'll start by reading the progress file and understanding the current codebase state, then implement US-301.
+[94m[TodoWrite][0m
+[94m[Read][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/.ralph-tui/progress.md[0m
+[94m[mcp__serena__get_symbols_overview][0m
+[94m[Read][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/tasks/prd-vllm-monitor-stability-and-correlation.json[0m
+[94m[mcp__serena__activate_project][0m
+That's the wrong project. Let me read the event_correlator.go directly.
+[94m[Read][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/common/event_correlator.go[0m
+The code already has all the structures and methods implemented. Let me check the existing tests.
+[94m[TodoWrite][0m
+All AC code structures are already present. Let me verify the tests exist.
+[94m[Grep][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/pkg/aimon/common[0m pattern: [96mTestTimeWindow_ContainsNs|TestRequestState_PhaseWindows|TestLookupActiveRequestForPID|TestPIDIndex_CleanedUp[0m
+All four required tests exist. Let me verify the AC checklist against the code:
+[94m[TodoWrite][0m
+All acceptance criteria are already implemented. Let me verify by checking the PRD for remoteValidation flag and then run the remote-gate AC.
+[94m[Grep][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/tasks/prd-vllm-monitor-stability-and-correlation.json[0m pattern: [96mremoteValidation[0m
+[94m[Grep][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/tasks/prd-vllm-monitor-stability-and-correlation.json[0m pattern: [96m"remoteValidation"[0m
+[94m[Grep][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/tasks/prd-vllm-monitor-stability-and-correlation.json[0m pattern: [96mremoteValidation[0m
+[94m[Grep][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/tasks/prd-vllm-monitor-stability-and-correlation.json[0m pattern: [96mqualityGates|remote.?[Vv]alid[0m
+The AC specifies: `./scripts/remote-gate.sh 'go test ./pkg/aimon/common/ -run TestTimeWindow -v' passes`. Let me run this.
+[94m[Bash][0m Run remote-gate AC for US-301 TestTimeWindow $ ./scripts/remote-gate.sh 'go test ./pkg/aimon/common/ -run TestTimeWindow -v'
+Remote-gate AC passed. Let me also run the full US-301 test suite to make sure everything works.
+[94m[Bash][0m Run all US-301 tests on remote $ ./scripts/remote-gate.sh 'go test ./pkg/aimon/common/ -run "TestTimeWindow|TestRequestState_PhaseWin...
+All 5 tests pass. Now let me document the learnings.
+[94m[TodoWrite][0m
+[94m[Edit][0m [95m/Users/gongseoghwan/go/src/loxilb-ebpf-agent/.ralph-tui/progress.md[0m edit: "- The dual-layer event type constants pattern: loc..." → "- The dual-layer event type constants pattern: loc..."
+[94m[TodoWrite][0m
+All acceptance criteria for US-301 are verified:
+
+**AC Verification Summary:**
+- **TimeWindow struct** with `StartNs`, `EndNs`, `ContainsNs()` — lines 27-36
+- **CUDAPhaseStats struct** — lines 39-46
+- **NetworkStats struct** — lines 49-56
+- **RequestState extended** with PrefillWindow, DecodeWindows, CUDA, Network, currentPhase — lines 74-78
+- **handlePrefillStart** sets `currentPhase="prefill"` and `PrefillWindow.StartNs` — lines 289-290
+- **handlePrefillEnd** sets `currentPhase=""` and `PrefillWindow.EndNs` — lines 302-303
+- **handleDecodeStart** sets `currentPhase="decode"` and appends TimeWindow — lines 317-318
+- **handleDecodeEnd** closes last decode window with bounds-check — lines 331-335
+- **pidIndex** `map[uint32]map[string]*RequestState` — line 106, initialized line 140, maintained in handleRequestArrive/Complete/CleanupStale/evictOldest
+- **LookupActiveRequestForPID** — lines 437-466, uses RLock, O(1) PID lookup, no full scan
+- **All 4 required unit tests** exist and pass
+- **Remote-gate AC** `./scripts/remote-gate.sh 'go test ./pkg/aimon/common/ -run TestTimeWindow -v'` — PASS
+
+<promise>COMPLETE</promise>
