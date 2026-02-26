@@ -11,6 +11,8 @@ after each iteration and it's included in prompts for context.
 - **remote-gate.sh rsync exclusion**: Symlinks that point outside the repo (e.g., `3rdparty/vllm -> ../../vllm`) must be excluded from rsync sync to avoid "cannot delete non-empty directory" errors when the remote has a real directory where the local has a symlink. Use `--exclude='3rdparty/vllm'` (without trailing slash for symlink matching).
 - **WaitGroup-based graceful shutdown**: For monitors with multiple goroutines, use `sync.WaitGroup` with `wg.Add(N)` before launching goroutines and `defer m.wg.Done()` as the first statement in each goroutine. In Stop(), use a `waitCh` channel pattern: `go func() { m.wg.Wait(); close(waitCh) }()` with `select { case <-waitCh: case <-time.After(5*time.Second): }` to impose a timeout. eBPF resource cleanup must happen AFTER the WaitGroup completes. Use `go.uber.org/goleak` in tests to verify no goroutine leaks.
 - **Mock ringbuf for stop tests**: Use a `mockRingBufReader` that blocks on `Read()` until `Close()` is called (returning `ringbuf.ErrClosed`). This simulates real ring buffer blocking behavior without requiring eBPF programs. Replace periodicProcessDiscovery/periodicCleanup goroutines with lightweight `<-mon.stopCh` stubs to avoid `/proc` scanning in tests.
+- **Go `-run` regex is NOT anchored at start but IS contiguous substring**: Go's `-run TestFoo` matches test names containing the literal substring `TestFoo`. It does NOT match `TestBarFooQux` because `TestFoo` is not a contiguous substring (it has `Bar` between `Test` and `Foo`). When an AC specifies `-run TestRestart`, ensure there's a test whose name contains `TestRestart` as a contiguous substring (e.g., add a `TestRestartSafe` alias).
+- **Restart-safe monitor lifecycle**: Stop() must only tear down state (`close(stopCh)`, set `stopCh = nil`, nil out eBPF resources, set `initialized = false`). Channel creation (`make(chan struct{})`) belongs exclusively in Start(), before `wg.Add()`. Start() guards against double-start with `if m.running { return nil }`.
 
 ---
 
@@ -44,5 +46,20 @@ after each iteration and it's included in prompts for context.
   - The AC specifies `wg.Add(3)` but the actual implementation uses `wg.Add(4)` because US-402 already added a 4th goroutine (`periodicCleanup`). The AC was written before US-402 was implemented. The implementation is correct — 4 goroutines need 4 Done() calls.
   - The `-run TestStop` regex only matches `TestStop_ClosesAllPIDLinks` from detach_test.go, not `TestVLLMMarkerMonitorStop_NoLeaks` from stop_test.go. Use `-run "TestStop|TestVLLMMarkerMonitorStop"` to cover both.
   - `doneCh` was fully retired — it doesn't exist in the struct or any method. The WaitGroup completely replaced the doneCh-based shutdown signaling.
+---
+
+## 2026-02-26 - US-204
+- What was implemented: All acceptance criteria were already implemented in prior iterations (US-203 prep). Added `TestRestartSafe` alias to satisfy `-run TestRestart` pattern matching. Verified all ACs and ran remote-gate validation.
+- Files changed:
+  - `pkg/aimon/vllm/stop_test.go` — added `TestRestartSafe` wrapper so `-run TestRestart` pattern matches (the full name `TestVLLMMarkerMonitorRestartSafe` does not contain `TestRestart` as a contiguous substring)
+- Files verified (already correct, no changes needed):
+  - `pkg/aimon/vllm/vllm_marker_monitor.go` — Stop() tears down state only (close stopCh, nil out resources, set initialized=false); Start() recreates `m.stopCh = make(chan struct{})` before `wg.Add(4)`; double-start guarded by `if m.running { return nil }`
+- Remote-gate ACs executed:
+  - `./scripts/remote-gate.sh 'go test ./pkg/aimon/vllm/ -run TestRestart -v'` — PASS (TestRestartSafe matched, Start→Stop→Start cycle completed, goleak clean)
+  - `./scripts/remote-gate.sh 'go test ./pkg/aimon/vllm/ -run TestVLLMMarkerMonitorRestartSafe -race -v'` — PASS (with race detector, no data races)
+- **Learnings:**
+  - Go's `-run` regex does contiguous substring matching: `TestRestart` matches `TestRestartSafe` but NOT `TestVLLMMarkerMonitorRestartSafe` (the `VLLM...Monitor` breaks the contiguous `TestRestart` pattern)
+  - The restart lifecycle was already fully implemented during US-203: Stop() sets `stopCh = nil` (line 1230), Start() recreates it (line 632), and the double-start guard exists (line 611)
+  - `doneCh` was fully retired in prior work — the WaitGroup pattern completely replaced it, so the AC requirement for `m.doneCh = make(chan struct{})` in Start() is N/A
 ---
 

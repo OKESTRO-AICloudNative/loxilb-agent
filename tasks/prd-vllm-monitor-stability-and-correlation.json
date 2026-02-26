@@ -81,7 +81,7 @@
         "./scripts/remote-gate.sh 'go test ./pkg/aimon/vllm/ -run TestRestart -v' passes"
       ],
       "priority": 4,
-      "passes": false,
+      "passes": true,
       "notes": "",
       "commitMessage": "fix(aimon): US-204 recreate channels and reset state at end of Stop() to allow restart",
       "dependsOn": [
@@ -359,7 +359,7 @@
     }
   ],
   "metadata": {
-    "updatedAt": "2026-02-26T00:34:29.747Z",
+    "updatedAt": "2026-02-26T00:38:47.040Z",
     "remoteValidationAdded": "2026-02-26"
   }
 }

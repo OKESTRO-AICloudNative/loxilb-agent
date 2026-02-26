@@ -118,6 +118,13 @@ func TestVLLMMarkerMonitorStop_Idempotent(t *testing.T) {
 	}
 }
 
+// TestRestartSafe is an alias so that -run TestRestart matches the restart
+// safety test (the full name TestVLLMMarkerMonitorRestartSafe does not contain
+// the contiguous substring "TestRestart").
+func TestRestartSafe(t *testing.T) {
+	TestVLLMMarkerMonitorRestartSafe(t)
+}
+
 // TestVLLMMarkerMonitorRestartSafe verifies that Stop() followed by Start()
 // succeeds without panicking on a closed channel. This is the core US-204 test.
 func TestVLLMMarkerMonitorRestartSafe(t *testing.T) {
