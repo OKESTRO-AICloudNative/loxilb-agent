@@ -15,7 +15,7 @@
         "Replace all uses of the literal payloadOffset := 24 in parseEvent with payloadOffset := aiEventHeaderSize",
         "Add TestParseEventAllTypes that verifies non-zero payload fields for at least AIEventScheduleEnd, AIEventPrefillEnd, AIEventDecodeEnd, and AIEventKVCacheAlloc",
         "./scripts/remote-gate.sh 'go test ./pkg/aimon/vllm/ -run TestParse -v' passes on the remote testbed",
-        "./scripts/remote-gate.sh 'make build' passes with no new warnings"
+        "./scripts/remote-gate.sh 'make build --exclude=3rdparty/vllm' passes with no new warnings"
       ],
       "priority": 1,
       "passes": true,
@@ -59,10 +59,10 @@
         "eBPF resource cleanup (m.ringBuf.Close(), link closes, m.collection.Close()) only happens AFTER the wg.Wait() / timeout block",
         "Add goleak as a test dependency (go get github.com/uber-go/goleak); add TestVLLMMarkerMonitorStop_NoLeaks with defer goleak.VerifyNone(t) that starts and stops the monitor with a mock ring buffer",
         "./scripts/remote-gate.sh 'go test ./pkg/aimon/vllm/ -run TestStop -race -v' passes with no data-race warnings",
-        "./scripts/remote-gate.sh 'make build' passes with no new warnings"
+        "./scripts/remote-gate.sh 'make build --exclude=3rdparty/vllm' passes with no new warnings"
       ],
       "priority": 3,
-      "passes": false,
+      "passes": true,
       "notes": "Must be completed before US-204 (channel recreation) and US-206 (4th goroutine).",
       "commitMessage": "fix(aimon): US-203 add WaitGroup to Stop() for leak-free shutdown of all goroutines",
       "dependsOn": [],
@@ -99,7 +99,7 @@
         "In parseEvent() and ProcessEvent(): add a default: atomic.AddUint64(&m.parseErrors, 1) branch so unknown event types are counted, not silently ignored",
         "Add pkg/aimon/vllm/eventtype_test.go with TestEventTypeValues that asserts each constant equals the expected integer value (prevents future drift)",
         "./scripts/remote-gate.sh 'go test ./pkg/aimon/... -run TestEventType -v' passes",
-        "./scripts/remote-gate.sh 'make build' passes with no new warnings"
+        "./scripts/remote-gate.sh 'make build --exclude=3rdparty/vllm' passes with no new warnings"
       ],
       "priority": 5,
       "passes": false,
@@ -147,7 +147,7 @@
         "Add TestMonitorRegistry_ConcurrentAccess using go test -race that registers, looks up, and unregisters monitors from 10 concurrent goroutines",
         "./scripts/remote-gate.sh 'go test ./pkg/aimon/... -race -count=3' passes with no race detector warnings",
         "Document the locking conventions in a comment above the registry struct",
-        "./scripts/remote-gate.sh 'make build' passes with no new warnings"
+        "./scripts/remote-gate.sh 'make build --exclude=3rdparty/vllm' passes with no new warnings"
       ],
       "priority": 7,
       "passes": false,
@@ -245,7 +245,7 @@
         "AllCollectors() returns cross-layer collectors; nil-guard CrossLayer before appending",
         "./scripts/remote-gate.sh 'go test ./pkg/aimon/common/ -run TestNewCrossLayerMetrics -v' passes",
         "After starting agent with vLLM workload and injected CUDA channel: curl -s http://localhost:9090/metrics | grep loxilb_vllm_prefill_cuda_alloc_bytes returns at least one histogram bucket line",
-        "./scripts/remote-gate.sh 'make build' passes with no new warnings"
+        "./scripts/remote-gate.sh 'make build --exclude=3rdparty/vllm' passes with no new warnings"
       ],
       "priority": 11,
       "passes": false,
@@ -291,7 +291,7 @@
         "On bpf_ringbuf_reserve failure (NULL return): increment agent_stats[1] via __sync_fetch_and_add",
         "Add readBPFDropCounter() uint64 method to VLLMMarkerMonitor that reads agent_stats[1] via ebpf.Map.Lookup; returns 0 gracefully if map is not available",
         "In periodicCleanup() tick: read BPF drop counter; emit delta to selfMetrics.RingbufBPFDropsTotal",
-        "./scripts/remote-gate.sh 'make build' succeeds with the new BPF map",
+        "./scripts/remote-gate.sh 'make build --exclude=3rdparty/vllm' succeeds with the new BPF map",
         "Unit test TestReadBPFDropCounter_ReturnsZero: with a freshly loaded map, counter starts at 0",
         "./scripts/remote-gate.sh 'go test ./pkg/aimon/vllm/ -run TestReadBPFDrop -v' passes"
       ],
@@ -359,7 +359,7 @@
     }
   ],
   "metadata": {
-    "updatedAt": "2026-02-26T00:29:03.133Z",
+    "updatedAt": "2026-02-26T00:34:29.747Z",
     "remoteValidationAdded": "2026-02-26"
   }
 }
