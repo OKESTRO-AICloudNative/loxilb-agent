@@ -79,3 +79,19 @@ after each iteration and it's included in prompts for context.
   - Both parseEvent and ProcessEvent already count unknown event types via `atomic.AddUint64(&m.parseErrors, 1)` in their default branches — no silent fallthrough.
 ---
 
+## 2026-02-26 - US-206
+- What was implemented: All acceptance criteria were already implemented in prior iterations. Verified correctness, tests, and benchmark, then ran remote-gate validation.
+- Files verified (already correct, no changes needed):
+  - `pkg/aimon/common/event_correlator.go` — EventCorrelator with `arrivalQueue *list.List` (FIFO), `lastEvictedCount uint64`; RequestState with `queueElem *list.Element`; `handleRequestArrive` pushes to back of arrivalQueue; `handleRequestComplete` removes from arrivalQueue before deleting from map; `evictOldest` pops Front() with lazy deletion; `CleanupStale` removes stale entries from queue+map; `GetStatistics` returns 5 values (total, completed, preempted, timedOut, evicted)
+  - `pkg/aimon/vllm/vllm_marker_monitor.go` — `cleanupInterval time.Duration` field in struct (default 60s), `CleanupInterval` in VLLMMarkerMonitorConfig, `periodicCleanup(ctx)` goroutine calling `correlator.CleanupStale()` every `cleanupInterval`, wired as 4th goroutine with `wg.Add(4)` in Start()
+  - `pkg/aimon/common/event_correlator_test.go` — `TestCleanupStale_RemovesOldRequests` (10 backdated requests, all removed), `TestEvictOldest_NoLeakOnCompletion` (complete + evict, queue empty), `TestEvictOldest_FIFOOrder`, `TestEvictOldest_LazyDeletion`, `TestGetStatistics_ReturnsEvictedCount`, `BenchmarkEvictOldest` (10,000 requests, 315.3 ns/op on remote)
+- Remote-gate ACs executed:
+  - `./scripts/remote-gate.sh 'go test ./pkg/aimon/... -run TestCleanup -v'` — PASS (TestCleanupStale_RemovesOldRequests passed)
+  - `./scripts/remote-gate.sh 'go test -bench=BenchmarkEvict ./pkg/aimon/common/ -benchtime=1000x -v'` — PASS (315.3 ns/op, well under 1ms requirement)
+- **Learnings:**
+  - The FIFO eviction pattern uses `container/list.List` with `PushBack`/`Front`/`Remove` for O(1) operations. The key insight is storing the `*list.Element` pointer in `RequestState.queueElem` so completion can do O(1) removal without searching the queue.
+  - Lazy deletion in `evictOldest` handles the race between completion and eviction: if a request was already completed (removed from the map), its queue element was already removed by `handleRequestComplete`, so it won't appear in the queue. The loop simply pops the front until it finds a live request.
+  - The `periodicCleanup` goroutine serves triple duty: (1) correlator stale cleanup, (2) BPF drop counter delta tracking (US-402), (3) agent self-health metric updates (US-403). It was already wired as the 4th goroutine in `wg.Add(4)`.
+  - The benchmark shows 315.3 ns/op for FIFO eviction — ~3,000x faster than the 1ms requirement. This confirms O(1) complexity regardless of the number of active requests.
+---
+
