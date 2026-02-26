@@ -83,10 +83,31 @@ The loxilb eBPF agent provides **four-layer comprehensive observability** for AI
 ```bash
 # Ubuntu/Debian
 sudo apt-get install -y clang llvm libbpf-dev linux-headers-$(uname -r) \
-  bpftool gcc make golang-go
+  gcc make clang llvm libelf-dev gcc-multilib libpcap-dev vim net-tools \ 
+  linux-tools-$(uname -r) elfutils dwarves git libbsd-dev bridge-utils wget unzip \
+  build-essential bison flex iproute2 curl
+
+# AWS Ubuntu/Debian 
+sudo apt-get install -y clang llvm libbpf-dev linux-headers-$(uname -r) \
+  gcc make clang llvm libelf-dev gcc-multilib libpcap-dev vim net-tools \ 
+  linux-tools-aws elfutils dwarves git libbsd-dev bridge-utils wget unzip \
+  build-essential bison flex iproute2 curl
 
 # RHEL/CentOS
-sudo yum install -y clang llvm libbpf-devel kernel-devel bpftool gcc make golang
+sudo yum install -y clang llvm libbpf-devel kernel-devel bpftool gcc make 
+
+# Go 1.24
+wget https://go.dev/dl/go1.24.0.linux-amd64.tar.gz && sudo tar -xzf go1.24.0.linux-amd64.tar.gz --directory /usr/local/
+export PATH="${PATH}:/usr/local/go/bin"
+
+# CUDA 12.X . The vLLM requires minimum CUDA 12.x
+wget https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2204/x86_64/cuda-keyring_1.1-1_all.deb
+sudo dpkg -i cuda-keyring_1.1-1_all.deb
+sudo apt update
+sudo apt install cuda-toolkit-12-6
+# (OPTIONAL) sudo apt install cuda-12-6
+export PATH=/usr/local/cuda-12.6/bin:$PATH
+export LD_LIBRARY_PATH=/usr/local/cuda-12.6/lib64:$LD_LIBRARY_PATH
 ```
 
 **Optional:**
@@ -97,8 +118,11 @@ sudo yum install -y clang llvm libbpf-devel kernel-devel bpftool gcc make golang
 
 ```bash
 # Clone repository
-git clone https://github.com/netlox-dev/loxilb-agent.git
-cd loxilb-agent
+git clone https://github.com/netlox-dev/loxilb-ebpf-agent.git
+cd loxilb-ebpf-agent
+
+# Install dependency files
+make deps
 
 # Build eBPF programs and Go agent
 make clean && make generate-ebpf

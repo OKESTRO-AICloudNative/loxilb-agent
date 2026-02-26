@@ -69,6 +69,41 @@ For stories that add Prometheus metrics, also verify:
 curl -s http://localhost:9090/metrics | grep loxilb_agent_monitor_
 ```
 
+## Remote Validation Gate (remoteValidation: true)
+
+> **This PRD requires remote execution.** The JSON field `qualityGates.remoteValidation`
+> is set to `true`. This section defines binding enforcement rules for the agent.
+
+**Every acceptance criterion that contains `./scripts/remote-gate.sh ...` MUST be
+executed as an actual shell command.** This is not optional and cannot be skipped.
+
+### Rules
+
+1. **Execute, don't describe.** If an AC says
+   `./scripts/remote-gate.sh 'go test ./pkg/aimon/vllm/ -run TestParse -v'`,
+   you MUST run that exact command via Bash and wait for its output.
+
+2. **No local substitutes.** `GOOS=linux go test -c`, `go vet`, and similar
+   local checks do **not** satisfy a `remote-gate.sh` AC. They may be run
+   *in addition to* the remote gate, but never *instead of* it.
+
+3. **Fix and re-run on failure.** If a remote-gate command fails, fix the
+   implementation and re-run until it returns exit code 0.
+
+4. **Mandatory final check.** Before signalling `<promise>COMPLETE</promise>`,
+   confirm that every `./scripts/remote-gate.sh` AC in the current story has
+   been run and returned exit code 0.
+
+### Required Commands (apply to every story in this PRD)
+
+```bash
+./scripts/remote-gate.sh 'make build'      # full build must pass on remote
+./scripts/remote-gate.sh 'go test ./...'   # all tests must pass on remote
+```
+
+Per-story remote-gate ACs are listed in each story's Acceptance Criteria section
+and must be run in addition to the two commands above.
+
 ---
 
 ## User Stories

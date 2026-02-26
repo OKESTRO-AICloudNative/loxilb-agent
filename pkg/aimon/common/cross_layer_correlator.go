@@ -25,7 +25,6 @@ import (
 	"time"
 
 	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/commonmon"
-	"github.com/prometheus/client_golang/prometheus"
 )
 
 // CUDAEventType mirrors gpumon.CUDATraceEventType values needed for
@@ -48,48 +47,6 @@ type CUDACrossLayerEvent struct {
 	EventType   CUDAEventType
 	PID         uint32
 	MemorySize  uint64 // from MemoryEventData.Size; valid for malloc events
-}
-
-// CrossLayerMetrics holds Prometheus metrics for cross-layer correlation results.
-type CrossLayerMetrics struct {
-	CUDAMemoryPerRequest   *prometheus.HistogramVec
-	CUDAKernelsPerRequest  *prometheus.HistogramVec
-	NetworkBytesPerRequest *prometheus.HistogramVec
-}
-
-// NewCrossLayerMetrics creates a new CrossLayerMetrics with default histogram buckets.
-func NewCrossLayerMetrics(namespace string) *CrossLayerMetrics {
-	labels := []string{"instance", "device_id", "phase"}
-
-	return &CrossLayerMetrics{
-		CUDAMemoryPerRequest: prometheus.NewHistogramVec(
-			prometheus.HistogramOpts{
-				Namespace: namespace,
-				Name:      "cross_layer_cuda_memory_bytes",
-				Help:      "CUDA memory allocated per request by phase",
-				Buckets:   prometheus.ExponentialBuckets(1024, 4, 12), // 1KB to ~16GB
-			},
-			labels,
-		),
-		CUDAKernelsPerRequest: prometheus.NewHistogramVec(
-			prometheus.HistogramOpts{
-				Namespace: namespace,
-				Name:      "cross_layer_cuda_kernels_total",
-				Help:      "CUDA kernel launches per request by phase",
-				Buckets:   prometheus.ExponentialBuckets(1, 2, 15), // 1 to ~16K
-			},
-			labels,
-		),
-		NetworkBytesPerRequest: prometheus.NewHistogramVec(
-			prometheus.HistogramOpts{
-				Namespace: namespace,
-				Name:      "cross_layer_network_bytes",
-				Help:      "Network bytes per request by direction",
-				Buckets:   prometheus.ExponentialBuckets(64, 4, 12), // 64B to ~256MB
-			},
-			[]string{"instance", "device_id", "direction"},
-		),
-	}
 }
 
 // CrossLayerCorrelator is a standalone orchestrator that correlates CUDA and
@@ -281,37 +238,25 @@ func (c *CrossLayerCorrelator) emitCrossLayerMetrics(state *RequestState) {
 	instance := ""
 	deviceID := ""
 
-	if c.metrics.CUDAMemoryPerRequest != nil {
-		if state.CUDA.PrefillMemAllocBytes > 0 {
-			c.metrics.CUDAMemoryPerRequest.WithLabelValues(instance, deviceID, "prefill").
-				Observe(float64(state.CUDA.PrefillMemAllocBytes))
-		}
-		if state.CUDA.DecodeMemAllocBytes > 0 {
-			c.metrics.CUDAMemoryPerRequest.WithLabelValues(instance, deviceID, "decode").
-				Observe(float64(state.CUDA.DecodeMemAllocBytes))
-		}
+	if c.metrics.PrefillCUDAAllocBytes != nil && state.CUDA.PrefillMemAllocBytes > 0 {
+		c.metrics.PrefillCUDAAllocBytes.WithLabelValues(instance, deviceID).
+			Observe(float64(state.CUDA.PrefillMemAllocBytes))
 	}
-
-	if c.metrics.CUDAKernelsPerRequest != nil {
-		if state.CUDA.PrefillKernelCount > 0 {
-			c.metrics.CUDAKernelsPerRequest.WithLabelValues(instance, deviceID, "prefill").
-				Observe(float64(state.CUDA.PrefillKernelCount))
-		}
-		if state.CUDA.DecodeKernelCount > 0 {
-			c.metrics.CUDAKernelsPerRequest.WithLabelValues(instance, deviceID, "decode").
-				Observe(float64(state.CUDA.DecodeKernelCount))
-		}
+	if c.metrics.DecodeCUDAAllocBytes != nil && state.CUDA.DecodeMemAllocBytes > 0 {
+		c.metrics.DecodeCUDAAllocBytes.WithLabelValues(instance, deviceID).
+			Observe(float64(state.CUDA.DecodeMemAllocBytes))
 	}
-
-	if c.metrics.NetworkBytesPerRequest != nil {
-		if state.Network.BytesReceived > 0 {
-			c.metrics.NetworkBytesPerRequest.WithLabelValues(instance, deviceID, "received").
-				Observe(float64(state.Network.BytesReceived))
-		}
-		if state.Network.BytesSent > 0 {
-			c.metrics.NetworkBytesPerRequest.WithLabelValues(instance, deviceID, "sent").
-				Observe(float64(state.Network.BytesSent))
-		}
+	if c.metrics.PrefillCUDAKernels != nil && state.CUDA.PrefillKernelCount > 0 {
+		c.metrics.PrefillCUDAKernels.WithLabelValues(instance, deviceID).
+			Observe(float64(state.CUDA.PrefillKernelCount))
+	}
+	if c.metrics.RequestNetBytesReceived != nil && state.Network.BytesReceived > 0 {
+		c.metrics.RequestNetBytesReceived.WithLabelValues(instance, deviceID).
+			Observe(float64(state.Network.BytesReceived))
+	}
+	if c.metrics.RequestNetBytesSent != nil && state.Network.BytesSent > 0 {
+		c.metrics.RequestNetBytesSent.WithLabelValues(instance, deviceID).
+			Observe(float64(state.Network.BytesSent))
 	}
 }
 

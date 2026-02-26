@@ -39,7 +39,7 @@
         "./scripts/remote-gate.sh 'go test ./pkg/aimon/vllm/ -run TestDetach -v' passes"
       ],
       "priority": 2,
-      "passes": true,
+      "passes": false,
       "notes": "Depends on US-207 so that the registry is safe when AttachProbes/DetachProbes are called concurrently.",
       "commitMessage": "fix(aimon): US-202 track uprobe links per-PID to prevent cross-PID detach interference",
       "dependsOn": [
@@ -62,7 +62,7 @@
         "./scripts/remote-gate.sh 'make build' passes with no new warnings"
       ],
       "priority": 3,
-      "passes": true,
+      "passes": false,
       "notes": "Must be completed before US-204 (channel recreation) and US-206 (4th goroutine).",
       "commitMessage": "fix(aimon): US-203 add WaitGroup to Stop() for leak-free shutdown of all goroutines",
       "dependsOn": [],
@@ -81,7 +81,7 @@
         "./scripts/remote-gate.sh 'go test ./pkg/aimon/vllm/ -run TestRestart -v' passes"
       ],
       "priority": 4,
-      "passes": true,
+      "passes": false,
       "notes": "",
       "commitMessage": "fix(aimon): US-204 recreate channels and reset state at end of Stop() to allow restart",
       "dependsOn": [
@@ -102,7 +102,7 @@
         "./scripts/remote-gate.sh 'make build' passes with no new warnings"
       ],
       "priority": 5,
-      "passes": true,
+      "passes": false,
       "notes": "Standalone — no dependencies. Should be done early as it unblocks switch statement completeness in other stories.",
       "commitMessage": "fix(aimon): US-205 add missing EventType constants and default parse-error counter branch",
       "dependsOn": [],
@@ -128,7 +128,7 @@
         "./scripts/remote-gate.sh 'go test ./pkg/aimon/... -run TestCleanup -v' passes"
       ],
       "priority": 6,
-      "passes": true,
+      "passes": false,
       "notes": "Depends on US-203 because periodicCleanup is the 4th goroutine that must be tracked by the WaitGroup.",
       "commitMessage": "fix(aimon): US-206 add periodic cleanup goroutine and container/list FIFO eviction to EventCorrelator",
       "dependsOn": [
@@ -150,7 +150,7 @@
         "./scripts/remote-gate.sh 'make build' passes with no new warnings"
       ],
       "priority": 7,
-      "passes": true,
+      "passes": false,
       "notes": "Standalone — no dependencies. Required before US-202 for safe concurrent attach/detach.",
       "commitMessage": "fix(aimon): US-207 add sync.RWMutex to MonitorRegistry and fix concurrent map access",
       "dependsOn": [],
@@ -175,7 +175,7 @@
         "./scripts/remote-gate.sh 'go test ./pkg/aimon/common/ -run TestTimeWindow -v' passes"
       ],
       "priority": 8,
-      "passes": true,
+      "passes": false,
       "notes": "Foundation for US-302, US-303, US-304. Depends on US-206 being done so RequestState eviction accounting is stable.",
       "commitMessage": "feat(aimon): US-301 add TimeWindow, CUDAPhaseStats, NetworkStats and phase tracking to RequestState",
       "dependsOn": [
@@ -203,7 +203,7 @@
         "./scripts/remote-gate.sh 'go test ./pkg/aimon/common/ -run TestAttribute -v' passes"
       ],
       "priority": 9,
-      "passes": true,
+      "passes": false,
       "notes": "CrossLayerCorrelator is the subscriber/orchestrator. VLLMMarkerMonitor is the publisher. No cross-layer types (gpumon, commonmon) enter the vllm package.",
       "commitMessage": "feat(aimon): US-302 add CrossLayerCorrelator as standalone orchestrator goroutine",
       "dependsOn": [
@@ -226,7 +226,7 @@
         "./scripts/remote-gate.sh 'go test ./pkg/aimon/vllm/ -run TestVLLMMarkerMonitor_EventCh -v' passes"
       ],
       "priority": 10,
-      "passes": true,
+      "passes": false,
       "notes": "VLLMMarkerMonitor is the publisher only. CrossLayerCorrelator is the subscriber. No cross-layer channel injection into processEvents().",
       "commitMessage": "feat(aimon): US-303 expose EventCh() from VLLMMarkerMonitor for CrossLayerCorrelator subscription",
       "dependsOn": [
@@ -248,7 +248,7 @@
         "./scripts/remote-gate.sh 'make build' passes with no new warnings"
       ],
       "priority": 11,
-      "passes": true,
+      "passes": false,
       "notes": "",
       "commitMessage": "feat(aimon): US-304 add CrossLayerMetrics histograms (CUDA alloc + network bytes) to metrics_registry",
       "dependsOn": [
@@ -273,7 +273,7 @@
         "./scripts/remote-gate.sh 'go test ./pkg/aimon/vllm/ -run TestReadEvents -v' passes"
       ],
       "priority": 12,
-      "passes": true,
+      "passes": false,
       "notes": "Requires loadEBPFProgramsLocked refactor to avoid double-locking m.mu during reconnect path.",
       "commitMessage": "fix(aimon): US-401 add ring buffer error classification, backoff, and automatic reconnect",
       "dependsOn": [
@@ -296,7 +296,7 @@
         "./scripts/remote-gate.sh 'go test ./pkg/aimon/vllm/ -run TestReadBPFDrop -v' passes"
       ],
       "priority": 13,
-      "passes": true,
+      "passes": false,
       "notes": "Depends on US-401 infrastructure (periodicCleanup is wired by US-206; BPF map read uses selfMetrics from US-403).",
       "commitMessage": "feat(aimon): US-402 add agent_stats BPF drop counter map and readBPFDropCounter() method",
       "dependsOn": [
@@ -322,7 +322,7 @@
         "After starting agent: curl -s http://localhost:9090/metrics | grep loxilb_agent_monitor_events_received_total returns a metric line"
       ],
       "priority": 14,
-      "passes": true,
+      "passes": false,
       "notes": "",
       "commitMessage": "feat(aimon): US-403 add AgentSelfMetrics (10 counters/gauges) for vLLM monitor operational health",
       "dependsOn": [
@@ -349,7 +349,7 @@
         "Alert thresholds noted as Grafana annotations (not wired alerts): drop rate > 10/min = warning; any BPF-side drop = critical; last event age > 60s during expected traffic = critical"
       ],
       "priority": 15,
-      "passes": true,
+      "passes": false,
       "notes": "Last story — depends on US-403 metrics being defined. Dashboard is manually verified, not automated.",
       "commitMessage": "feat(monitoring): US-404 add agent-health Grafana dashboard JSON for vLLM monitor self-health",
       "dependsOn": [
@@ -359,6 +359,7 @@
     }
   ],
   "metadata": {
-    "updatedAt": "2026-02-25T22:52:36.911Z"
+    "updatedAt": "2026-02-26T00:29:03.133Z",
+    "remoteValidationAdded": "2026-02-26"
   }
 }
