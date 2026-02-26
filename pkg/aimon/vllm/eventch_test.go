@@ -117,6 +117,10 @@ func TestVLLMMarkerMonitor_EventChAllTypes(t *testing.T) {
 			EventType: et,
 			PID:       100,
 		}
+		// PrefillEnd and DecodeEnd early-return if DurationNs == 0.
+		if et == common.EventPrefillEnd || et == common.EventDecodeEnd {
+			event.DurationNs = 1000000 // 1ms
+		}
 		mon.ProcessEvent(ctx, event)
 	}
 
