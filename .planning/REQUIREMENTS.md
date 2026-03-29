@@ -16,10 +16,10 @@
 
 ### Critical Bug Fixes
 
-- [ ] **BUG-01**: Hardcoded CPU count (collectors.go:98) replaced with runtime.NumCPU()
+- [ ] **BUG-01**: Hardcoded CPU count (collectors.go:98) replaced with `ebpf.PossibleCPU()` from cilium/ebpf (NOT `runtime.NumCPU()` — eBPF per-CPU maps use kernel possible CPUs, which differs from logical CPUs in containers)
 - [ ] **BUG-02**: Silent JSON decode errors in gRPC handlers (grpc.go:307,328) logged and counted as Prometheus metrics
 - [ ] **BUG-03**: Network detection (main.go:222) uses interface enumeration as primary, DNS dial as fallback
-- [ ] **BUG-04**: Missing stubs created for vllm_marker_monitor_wrapper.go and common_probe_monitor_wrapper.go
+- [ ] **BUG-04**: Missing `!linux` stubs created for vllm_marker_monitor_wrapper.go and common_probe_monitor_wrapper.go with identical exported function/method signatures (VLLMMarkerMonitor needs Start/Stop/Close/GetMetrics stubs; CommonProbeMonitor needs Start/Stop/Close/GetMetrics/GetStats/UpdatePIDFilter stubs); fix broken build tag in common_probe_monitor_wrapper.go line 1 (`// go:build linux` has invalid space); new stubs must use `//go:build !linux` only (no legacy `// +build`)
 - [ ] **BUG-05**: Double-lock risk in collectors.go processRTTUpdate fixed
 - [ ] **BUG-06**: Logging unified -- all log.Printf calls replaced with consistent logger
 
@@ -34,7 +34,7 @@
 
 ### Dependency Modernization
 
-- [ ] **DEP-01**: NVML CGO bridge (86 inline C wrapper functions) replaced with NVIDIA/go-nvml -- runtime dlopen, no build-time libnvidia-ml-dev dependency
+- [ ] **DEP-01**: NVML CGO bridge (86 inline C wrapper functions) replaced with NVIDIA/go-nvml -- runtime dlopen, no build-time libnvidia-ml-dev dependency (NOTE: go-nvml still uses CGO internally for dlopen; `nvml.Init()` returns error at runtime when lib absent, which may make NVML stub files partially redundant — coordinate with STUB-01 in Phase 4)
 - [ ] **DEP-02**: logrus replaced with stdlib log/slog -- structured JSON logging, zero external dependency
 - [ ] **DEP-03**: Goroutine lifecycle managed via errgroup -- replaces time.Sleep(2s) shutdown with coordinated drain and timeout
 - [ ] **DEP-04**: Dockerfile updated to reflect removed bpftime dependencies and new go-nvml approach
@@ -44,7 +44,7 @@
 - [ ] **CONF-01**: All hardcoded library paths (CUDA search paths, libvllm_markers.so, eBPF .o paths) moved to configuration with intelligent discovery fallback
 - [ ] **CONF-02**: All hardcoded constants (health score threshold 0.4, shared memory sizes, consumer lag thresholds) made configurable with validated defaults
 - [ ] **CONF-03**: K8s service endpoints (loxilb.kube-system.svc.cluster.local:50051) configurable via config file and environment variables
-- [ ] **CONF-04**: Configuration validation expanded -- port format, URL format, duration bounds, file path existence checks, MCP transport enum
+- [ ] **CONF-04**: Configuration validation expanded -- port format, URL format, duration bounds, file path existence checks, MCP transport enum, library path traversal validation (prevent `../` and absolute path escapes in CUDA/vLLM marker library paths)
 - [ ] **CONF-05**: Startup banner logs all effective configuration values (redacting secrets) for operator verification
 
 ### Production Hardening
@@ -71,6 +71,7 @@
 
 ### Test Suite
 
+- [ ] **TEST-00**: Pre-refactoring golden fixtures captured — gRPC API responses, Prometheus metric names, and JSON wire format recorded as test fixtures BEFORE any cleanup begins (per PITFALLS.md Pitfall 6)
 - [ ] **TEST-01**: Fresh unit tests for bpf_reader.go -- per-CPU array alignment, hash map iteration, buffer bounds
 - [ ] **TEST-02**: Fresh unit tests for connection_tracker.go -- FIFO eviction ordering, EMA convergence, throughput edge cases
 - [ ] **TEST-03**: Fresh unit tests for events.go -- event parsing with fuzz testing for malformed data
@@ -82,8 +83,9 @@
 
 ### Kubernetes Integration
 
-- [ ] **K8S-01**: Auto-detect vLLM pods — watch K8s API for pods with GPU resource requests and vLLM labels/annotations on the same node, auto-attach monitoring
-- [ ] **K8S-02**: Marker library injection — InitContainer that copies libvllm_markers.so into vLLM pods via shared volume mount
+- [ ] **K8S-00**: Fleet controller architecture design doc — covers: binary entry point, gRPC schema between controller and DaemonSet agents, data store selection (in-memory vs etcd vs CRD), node failure handling, and resource requirements. Must exist before K8S-04/05/06 planning begins.
+- [ ] **K8S-01**: vLLM pod awareness — agent reads pod labels/annotations from K8s API on its node to enrich metrics with pod context (NOTE: full auto-discovery deferred per FEATURES.md anti-feature decision; initial implementation uses explicit config with K8s label enrichment, not automatic workload detection)
+- [ ] **K8S-02**: Marker library injection reference — provide reference InitContainer spec + shared volume mount configuration for operators to add to vLLM deployments (NOTE: automatic injection requires a Mutating Admission Webhook — design doc required before implementation; manual operator-added InitContainer is the v1 approach)
 - [ ] **K8S-03**: Pod label propagation — all metrics include pod name, namespace, service, and tenant labels for multi-tenant attribution
 - [ ] **K8S-04**: Fleet controller Deployment — aggregates DaemonSet agent data across nodes, provides fleet-wide GPU capacity and routing API to loxilb
 - [ ] **K8S-05**: Controller-to-DaemonSet communication — gRPC or HTTP channel for config distribution and health aggregation
@@ -93,7 +95,7 @@
 
 - [ ] **PKG-01**: Static binary with embedded eBPF programs — single self-contained binary for bare-metal deployment
 - [ ] **PKG-02**: Docker image for bare-metal — container image runnable with `docker run --gpus all --privileged` for non-K8s GPU nodes
-- [ ] **PKG-03**: Multi-arch container images — amd64 + arm64 images pushed to container registry (ghcr.io)
+- [ ] **PKG-03**: Multi-arch container images — amd64 initially; arm64 as follow-on (NOTE: ARM64 + CGO NVML cross-compilation is complex — NVIDIA driver layout differs on Jetson/Grace Hopper; scope amd64-only for initial release)
 - [ ] **PKG-04**: Helm chart for DaemonSet — templated chart with values.yaml covering all agent config options, GPU tolerations, RBAC
 - [ ] **PKG-05**: Helm chart for fleet controller — separate chart or sub-chart for the controller Deployment
 - [ ] **PKG-06**: Install script for bare-metal — detects platform, downloads correct binary, installs systemd service unit + default config
@@ -193,32 +195,34 @@
 | TEST-06 | Phase 9: Test Suite | Pending |
 | TEST-07 | Phase 9: Test Suite | Pending |
 | TEST-08 | Phase 9: Test Suite | Pending |
-| K8S-01 | Phase 10: Kubernetes Integration | Pending |
-| K8S-02 | Phase 10: Kubernetes Integration | Pending |
-| K8S-03 | Phase 10: Kubernetes Integration | Pending |
-| K8S-04 | Phase 10: Kubernetes Integration | Pending |
-| K8S-05 | Phase 10: Kubernetes Integration | Pending |
-| K8S-06 | Phase 10: Kubernetes Integration | Pending |
-| PKG-01 | Phase 11: Packaging & Distribution | Pending |
-| PKG-02 | Phase 11: Packaging & Distribution | Pending |
-| PKG-03 | Phase 11: Packaging & Distribution | Pending |
-| PKG-04 | Phase 11: Packaging & Distribution | Pending |
-| PKG-05 | Phase 11: Packaging & Distribution | Pending |
-| PKG-06 | Phase 11: Packaging & Distribution | Pending |
-| PKG-07 | Phase 11: Packaging & Distribution | Pending |
-| CICD-01 | Phase 12: CI/CD Infrastructure | Pending |
-| CICD-02 | Phase 12: CI/CD Infrastructure | Pending |
-| CICD-03 | Phase 12: CI/CD Infrastructure | Pending |
-| CICD-04 | Phase 12: CI/CD Infrastructure | Pending |
-| CICD-05 | Phase 12: CI/CD Infrastructure | Pending |
-| CICD-06 | Phase 12: CI/CD Infrastructure | Pending |
-| CICD-07 | Phase 12: CI/CD Infrastructure | Pending |
+| TEST-00 | Phase 1: Dead Code Removal (pre-work) | Pending |
+| K8S-00 | Phase 8: Kubernetes Integration (pre-work) | Pending |
+| K8S-01 | Phase 8: Kubernetes Integration | Pending |
+| K8S-02 | Phase 8: Kubernetes Integration | Pending |
+| K8S-03 | Phase 8: Kubernetes Integration | Pending |
+| K8S-04 | Phase 8: Kubernetes Integration | Pending |
+| K8S-05 | Phase 8: Kubernetes Integration | Pending |
+| K8S-06 | Phase 8: Kubernetes Integration | Pending |
+| PKG-01 | Phase 10: Packaging & Distribution | Pending |
+| PKG-02 | Phase 10: Packaging & Distribution | Pending |
+| PKG-03 | Phase 10: Packaging & Distribution | Pending |
+| PKG-04 | Phase 10: Packaging & Distribution | Pending |
+| PKG-05 | Phase 10: Packaging & Distribution | Pending |
+| PKG-06 | Phase 10: Packaging & Distribution | Pending |
+| PKG-07 | Phase 10: Packaging & Distribution | Pending |
+| CICD-01 | Phase 11: CI/CD Infrastructure | Pending |
+| CICD-02 | Phase 11: CI/CD Infrastructure | Pending |
+| CICD-03 | Phase 11: CI/CD Infrastructure | Pending |
+| CICD-04 | Phase 11: CI/CD Infrastructure | Pending |
+| CICD-05 | Phase 11: CI/CD Infrastructure | Pending |
+| CICD-06 | Phase 11: CI/CD Infrastructure | Pending |
+| CICD-07 | Phase 11: CI/CD Infrastructure | Pending |
 
 **Coverage:**
-- v1 requirements: 62 total
-- Mapped to phases: 62
+- v1 requirements: 64 total (TEST-00, K8S-00 added as pre-work)
+- Mapped to phases: 64
 - Unmapped: 0
 
 ---
 *Requirements defined: 2026-03-29*
-*Last updated: 2026-03-29 after adding K8s integration and packaging phases (12-phase structure)*
+*Last updated: 2026-03-30 — peer review fixes: BUG-01 corrected (ebpf.PossibleCPU), BUG-04 clarified, K8S-01/02 scoped down, CONF-04 security added, DEP-01/PKG-03 annotated, TEST-00 added, traceability phase numbers fixed (was 12-phase, now matches 11-phase roadmap)*

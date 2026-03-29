@@ -12,7 +12,7 @@ See: .planning/PROJECT.md (updated 2026-03-29)
 Phase: 1 of 11 (Dead Code Removal)
 Plan: 0 of TBD in current phase
 Status: Ready to plan
-Last activity: 2026-03-29 -- Roadmap expanded to 11 phases covering 62 requirements (added K8s Integration, Packaging & Distribution)
+Last activity: 2026-03-30 -- Peer review R2 fixes applied: 64 requirements (TEST-00, K8S-00 added), Phase 7 two-tier scope, BUG-04 signature completeness
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -40,25 +40,42 @@ Progress: [░░░░░░░░░░] 0%
 Decisions are logged in PROJECT.md Key Decisions table.
 Recent decisions affecting current work:
 
-- [Roadmap]: 11-phase structure derived from 62 requirements -- dead code first, plugin architecture after hardening, K8s integration, packaging, then CI/CD last
+- [Roadmap]: 11-phase structure derived from 64 requirements -- dead code first, plugin architecture after hardening, K8s integration, packaging, then CI/CD last
 - [Roadmap]: BUILD + STUB merged into Phase 4; K8s Integration (Phase 8) after Plugin Architecture; Packaging (Phase 10) after Tests
 - [Research]: Use ebpf.PossibleCPU() not runtime.NumCPU() for per-CPU map sizing (BUG-01)
 - [Research]: bpftime removal requires full grep audit before any file deletion (36+ tentacles in core files)
+- [Review 2026-03-30]: K8S-01 scoped down from full auto-discovery to K8s label enrichment (resolves FEATURES.md anti-feature contradiction)
+- [Review 2026-03-30]: K8S-02 v1 approach is reference InitContainer spec (not auto-injection); Mutating Webhook deferred to v2
+- [Review 2026-03-30]: TEST-00 added as Phase 1 pre-work — capture gRPC golden fixtures before any code deletion
+- [Review 2026-03-30]: PKG-03 scoped to amd64-only initially; ARM64 is follow-on due to CGO NVML cross-compilation complexity
+- [Review 2026-03-30]: Phase 7 split into Tier A (interfaces+registration) and Tier B (NVIDIA refactor, conditional on Phases 1-6 stability)
+- [Review 2026-03-30]: K8S-00 added — fleet controller architecture design doc required before K8S-04/05/06 planning
+- [Review 2026-03-30]: BUG-04 stubs must have identical method signatures, not just exist; new stubs use `//go:build` only
 
 ### Pending Todos
 
-None yet.
+- [ ] Capture gRPC API golden fixtures (TEST-00) before Phase 1 code deletion begins
+- [ ] Verify bpf2go per-program CO-RE compatibility before Phase 3 migration
+- [ ] Assess whether dual correlator (EventCorrelator + CrossLayerCorrelator) is necessary or can be simplified
+- [ ] Review mcp-go v0.43.2 → v0.46.0 API diff for breaking changes before DEP bump
+- [ ] Fleet controller architecture design doc (K8S-00) must be completed before K8S-04/05/06 planning
 
 ### Blockers/Concerns
 
-- Phase 1 critical path: bpftime has 36+ references in gpuebpf_linux.go beyond the 3 dedicated files -- incomplete removal causes silent runtime failures
+- Phase 1 critical path: bpftime has 36+ references in gpuebpf_linux.go beyond the 3 dedicated files -- incomplete removal causes silent runtime failures. Makefile `deps` target (lines 204-236) also references LLVM-17/Boost as bpftime deps.
+- Phase 1 pre-work: TEST-00 golden fixtures MUST be captured before any code deletion (PITFALLS.md Pitfall 6)
+- Phase 2 build tag bug: common_probe_monitor_wrapper.go line 1 has `// go:build linux` (invalid space) — silently ignored by Go compiler
 - Phase 3 research needed: bpf2go migration for vLLM monitor and common probe eBPF programs needs per-program CO-RE compatibility verification
-- Phase 7 sequencing: Plugin architecture is NEW functionality on a cleanup milestone -- must follow after all hardening is complete
-- Phase 8 complexity: Fleet controller is a new binary/service -- needs careful architecture (gRPC between controller and agents)
+- Phase 3→4 interaction: go-nvml (DEP-01) still uses CGO internally; NVML stub pattern may become partially redundant — coordinate with STUB-01
+- Phase 7 two-tier scope: Tier A (PLUG-01/02/03/04 — interfaces, registration, graceful degradation) is cleanup-compatible. Tier B (PLUG-05/06 — refactor NVIDIA into plugin) is architectural redesign that proceeds ONLY if Phases 1-6 completed cleanly. If earlier phases had significant rework, Tier B defers to future milestone.
+- Phase 8 K8S-01: Scoped down from full auto-discovery to K8s label enrichment (FEATURES.md anti-feature resolution)
+- Phase 8 K8S-02: Auto-injection requires Mutating Admission Webhook — v1 provides reference spec, webhook is v2
+- Phase 8 K8S-04/05/06: Fleet controller is a new binary/service -- needs architecture design doc before planning (gRPC schema, data store, failure handling)
+- Phase 10 PKG-03: ARM64 multi-arch with CGO NVML is complex — scoped to amd64-only initially
 - Phase 10 scope: Helm chart + install script + release automation is significant infrastructure work
 
 ## Session Continuity
 
-Last session: 2026-03-29
-Stopped at: Roadmap created, ready to plan Phase 1
+Last session: 2026-03-30
+Stopped at: Peer review complete, ready to discuss Phase 1
 Resume file: None

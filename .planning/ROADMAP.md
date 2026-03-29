@@ -29,13 +29,14 @@ Decimal phases appear between their surrounding integers in numeric order.
 ### Phase 1: Dead Code Removal
 **Goal**: The codebase has exactly one code path for GPU monitoring (kernel uprobe) with zero bpftime artifacts remaining
 **Depends on**: Nothing (first phase)
-**Requirements**: DEAD-01, DEAD-02, DEAD-03, DEAD-04, DEAD-05, DEAD-06
+**Requirements**: DEAD-01, DEAD-02, DEAD-03, DEAD-04, DEAD-05, DEAD-06, TEST-00 (pre-work)
 **Success Criteria** (what must be TRUE):
-  1. `grep -rn "bpftime\|SharedMemory\|shared_memory\|bpftime-shm\|hybrid\|ENABLE_GPU_DEVICE"` returns zero hits across the entire codebase
+  1. `grep -rn "bpftime\|SharedMemory\|shared_memory\|bpftime-shm\|hybrid\|ENABLE_GPU_DEVICE"` returns zero hits across the entire codebase (including Makefile, docs, manifests)
   2. `make build` succeeds on Linux without any bpftime/Boost/LLVM-17 dependencies installed
   3. `GOOS=darwin go build ./...` succeeds (stub files compile without referencing removed types)
   4. No duplicate type definitions exist for NVMLConfig, SimpleHealthScoreConfig, or VLLMMarkerMonitorConfig
-  5. Makefile line count is reduced by at least 30% from bpftime conditional logic removal
+  5. `grep -n "bpftime\|BPFTIME\|ENABLE_GPU_DEVICE\|LLVM_CONFIG\|BPFTIME_DIR" Makefile` returns zero hits
+  6. gRPC API golden fixtures captured before any code deletion (TEST-00 pre-work)
 **Plans**: TBD
 
 ### Phase 2: Critical Bug Fixes
@@ -46,7 +47,7 @@ Decimal phases appear between their surrounding integers in numeric order.
   1. Per-CPU map aggregation uses the kernel's possible CPU count (not hardcoded 8), verified by running on a system with != 8 CPUs
   2. gRPC JSON decode errors appear in logs and increment a Prometheus error counter (no silent swallowing)
   3. Agent detects its own IP address on an air-gapped system with no DNS connectivity
-  4. All platform-specific files have matching stub counterparts (vllm_marker_monitor_wrapper, common_probe_monitor_wrapper)
+  4. All platform-specific wrapper files have `!linux` stubs with identical exported function/method signatures — verified by `GOOS=darwin go vet ./...` with zero errors (new stubs must use `//go:build !linux` only, no legacy `// +build` syntax)
   5. Logging output uses a single consistent logger -- no raw log.Printf calls remain
 **Plans**: TBD
 
@@ -97,25 +98,26 @@ Decimal phases appear between their surrounding integers in numeric order.
 **Plans**: TBD
 
 ### Phase 7: Plugin Architecture
-**Goal**: New hardware types (NPU, IPU) can be added as self-contained packages without modifying core agent code
+**Goal**: Define extensible driver/probe interfaces and registration system; refactor NVIDIA code as first plugin only if Phases 1-6 are stable
 **Depends on**: Phase 6
 **Requirements**: PLUG-01, PLUG-02, PLUG-03, PLUG-04, PLUG-05, PLUG-06
+**Scope decision**: Phase 7 has two tiers. Tier A (PLUG-01 through PLUG-04) defines interfaces + registration + graceful degradation — this is cleanup-compatible work. Tier B (PLUG-05, PLUG-06) refactors all NVIDIA code into a plugin structure — this is architectural redesign that touches every call site. Tier B proceeds ONLY if Phases 1-6 completed cleanly without major scope deviation. If Phases 1-6 had significant rework, Tier B defers to a future milestone.
 **Success Criteria** (what must be TRUE):
   1. `DeviceDriver` and `ProbeProvider` interfaces are defined with clear contracts and documented lifecycle expectations
-  2. Existing NVIDIA NVML + eBPF code is packaged as a plugin implementing both interfaces -- no NVIDIA-specific code in core
+  2. Plugin registration system works — `Register()` call + health checking + graceful degradation when plugin fails
   3. A new hardware driver can be added by creating a single new package and calling `Register()` -- zero changes to existing files
-  4. When a plugin fails to initialize or crashes at runtime, the agent continues operating with remaining healthy plugins
+  4. (Tier B, conditional) Existing NVIDIA NVML + eBPF code is packaged as a plugin implementing both interfaces -- no NVIDIA-specific code in core
 **Plans**: TBD
 
 ### Phase 8: Kubernetes Integration
-**Goal**: The agent auto-discovers vLLM workloads on K8s GPU nodes, injects marker libraries, propagates pod labels, and a fleet controller aggregates data across nodes
+**Goal**: The agent enriches metrics with K8s pod context, provides reference marker injection specs, and a fleet controller aggregates data across nodes
 **Depends on**: Phase 7
-**Requirements**: K8S-01, K8S-02, K8S-03, K8S-04, K8S-05, K8S-06
+**Requirements**: K8S-00, K8S-01, K8S-02, K8S-03, K8S-04, K8S-05, K8S-06
 **Success Criteria** (what must be TRUE):
-  1. DaemonSet agent auto-detects vLLM pods on its node via K8s API watch (label/annotation filtering)
-  2. InitContainer injects libvllm_markers.so into vLLM pods via shared volume mount — uprobes attach automatically
+  1. DaemonSet agent reads pod labels/annotations from K8s API on its node to enrich metrics with pod context (explicit config with K8s enrichment, not full auto-discovery)
+  2. Reference InitContainer spec + shared volume configuration documented for operators to add marker injection to vLLM deployments (automatic injection via Mutating Webhook is v2 scope — requires separate design doc)
   3. All Prometheus metrics include pod_name, namespace, and service labels for multi-tenant attribution
-  4. Fleet controller Deployment aggregates GPU capacity from all DaemonSet agents and exposes fleet-wide API
+  4. Fleet controller Deployment aggregates GPU capacity from all DaemonSet agents and exposes fleet-wide API (NOTE: requires architecture design doc — new binary with gRPC schema, data store, failure handling)
   5. Controller distributes configuration updates to DaemonSet agents via gRPC/HTTP channel
 **Plans**: TBD
 
