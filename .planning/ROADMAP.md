@@ -19,8 +19,10 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [ ] **Phase 5: Dynamic Configuration** - Move all hardcoded paths and constants to validated configuration
 - [ ] **Phase 6: Production Hardening** - Add health endpoints, graceful shutdown, self-metrics, and error handling
 - [ ] **Phase 7: Plugin Architecture** - Define driver/probe interfaces and refactor NVIDIA as first plugin
-- [ ] **Phase 8: Test Suite** - Fresh unit and integration tests aligned with cleaned architecture
-- [ ] **Phase 9: CI/CD Infrastructure** - Automated lint, build, test, coverage, and security scanning pipeline
+- [ ] **Phase 8: Kubernetes Integration** - Auto-detect vLLM pods, marker injection, pod labels, fleet controller
+- [ ] **Phase 9: Test Suite** - Fresh unit and integration tests aligned with cleaned architecture
+- [ ] **Phase 10: Packaging & Distribution** - Static binary, Docker images, Helm charts, install script
+- [ ] **Phase 11: CI/CD Infrastructure** - Automated lint, build, test, release pipeline with GitHub Actions
 
 ## Phase Details
 
@@ -105,9 +107,21 @@ Decimal phases appear between their surrounding integers in numeric order.
   4. When a plugin fails to initialize or crashes at runtime, the agent continues operating with remaining healthy plugins
 **Plans**: TBD
 
-### Phase 8: Test Suite
-**Goal**: The cleaned architecture has comprehensive automated tests that catch regressions before they reach production
+### Phase 8: Kubernetes Integration
+**Goal**: The agent auto-discovers vLLM workloads on K8s GPU nodes, injects marker libraries, propagates pod labels, and a fleet controller aggregates data across nodes
 **Depends on**: Phase 7
+**Requirements**: K8S-01, K8S-02, K8S-03, K8S-04, K8S-05, K8S-06
+**Success Criteria** (what must be TRUE):
+  1. DaemonSet agent auto-detects vLLM pods on its node via K8s API watch (label/annotation filtering)
+  2. InitContainer injects libvllm_markers.so into vLLM pods via shared volume mount — uprobes attach automatically
+  3. All Prometheus metrics include pod_name, namespace, and service labels for multi-tenant attribution
+  4. Fleet controller Deployment aggregates GPU capacity from all DaemonSet agents and exposes fleet-wide API
+  5. Controller distributes configuration updates to DaemonSet agents via gRPC/HTTP channel
+**Plans**: TBD
+
+### Phase 9: Test Suite
+**Goal**: The cleaned architecture has comprehensive automated tests that catch regressions before they reach production
+**Depends on**: Phase 8
 **Requirements**: TEST-01, TEST-02, TEST-03, TEST-04, TEST-05, TEST-06, TEST-07, TEST-08
 **Success Criteria** (what must be TRUE):
   1. `go test -race ./...` passes with zero data races detected across all packages
@@ -117,22 +131,35 @@ Decimal phases appear between their surrounding integers in numeric order.
   5. Test coverage exceeds 60% on core packages (correlator, collector, export, plugin)
 **Plans**: TBD
 
-### Phase 9: CI/CD Infrastructure
+### Phase 10: Packaging & Distribution
+**Goal**: The agent is distributable as static binary, Docker image, and Helm charts for both bare-metal and K8s environments
+**Depends on**: Phase 9
+**Requirements**: PKG-01, PKG-02, PKG-03, PKG-04, PKG-05, PKG-06, PKG-07
+**Success Criteria** (what must be TRUE):
+  1. Single static binary with embedded eBPF programs runs on bare-metal GPU nodes without additional dependencies
+  2. Docker image works with `docker run --gpus all --privileged` on bare-metal and inside K8s
+  3. Helm chart installs DaemonSet with `helm install gpu-agent ./charts/agent` and all config exposed via values.yaml
+  4. Fleet controller installs with `helm install gpu-controller ./charts/controller`
+  5. Install script detects platform, downloads binary, installs systemd service + default config
+  6. `make release` builds all artifacts (binary, images, charts) with version tagging
+**Plans**: TBD
+
+### Phase 11: CI/CD Infrastructure
 **Goal**: Every push and PR is automatically validated by a pipeline that catches build, lint, test, and security issues
-**Depends on**: Phase 8
+**Depends on**: Phase 10
 **Requirements**: CICD-01, CICD-02, CICD-03, CICD-04, CICD-05, CICD-06, CICD-07
 **Success Criteria** (what must be TRUE):
   1. `make ci` runs the full pipeline (lint, build, test, integration test, coverage) and exits nonzero on any failure
   2. `make lint` runs golangci-lint with project-specific configuration that matches the team's style
   3. `make test-coverage` enforces a minimum coverage threshold and fails the build if not met
   4. `make security` runs govulncheck and reports known vulnerabilities in dependencies
-  5. GitHub Actions workflow runs on push/PR and blocks merge on failure
+  5. GitHub Actions workflow runs on push/PR/tag — builds, tests, and creates releases on tag
 **Plans**: TBD
 
 ## Progress
 
 **Execution Order:**
-Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8 -> 9
+Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8 -> 9 -> 10 -> 11
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
@@ -143,5 +170,7 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8 -> 9
 | 5. Dynamic Configuration | 0/TBD | Not started | - |
 | 6. Production Hardening | 0/TBD | Not started | - |
 | 7. Plugin Architecture | 0/TBD | Not started | - |
-| 8. Test Suite | 0/TBD | Not started | - |
-| 9. CI/CD Infrastructure | 0/TBD | Not started | - |
+| 8. Kubernetes Integration | 0/TBD | Not started | - |
+| 9. Test Suite | 0/TBD | Not started | - |
+| 10. Packaging & Distribution | 0/TBD | Not started | - |
+| 11. CI/CD Infrastructure | 0/TBD | Not started | - |

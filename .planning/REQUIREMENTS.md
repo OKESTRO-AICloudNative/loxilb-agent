@@ -80,6 +80,25 @@
 - [ ] **TEST-07**: Race detector enabled in all test targets (`go test -race ./...`)
 - [ ] **TEST-08**: Tests for config validation -- invalid ports, malformed URLs, missing required fields
 
+### Kubernetes Integration
+
+- [ ] **K8S-01**: Auto-detect vLLM pods — watch K8s API for pods with GPU resource requests and vLLM labels/annotations on the same node, auto-attach monitoring
+- [ ] **K8S-02**: Marker library injection — InitContainer that copies libvllm_markers.so into vLLM pods via shared volume mount
+- [ ] **K8S-03**: Pod label propagation — all metrics include pod name, namespace, service, and tenant labels for multi-tenant attribution
+- [ ] **K8S-04**: Fleet controller Deployment — aggregates DaemonSet agent data across nodes, provides fleet-wide GPU capacity and routing API to loxilb
+- [ ] **K8S-05**: Controller-to-DaemonSet communication — gRPC or HTTP channel for config distribution and health aggregation
+- [ ] **K8S-06**: Helm chart for controller — separate chart values for controller Deployment (replicas, resources, loxilb endpoint)
+
+### Packaging & Distribution
+
+- [ ] **PKG-01**: Static binary with embedded eBPF programs — single self-contained binary for bare-metal deployment
+- [ ] **PKG-02**: Docker image for bare-metal — container image runnable with `docker run --gpus all --privileged` for non-K8s GPU nodes
+- [ ] **PKG-03**: Multi-arch container images — amd64 + arm64 images pushed to container registry (ghcr.io)
+- [ ] **PKG-04**: Helm chart for DaemonSet — templated chart with values.yaml covering all agent config options, GPU tolerations, RBAC
+- [ ] **PKG-05**: Helm chart for fleet controller — separate chart or sub-chart for the controller Deployment
+- [ ] **PKG-06**: Install script for bare-metal — detects platform, downloads correct binary, installs systemd service unit + default config
+- [ ] **PKG-07**: Release automation — `make release` builds all artifacts (binary, images, charts) with version tagging
+
 ### CI/CD Test Infrastructure
 
 - [ ] **CICD-01**: `make test` runs full unit test suite with race detector
@@ -88,7 +107,7 @@
 - [ ] **CICD-04**: `make test-integration` runs integration tests (gRPC contract, plugin lifecycle)
 - [ ] **CICD-05**: `make ci` orchestrates full pipeline: lint -> build -> test -> test-integration -> coverage report
 - [ ] **CICD-06**: Security scanning target -- `make security` runs govulncheck for known vulnerability detection
-- [ ] **CICD-07**: GitHub Actions workflow -- build, test, lint pipeline on push/PR (final phase, designed after local CI works)
+- [ ] **CICD-07**: GitHub Actions workflow -- build, test, lint, release pipeline on push/PR/tag
 
 ## v2 Requirements
 
@@ -166,27 +185,40 @@
 | PLUG-04 | Phase 7: Plugin Architecture | Pending |
 | PLUG-05 | Phase 7: Plugin Architecture | Pending |
 | PLUG-06 | Phase 7: Plugin Architecture | Pending |
-| TEST-01 | Phase 8: Test Suite | Pending |
-| TEST-02 | Phase 8: Test Suite | Pending |
-| TEST-03 | Phase 8: Test Suite | Pending |
-| TEST-04 | Phase 8: Test Suite | Pending |
-| TEST-05 | Phase 8: Test Suite | Pending |
-| TEST-06 | Phase 8: Test Suite | Pending |
-| TEST-07 | Phase 8: Test Suite | Pending |
-| TEST-08 | Phase 8: Test Suite | Pending |
-| CICD-01 | Phase 9: CI/CD Infrastructure | Pending |
-| CICD-02 | Phase 9: CI/CD Infrastructure | Pending |
-| CICD-03 | Phase 9: CI/CD Infrastructure | Pending |
-| CICD-04 | Phase 9: CI/CD Infrastructure | Pending |
-| CICD-05 | Phase 9: CI/CD Infrastructure | Pending |
-| CICD-06 | Phase 9: CI/CD Infrastructure | Pending |
-| CICD-07 | Phase 9: CI/CD Infrastructure | Pending |
+| TEST-01 | Phase 9: Test Suite | Pending |
+| TEST-02 | Phase 9: Test Suite | Pending |
+| TEST-03 | Phase 9: Test Suite | Pending |
+| TEST-04 | Phase 9: Test Suite | Pending |
+| TEST-05 | Phase 9: Test Suite | Pending |
+| TEST-06 | Phase 9: Test Suite | Pending |
+| TEST-07 | Phase 9: Test Suite | Pending |
+| TEST-08 | Phase 9: Test Suite | Pending |
+| K8S-01 | Phase 10: Kubernetes Integration | Pending |
+| K8S-02 | Phase 10: Kubernetes Integration | Pending |
+| K8S-03 | Phase 10: Kubernetes Integration | Pending |
+| K8S-04 | Phase 10: Kubernetes Integration | Pending |
+| K8S-05 | Phase 10: Kubernetes Integration | Pending |
+| K8S-06 | Phase 10: Kubernetes Integration | Pending |
+| PKG-01 | Phase 11: Packaging & Distribution | Pending |
+| PKG-02 | Phase 11: Packaging & Distribution | Pending |
+| PKG-03 | Phase 11: Packaging & Distribution | Pending |
+| PKG-04 | Phase 11: Packaging & Distribution | Pending |
+| PKG-05 | Phase 11: Packaging & Distribution | Pending |
+| PKG-06 | Phase 11: Packaging & Distribution | Pending |
+| PKG-07 | Phase 11: Packaging & Distribution | Pending |
+| CICD-01 | Phase 12: CI/CD Infrastructure | Pending |
+| CICD-02 | Phase 12: CI/CD Infrastructure | Pending |
+| CICD-03 | Phase 12: CI/CD Infrastructure | Pending |
+| CICD-04 | Phase 12: CI/CD Infrastructure | Pending |
+| CICD-05 | Phase 12: CI/CD Infrastructure | Pending |
+| CICD-06 | Phase 12: CI/CD Infrastructure | Pending |
+| CICD-07 | Phase 12: CI/CD Infrastructure | Pending |
 
 **Coverage:**
-- v1 requirements: 49 total
-- Mapped to phases: 49
+- v1 requirements: 62 total
+- Mapped to phases: 62
 - Unmapped: 0
 
 ---
 *Requirements defined: 2026-03-29*
-*Last updated: 2026-03-29 after roadmap creation (9-phase structure)*
+*Last updated: 2026-03-29 after adding K8s integration and packaging phases (12-phase structure)*

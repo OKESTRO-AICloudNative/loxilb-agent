@@ -9,10 +9,10 @@ See: .planning/PROJECT.md (updated 2026-03-29)
 
 ## Current Position
 
-Phase: 1 of 9 (Dead Code Removal)
+Phase: 1 of 11 (Dead Code Removal)
 Plan: 0 of TBD in current phase
 Status: Ready to plan
-Last activity: 2026-03-29 -- Roadmap created with 9 phases covering 49 requirements
+Last activity: 2026-03-29 -- Roadmap expanded to 11 phases covering 62 requirements (added K8s Integration, Packaging & Distribution)
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -40,8 +40,8 @@ Progress: [░░░░░░░░░░] 0%
 Decisions are logged in PROJECT.md Key Decisions table.
 Recent decisions affecting current work:
 
-- [Roadmap]: 9-phase structure derived from 49 requirements -- dead code first, plugin architecture after hardening, tests last
-- [Roadmap]: BUILD + STUB merged into Phase 4 (both concern build correctness), TEST and CICD kept separate (15 reqs too large for one phase)
+- [Roadmap]: 11-phase structure derived from 62 requirements -- dead code first, plugin architecture after hardening, K8s integration, packaging, then CI/CD last
+- [Roadmap]: BUILD + STUB merged into Phase 4; K8s Integration (Phase 8) after Plugin Architecture; Packaging (Phase 10) after Tests
 - [Research]: Use ebpf.PossibleCPU() not runtime.NumCPU() for per-CPU map sizing (BUG-01)
 - [Research]: bpftime removal requires full grep audit before any file deletion (36+ tentacles in core files)
 
@@ -54,6 +54,8 @@ None yet.
 - Phase 1 critical path: bpftime has 36+ references in gpuebpf_linux.go beyond the 3 dedicated files -- incomplete removal causes silent runtime failures
 - Phase 3 research needed: bpf2go migration for vLLM monitor and common probe eBPF programs needs per-program CO-RE compatibility verification
 - Phase 7 sequencing: Plugin architecture is NEW functionality on a cleanup milestone -- must follow after all hardening is complete
+- Phase 8 complexity: Fleet controller is a new binary/service -- needs careful architecture (gRPC between controller and agents)
+- Phase 10 scope: Helm chart + install script + release automation is significant infrastructure work
 
 ## Session Continuity
 
