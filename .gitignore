@@ -92,3 +92,5 @@ scripts/
 # pkg/mcp
 # docs/
 templates/
+.ralph-tui/
+.planning/

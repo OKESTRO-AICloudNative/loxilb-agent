@@ -1,14 +1,15 @@
 {
-  "id": "ea0f3d4f-d340-44de-b1a7-3b9112abe897",
-  "status": "running",
-  "startedAt": "2026-02-26T00:25:33.083Z",
-  "updatedAt": "2026-02-26T01:06:24.849Z",
+  "id": "95d6df3e-9435-411a-998e-65b00c587a4c",
+  "status": "interrupted",
+  "startedAt": "2026-02-26T01:09:04.722Z",
+  "updatedAt": "2026-02-26T01:13:37.190Z",
   "agentPlugin": "claude",
   "trackerPlugin": "json",
   "prdPath": "./tasks/prd-vllm-monitor-stability-and-correlation.json",
-  "currentIteration": 10,
-  "maxIterations": 11,
+  "currentIteration": 1,
+  "maxIterations": 30,
   "totalTasks": 0,
-  "tasksCompleted": 10,
-  "cwd": "/Users/gongseoghwan/go/src/loxilb-ebpf-agent"
+  "tasksCompleted": 0,
+  "cwd": "/Users/gongseoghwan/go/src/loxilb-ebpf-agent",
+  "endedAt": "2026-02-26T01:13:37.190Z"
 }
