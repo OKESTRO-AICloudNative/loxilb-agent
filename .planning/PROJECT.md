@@ -37,14 +37,16 @@ The agent must reliably collect GPU metrics (via eBPF + NVML), correlate them wi
 - [ ] Proper error handling (silent JSON decode failures, config validation)
 - [ ] Graceful shutdown with explicit WaitGroup coordination
 - [ ] Production-ready logging and observability
+- [ ] Plugin architecture for multi-hardware support (NPU, IPU extensibility)
+- [ ] Replace CGO NVML with go-nvml, logrus with slog, add errgroup lifecycle
+- [ ] Dynamic configuration — intelligent library path discovery, configurable constants
+- [ ] CI/CD test infrastructure — make test/lint/coverage/ci targets, GitHub Actions
 
 ### Out of Scope
 
 - Adding new monitoring probes (scheduler, memory, thermal) — defer until core is solid
-- Multi-vendor GPU support (AMD ROCm, Intel Level-Zero) — NVIDIA-only for now
-- New features or API endpoints — cleanup only
+- NPU/IPU driver implementations — plugin interfaces defined, actual drivers in v2
 - Performance optimization beyond removing dead code — measure first
-- CI/CD pipeline setup — separate concern
 
 ## Context
 
