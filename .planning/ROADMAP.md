@@ -1,0 +1,147 @@
+# Roadmap: loxilb-ebpf-agent Cleanup & Production Readiness
+
+## Overview
+
+This roadmap transforms a functional but debt-laden GPU observability agent into a production-grade system. The journey follows a strict dependency chain: remove dead code first (bpftime), fix correctness bugs, modernize the tech stack, stabilize the build system, make configuration dynamic, harden for production, introduce plugin architecture for future extensibility, then validate everything with a fresh test suite and CI pipeline. Every phase builds on the previous one -- shortcuts cause cascading problems.
+
+## Phases
+
+**Phase Numbering:**
+- Integer phases (1, 2, 3): Planned milestone work
+- Decimal phases (2.1, 2.2): Urgent insertions (marked with INSERTED)
+
+Decimal phases appear between their surrounding integers in numeric order.
+
+- [ ] **Phase 1: Dead Code Removal** - Purge all bpftime code, scripts, and Makefile logic to establish a clean baseline
+- [ ] **Phase 2: Critical Bug Fixes** - Fix correctness bugs that produce wrong metrics and wrong routing decisions
+- [ ] **Phase 3: Dependency Modernization** - Replace CGO NVML with go-nvml, logrus with slog, add errgroup for lifecycle
+- [ ] **Phase 4: Build System & Stub Consistency** - Simplify Makefile/Dockerfile and normalize platform stub patterns
+- [ ] **Phase 5: Dynamic Configuration** - Move all hardcoded paths and constants to validated configuration
+- [ ] **Phase 6: Production Hardening** - Add health endpoints, graceful shutdown, self-metrics, and error handling
+- [ ] **Phase 7: Plugin Architecture** - Define driver/probe interfaces and refactor NVIDIA as first plugin
+- [ ] **Phase 8: Test Suite** - Fresh unit and integration tests aligned with cleaned architecture
+- [ ] **Phase 9: CI/CD Infrastructure** - Automated lint, build, test, coverage, and security scanning pipeline
+
+## Phase Details
+
+### Phase 1: Dead Code Removal
+**Goal**: The codebase has exactly one code path for GPU monitoring (kernel uprobe) with zero bpftime artifacts remaining
+**Depends on**: Nothing (first phase)
+**Requirements**: DEAD-01, DEAD-02, DEAD-03, DEAD-04, DEAD-05, DEAD-06
+**Success Criteria** (what must be TRUE):
+  1. `grep -rn "bpftime\|SharedMemory\|shared_memory\|bpftime-shm\|hybrid\|ENABLE_GPU_DEVICE"` returns zero hits across the entire codebase
+  2. `make build` succeeds on Linux without any bpftime/Boost/LLVM-17 dependencies installed
+  3. `GOOS=darwin go build ./...` succeeds (stub files compile without referencing removed types)
+  4. No duplicate type definitions exist for NVMLConfig, SimpleHealthScoreConfig, or VLLMMarkerMonitorConfig
+  5. Makefile line count is reduced by at least 30% from bpftime conditional logic removal
+**Plans**: TBD
+
+### Phase 2: Critical Bug Fixes
+**Goal**: The agent produces correct metrics on any hardware configuration and handles errors visibly
+**Depends on**: Phase 1
+**Requirements**: BUG-01, BUG-02, BUG-03, BUG-04, BUG-05, BUG-06
+**Success Criteria** (what must be TRUE):
+  1. Per-CPU map aggregation uses the kernel's possible CPU count (not hardcoded 8), verified by running on a system with != 8 CPUs
+  2. gRPC JSON decode errors appear in logs and increment a Prometheus error counter (no silent swallowing)
+  3. Agent detects its own IP address on an air-gapped system with no DNS connectivity
+  4. All platform-specific files have matching stub counterparts (vllm_marker_monitor_wrapper, common_probe_monitor_wrapper)
+  5. Logging output uses a single consistent logger -- no raw log.Printf calls remain
+**Plans**: TBD
+
+### Phase 3: Dependency Modernization
+**Goal**: The agent builds without compile-time GPU headers and uses modern Go standard library patterns
+**Depends on**: Phase 2
+**Requirements**: DEP-01, DEP-02, DEP-03, DEP-04
+**Success Criteria** (what must be TRUE):
+  1. `go build` succeeds without `libnvidia-ml-dev` installed -- NVML is loaded via runtime dlopen through go-nvml
+  2. All log output uses structured key-value format via log/slog -- zero logrus imports remain in the codebase
+  3. Agent shutdown completes within a bounded timeout using errgroup -- no `time.Sleep` calls in shutdown paths
+  4. Dockerfile builds successfully with the simplified dependency set (no bpftime stage, no libnvidia-ml-dev)
+**Plans**: TBD
+
+### Phase 4: Build System & Stub Consistency
+**Goal**: Any developer can build and cross-compile the agent with a clear, minimal Makefile and consistent platform stubs
+**Depends on**: Phase 3
+**Requirements**: BUILD-01, BUILD-02, BUILD-03, BUILD-04, STUB-01, STUB-02, STUB-03
+**Success Criteria** (what must be TRUE):
+  1. `make check-deps` validates the full toolchain and fails fast with clear messages when dependencies are missing
+  2. `make build` has a single clear dependency chain documented in the Makefile header
+  3. Every `_linux.go` file has a corresponding `_stub.go` (or `_other.go`) with identical exported function signatures
+  4. All platform-specific files use `//go:build linux` / `//go:build !linux` syntax consistently -- no legacy `+build` tags
+  5. K8s manifests (DaemonSet, ConfigMap, RBAC) reflect the cleaned architecture and new config options
+**Plans**: TBD
+
+### Phase 5: Dynamic Configuration
+**Goal**: Operators can configure all runtime parameters without recompiling, with validation that catches mistakes at startup
+**Depends on**: Phase 4
+**Requirements**: CONF-01, CONF-02, CONF-03, CONF-04, CONF-05
+**Success Criteria** (what must be TRUE):
+  1. All library paths (CUDA, libvllm_markers.so, eBPF .o files) are configurable with intelligent discovery fallback
+  2. All numeric constants (health thresholds, buffer sizes, lag thresholds) are configurable with documented defaults
+  3. Agent startup fails fast with a clear error message when given an invalid port, malformed URL, or nonexistent file path
+  4. Startup banner logs all effective configuration values (with secrets redacted) so operators can verify what the agent is using
+**Plans**: TBD
+
+### Phase 6: Production Hardening
+**Goal**: The agent is operationally trustworthy -- it reports its own health, shuts down cleanly, and handles errors gracefully
+**Depends on**: Phase 5
+**Requirements**: PROD-01, PROD-02, PROD-03, PROD-04, PROD-05, PROD-06
+**Success Criteria** (what must be TRUE):
+  1. K8s liveness probe (`/healthz`) and readiness probe (`/readyz`) return correct status reflecting actual agent state
+  2. `agent_build_info`, `agent_uptime_seconds`, and `agent_errors_total{component}` metrics are scrapeable on :9090/metrics
+  3. Sending SIGTERM causes deterministic shutdown: context cancelled, all goroutines drained, eBPF resources closed, within 10 seconds
+  4. gRPC endpoints validate input parameters and return structured error responses with appropriate status codes
+  5. MCP server respects input bounds on time range queries and returns structured errors for invalid requests
+**Plans**: TBD
+
+### Phase 7: Plugin Architecture
+**Goal**: New hardware types (NPU, IPU) can be added as self-contained packages without modifying core agent code
+**Depends on**: Phase 6
+**Requirements**: PLUG-01, PLUG-02, PLUG-03, PLUG-04, PLUG-05, PLUG-06
+**Success Criteria** (what must be TRUE):
+  1. `DeviceDriver` and `ProbeProvider` interfaces are defined with clear contracts and documented lifecycle expectations
+  2. Existing NVIDIA NVML + eBPF code is packaged as a plugin implementing both interfaces -- no NVIDIA-specific code in core
+  3. A new hardware driver can be added by creating a single new package and calling `Register()` -- zero changes to existing files
+  4. When a plugin fails to initialize or crashes at runtime, the agent continues operating with remaining healthy plugins
+**Plans**: TBD
+
+### Phase 8: Test Suite
+**Goal**: The cleaned architecture has comprehensive automated tests that catch regressions before they reach production
+**Depends on**: Phase 7
+**Requirements**: TEST-01, TEST-02, TEST-03, TEST-04, TEST-05, TEST-06, TEST-07, TEST-08
+**Success Criteria** (what must be TRUE):
+  1. `go test -race ./...` passes with zero data races detected across all packages
+  2. Unit tests cover per-CPU aggregation, connection tracking, event parsing (with fuzz), and config validation
+  3. Integration tests verify the gRPC API contract matches golden fixtures captured from the pre-cleanup agent
+  4. Plugin lifecycle tests verify registration, health checking, and graceful degradation
+  5. Test coverage exceeds 60% on core packages (correlator, collector, export, plugin)
+**Plans**: TBD
+
+### Phase 9: CI/CD Infrastructure
+**Goal**: Every push and PR is automatically validated by a pipeline that catches build, lint, test, and security issues
+**Depends on**: Phase 8
+**Requirements**: CICD-01, CICD-02, CICD-03, CICD-04, CICD-05, CICD-06, CICD-07
+**Success Criteria** (what must be TRUE):
+  1. `make ci` runs the full pipeline (lint, build, test, integration test, coverage) and exits nonzero on any failure
+  2. `make lint` runs golangci-lint with project-specific configuration that matches the team's style
+  3. `make test-coverage` enforces a minimum coverage threshold and fails the build if not met
+  4. `make security` runs govulncheck and reports known vulnerabilities in dependencies
+  5. GitHub Actions workflow runs on push/PR and blocks merge on failure
+**Plans**: TBD
+
+## Progress
+
+**Execution Order:**
+Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8 -> 9
+
+| Phase | Plans Complete | Status | Completed |
+|-------|----------------|--------|-----------|
+| 1. Dead Code Removal | 0/TBD | Not started | - |
+| 2. Critical Bug Fixes | 0/TBD | Not started | - |
+| 3. Dependency Modernization | 0/TBD | Not started | - |
+| 4. Build System & Stub Consistency | 0/TBD | Not started | - |
+| 5. Dynamic Configuration | 0/TBD | Not started | - |
+| 6. Production Hardening | 0/TBD | Not started | - |
+| 7. Plugin Architecture | 0/TBD | Not started | - |
+| 8. Test Suite | 0/TBD | Not started | - |
+| 9. CI/CD Infrastructure | 0/TBD | Not started | - |
