@@ -38,14 +38,22 @@ The agent must reliably collect GPU metrics (via eBPF + NVML), correlate them wi
 - [ ] Graceful shutdown with explicit WaitGroup coordination
 - [ ] Production-ready logging and observability
 - [ ] Plugin architecture for multi-hardware support (NPU, IPU extensibility)
-- [ ] Replace CGO NVML with go-nvml, logrus with slog, add errgroup lifecycle
-- [ ] Dynamic configuration — intelligent library path discovery, configurable constants
+- [ ] Replace compile-time NVML linkage with runtime dlopen via go-nvml (still CGO internally), logrus with slog, add errgroup lifecycle
+- [ ] Dynamic configuration — intelligent library path discovery, configurable constants, SIGHUP hot-reload
+- [ ] gRPC TLS/mTLS support for the loxilb↔agent control channel (SEC-01)
+- [ ] Kubernetes workload auto-discovery via labels/annotations (promoted from v2)
+- [ ] Scheduler, memory-pressure, and thermal-pressure probes implemented as reference `ProbeProvider`s (promoted from v2)
+- [ ] CAP_BPF least-privilege DaemonSet on kernel ≥5.8 with privileged-mode fallback
+- [ ] Release hosting + supply chain: GitHub Releases, cosign signatures, SBOM
+- [ ] Supported kernel/K8s/NVIDIA-driver matrix documented and CI-validated
 - [ ] CI/CD test infrastructure — make test/lint/coverage/ci targets, GitHub Actions
 
 ### Out of Scope
 
-- Adding new monitoring probes (scheduler, memory, thermal) — defer until core is solid
 - NPU/IPU driver implementations — plugin interfaces defined, actual drivers in v2
+- AMD GPU (ROCm) driver — plugin architecture enables it, but only NVIDIA implemented in v1
+- OpenTelemetry distributed tracing — kept in v2 (OPS-02) despite strong fit; revisit after v1 ships
+- Mutating Admission Webhook for automatic marker injection — v2; reference InitContainer spec in v1
 - Performance optimization beyond removing dead code — measure first
 
 ## Context
@@ -75,4 +83,5 @@ The agent must reliably collect GPU metrics (via eBPF + NVML), correlate them wi
 | K8s + standalone deployment | Need both for different customer environments | — Pending |
 
 ---
-*Last updated: 2026-03-29 after initialization*
+*Last updated: 2026-04-20 — Step 0 review: CGO-NVML wording fixed; scheduler/memory/thermal probes moved from out-of-scope to in-scope (MON-01/02/03); workload auto-discovery added (K8S-08); SEC-01 gRPC TLS, CONF-06 SIGHUP, K8S-07 CAP_BPF, PKG-08 release hosting, SUPPORT-01 platform matrix added to Active list; OpenTelemetry and Mutating Webhook explicitly listed in Out of Scope.*
+*Previous: 2026-03-29 after initialization*

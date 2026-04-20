@@ -16,12 +16,19 @@
 
 ### Critical Bug Fixes
 
-- [ ] **BUG-01**: Hardcoded CPU count (collectors.go:98) replaced with `ebpf.PossibleCPU()` from cilium/ebpf (NOT `runtime.NumCPU()` — eBPF per-CPU maps use kernel possible CPUs, which differs from logical CPUs in containers)
+- [ ] **BUG-01**: Hardcoded CPU count (collectors.go:98) replaced with `ebpf.PossibleCPU()` from cilium/ebpf (NOT `runtime.NumCPU()` — eBPF per-CPU maps use kernel possible CPUs, which differs from logical CPUs in containers). Phase 2 plan MUST also update the existing `// TODO: Get actual CPU count from runtime.NumCPU()` comment — it documents the wrong fix and will mislead future contributors.
 - [ ] **BUG-02**: Silent JSON decode errors in gRPC handlers (grpc.go:307,328) logged and counted as Prometheus metrics
 - [ ] **BUG-03**: Network detection (main.go:222) uses interface enumeration as primary, DNS dial as fallback
-- [ ] **BUG-04**: Missing `!linux` stubs created for vllm_marker_monitor_wrapper.go and common_probe_monitor_wrapper.go with identical exported function/method signatures (VLLMMarkerMonitor needs Start/Stop/Close/GetMetrics stubs; CommonProbeMonitor needs Start/Stop/Close/GetMetrics/GetStats/UpdatePIDFilter stubs); fix broken build tag in common_probe_monitor_wrapper.go line 1 (`// go:build linux` has invalid space); new stubs must use `//go:build !linux` only (no legacy `// +build`)
+- [ ] **BUG-04**: Missing `!linux` stubs created for vllm_marker_monitor_wrapper.go and common_probe_monitor_wrapper.go with identical exported function/method signatures (VLLMMarkerMonitor needs Start/Stop/Close/GetMetrics stubs; CommonProbeMonitor needs Start/Stop/Close/GetMetrics/GetStats/UpdatePIDFilter stubs); fix broken build tag in common_probe_monitor_wrapper.go line 1 (`// go:build linux` has invalid space); new stubs must use `//go:build !linux` only (no legacy `// +build`). SCOPE: this BUG covers only the two wrapper files listed — STUB-01 in Phase 4 handles the audit+fill for any remaining Linux-only files.
 - [ ] **BUG-05**: Double-lock risk in collectors.go processRTTUpdate fixed
 - [ ] **BUG-06**: Logging unified -- all log.Printf calls replaced with consistent logger
+
+### Kernel Metrics Recovery
+
+- [ ] **METRICS-01a**: `loxilb_agent_kernel_execution_time` histogram populated via kernel eBPF uprobes (lost during bpftime removal; reimplemented on the kernel uprobe path)
+- [ ] **METRICS-01b**: `loxilb_agent_kernel_thread_exec_count` gauge tracks per-thread GPU kernel call counts from uprobe data
+- [ ] **METRICS-01c**: `loxilb_agent_kernel_thread_exit_time` gauge records per-thread exit timestamps from uprobe events
+- [ ] **METRICS-01d**: `loxilb_agent_gpu_device_monitoring_enabled` gauge reflects actual eBPF program load status (1 when loaded, 0 otherwise)
 
 ### Plugin Architecture
 
@@ -31,6 +38,9 @@
 - [ ] **PLUG-04**: Plugin discovery and lifecycle management -- health checking, graceful degradation when plugin fails
 - [ ] **PLUG-05**: GPU/NVIDIA refactored as first plugin -- existing NVML + eBPF code packaged as reference implementation
 - [ ] **PLUG-06**: Package structure supports adding new hardware type (NPU, IPU) as single new package with no core changes
+- [ ] **MON-01**: Scheduler probe implementation — kernel sched events probed via eBPF; exposed as a `ProbeProvider` reference implementation alongside the NVIDIA plugin (promoted from v2 OPS)
+- [ ] **MON-02**: Memory-pressure probe implementation — kernel memory-pressure events (PSI / MM reclaim) probed via eBPF; exposed as a `ProbeProvider` reference implementation (promoted from v2)
+- [ ] **MON-03**: Thermal-pressure probe implementation — host thermal events probed (kernel thermal zones or vendor-specific kprobes); exposed as a `ProbeProvider` reference implementation (promoted from v2). NOTE: if Phases 1-6 had significant rework, MON-01/02/03 defer to v2 under the same Tier B conditional that ROADMAP.md applies to PLUG-05/06.
 
 ### Dependency Modernization
 
@@ -38,14 +48,16 @@
 - [ ] **DEP-02**: logrus replaced with stdlib log/slog -- structured JSON logging, zero external dependency
 - [ ] **DEP-03**: Goroutine lifecycle managed via errgroup -- replaces time.Sleep(2s) shutdown with coordinated drain and timeout
 - [ ] **DEP-04**: Dockerfile updated to reflect removed bpftime dependencies and new go-nvml approach
+- [ ] **DEP-05**: Go toolchain minimum version ≥ 1.21 declared in `go.mod` (required by `log/slog` from DEP-02); documented in PROJECT.md and CONTRIBUTING notes
 
 ### Dynamic Configuration
 
 - [ ] **CONF-01**: All hardcoded library paths (CUDA search paths, libvllm_markers.so, eBPF .o paths) moved to configuration with intelligent discovery fallback
 - [ ] **CONF-02**: All hardcoded constants (health score threshold 0.4, shared memory sizes, consumer lag thresholds) made configurable with validated defaults
-- [ ] **CONF-03**: K8s service endpoints (loxilb.kube-system.svc.cluster.local:50051) configurable via config file and environment variables
+- [ ] **CONF-03**: K8s service endpoints configurable via config file and environment variables (default: `loxilb.kube-system.svc.cluster.local:50051`; operators can override both namespace and hostname)
 - [ ] **CONF-04**: Configuration validation expanded -- port format, URL format, duration bounds, file path existence checks, MCP transport enum, library path traversal validation (prevent `../` and absolute path escapes in CUDA/vLLM marker library paths)
 - [ ] **CONF-05**: Startup banner logs all effective configuration values (redacting secrets) for operator verification
+- [ ] **CONF-06**: Config hot-reload via SIGHUP — reload config file without restart; only safely-reloadable keys apply live (log level, thresholds, feature flags); unsafe keys (listen addresses, eBPF program paths) log a warning and require restart
 
 ### Production Hardening
 
@@ -55,6 +67,7 @@
 - [ ] **PROD-04**: Prometheus metrics cardinality guards -- bounded label sets prevent scrape timeout from label explosion
 - [ ] **PROD-05**: gRPC error handling improved -- structured error responses, input validation on request parameters, gRPC interceptors for observability
 - [ ] **PROD-06**: MCP server hardened -- input bounds on time range queries, rate limiting, structured error responses, explicit registry shutdown
+- [ ] **SEC-01**: gRPC TLS/mTLS support — optional TLS on `:50051` via config (cert/key/CA paths); mTLS client cert verification when `tls.require_client_cert: true`; defaults to plaintext to preserve backward compatibility; server refuses plaintext connections when TLS is enabled
 
 ### Build System Simplification
 
@@ -65,7 +78,7 @@
 
 ### Stub Pattern Consistency
 
-- [ ] **STUB-01**: All Linux-only files have corresponding non-Linux stubs with matching signatures
+- [ ] **STUB-01**: Audit all Linux-only files (after BUG-04 fixes in Phase 2) and fill any remaining non-Linux stub gaps with matching signatures. SCOPE: BUG-04 handles the two wrapper files it lists; STUB-01 is the catch-all sweep for anything else.
 - [ ] **STUB-02**: Build tags consistent -- all platform-specific files use `//go:build linux` / `//go:build !linux` syntax
 - [ ] **STUB-03**: No duplicate type definitions across linux/stub file pairs -- shared types in platform-independent files
 
@@ -90,6 +103,8 @@
 - [ ] **K8S-04**: Fleet controller Deployment — aggregates DaemonSet agent data across nodes, provides fleet-wide GPU capacity and routing API to loxilb
 - [ ] **K8S-05**: Controller-to-DaemonSet communication — gRPC or HTTP channel for config distribution and health aggregation
 - [ ] **K8S-06**: Helm chart for controller — separate chart values for controller Deployment (replicas, resources, loxilb endpoint)
+- [ ] **K8S-07**: CAP_BPF least-privilege DaemonSet — on kernel ≥5.8 the agent runs with `securityContext.capabilities.add: [BPF, PERFMON, NET_ADMIN]` instead of `privileged: true`; a fallback manifest/Helm value re-enables `privileged: true` for older kernels. Supported-kernel table documented alongside SUPPORT-01.
+- [ ] **K8S-08**: Workload auto-discovery — agent watches Pods in K8s API on its node and automatically enrolls pods carrying configured labels/annotations into GPU attribution, eliminating the need for explicit per-pod config (promoted from v2 OPS-01). Additive to K8S-01: explicit config still works; auto-discovery is opt-in via a feature flag and observes a configurable label selector.
 
 ### Packaging & Distribution
 
@@ -100,12 +115,14 @@
 - [ ] **PKG-05**: Helm chart for fleet controller — separate chart or sub-chart for the controller Deployment
 - [ ] **PKG-06**: Install script for bare-metal — detects platform, downloads correct binary, installs systemd service unit + default config
 - [ ] **PKG-07**: Release automation — `make release` builds all artifacts (binary, images, charts) with version tagging
+- [ ] **PKG-08**: Release artifact hosting and supply chain — binaries and container images published to GitHub Releases and a container registry; per-artifact SHA256 checksums; cosign keyless signatures; SBOM (CycloneDX or SPDX) generated via syft and attached to each release. PKG-06 install script consumes this hosting location.
+- [ ] **SUPPORT-01**: Supported-platform matrix documented — kernel ≥5.8 for CAP_BPF path (K8S-07), kernel ≥4.18 for `privileged: true` fallback; Kubernetes 1.24–1.30 supported; NVIDIA driver ≥515 (matches nvidia/cuda:12.2 base). Matrix lives in README and `docs/support.md`; CI validates at least one kernel from each tier.
 
 ### CI/CD Test Infrastructure
 
 - [ ] **CICD-01**: `make test` runs full unit test suite with race detector
 - [ ] **CICD-02**: `make lint` runs golangci-lint with project-specific configuration
-- [ ] **CICD-03**: `make test-coverage` reports coverage with minimum threshold enforcement
+- [ ] **CICD-03**: `make test-coverage` reports coverage and enforces ≥60% minimum on core packages (correlator, collector, export, plugin) — matches ROADMAP Phase 9 success criterion
 - [ ] **CICD-04**: `make test-integration` runs integration tests (gRPC contract, plugin lifecycle)
 - [ ] **CICD-05**: `make ci` orchestrates full pipeline: lint -> build -> test -> test-integration -> coverage report
 - [ ] **CICD-06**: Security scanning target -- `make security` runs govulncheck for known vulnerability detection
@@ -121,16 +138,16 @@
 
 ### Advanced Monitoring
 
-- **MON-01**: Scheduler probe implementation (Phase 2 stub -> real)
-- **MON-02**: Memory pressure probe implementation (Phase 4 stub -> real)
-- **MON-03**: Thermal monitoring probe implementation (Phase 5 stub -> real)
 - **MON-04**: Performance optimization based on production benchmarks
+
+*(MON-01 scheduler, MON-02 memory-pressure, MON-03 thermal promoted to v1 — see Plugin Architecture section.)*
 
 ### Operations
 
-- **OPS-01**: Auto-discovery of GPU/NPU/IPU workloads (replace explicit config)
 - **OPS-02**: Distributed tracing integration (OpenTelemetry)
 - **OPS-03**: Grafana dashboard templates
+
+*(OPS-01 workload auto-discovery promoted to v1 as K8S-08.)*
 
 ## Out of Scope
 
@@ -159,10 +176,15 @@
 | BUG-04 | Phase 2: Critical Bug Fixes | Pending |
 | BUG-05 | Phase 2: Critical Bug Fixes | Pending |
 | BUG-06 | Phase 2: Critical Bug Fixes | Pending |
+| METRICS-01a | Phase 2.1: Kernel Metrics Recovery | Pending |
+| METRICS-01b | Phase 2.1: Kernel Metrics Recovery | Pending |
+| METRICS-01c | Phase 2.1: Kernel Metrics Recovery | Pending |
+| METRICS-01d | Phase 2.1: Kernel Metrics Recovery | Pending |
 | DEP-01 | Phase 3: Dependency Modernization | Pending |
 | DEP-02 | Phase 3: Dependency Modernization | Pending |
 | DEP-03 | Phase 3: Dependency Modernization | Pending |
 | DEP-04 | Phase 3: Dependency Modernization | Pending |
+| DEP-05 | Phase 3: Dependency Modernization | Pending |
 | BUILD-01 | Phase 4: Build System & Stub Consistency | Pending |
 | BUILD-02 | Phase 4: Build System & Stub Consistency | Pending |
 | BUILD-03 | Phase 4: Build System & Stub Consistency | Pending |
@@ -175,18 +197,23 @@
 | CONF-03 | Phase 5: Dynamic Configuration | Pending |
 | CONF-04 | Phase 5: Dynamic Configuration | Pending |
 | CONF-05 | Phase 5: Dynamic Configuration | Pending |
+| CONF-06 | Phase 5: Dynamic Configuration | Pending |
 | PROD-01 | Phase 6: Production Hardening | Pending |
 | PROD-02 | Phase 6: Production Hardening | Pending |
 | PROD-03 | Phase 6: Production Hardening | Pending |
 | PROD-04 | Phase 6: Production Hardening | Pending |
 | PROD-05 | Phase 6: Production Hardening | Pending |
 | PROD-06 | Phase 6: Production Hardening | Pending |
+| SEC-01 | Phase 6: Production Hardening | Pending |
 | PLUG-01 | Phase 7: Plugin Architecture | Pending |
 | PLUG-02 | Phase 7: Plugin Architecture | Pending |
 | PLUG-03 | Phase 7: Plugin Architecture | Pending |
 | PLUG-04 | Phase 7: Plugin Architecture | Pending |
 | PLUG-05 | Phase 7: Plugin Architecture | Pending |
 | PLUG-06 | Phase 7: Plugin Architecture | Pending |
+| MON-01 | Phase 7: Plugin Architecture | Pending |
+| MON-02 | Phase 7: Plugin Architecture | Pending |
+| MON-03 | Phase 7: Plugin Architecture | Pending |
 | TEST-01 | Phase 9: Test Suite | Pending |
 | TEST-02 | Phase 9: Test Suite | Pending |
 | TEST-03 | Phase 9: Test Suite | Pending |
@@ -203,6 +230,8 @@
 | K8S-04 | Phase 8: Kubernetes Integration | Pending |
 | K8S-05 | Phase 8: Kubernetes Integration | Pending |
 | K8S-06 | Phase 8: Kubernetes Integration | Pending |
+| K8S-07 | Phase 8: Kubernetes Integration | Pending |
+| K8S-08 | Phase 8: Kubernetes Integration | Pending |
 | PKG-01 | Phase 10: Packaging & Distribution | Pending |
 | PKG-02 | Phase 10: Packaging & Distribution | Pending |
 | PKG-03 | Phase 10: Packaging & Distribution | Pending |
@@ -210,6 +239,8 @@
 | PKG-05 | Phase 10: Packaging & Distribution | Pending |
 | PKG-06 | Phase 10: Packaging & Distribution | Pending |
 | PKG-07 | Phase 10: Packaging & Distribution | Pending |
+| PKG-08 | Phase 10: Packaging & Distribution | Pending |
+| SUPPORT-01 | Phase 10: Packaging & Distribution | Pending |
 | CICD-01 | Phase 11: CI/CD Infrastructure | Pending |
 | CICD-02 | Phase 11: CI/CD Infrastructure | Pending |
 | CICD-03 | Phase 11: CI/CD Infrastructure | Pending |
@@ -219,10 +250,10 @@
 | CICD-07 | Phase 11: CI/CD Infrastructure | Pending |
 
 **Coverage:**
-- v1 requirements: 64 total (TEST-00, K8S-00 added as pre-work)
-- Mapped to phases: 64
+- v1 requirements: 84 total (includes TEST-00 and K8S-00 pre-work; 14 requirements added in the 2026-04-20 Step 0 review)
+- Mapped to phases: 84
 - Unmapped: 0
 
 ---
 *Requirements defined: 2026-03-29*
-*Last updated: 2026-03-30 — peer review fixes: BUG-01 corrected (ebpf.PossibleCPU), BUG-04 clarified, K8S-01/02 scoped down, CONF-04 security added, DEP-01/PKG-03 annotated, TEST-00 added, traceability phase numbers fixed (was 12-phase, now matches 11-phase roadmap)*
+*Last updated: 2026-04-20 — Step 0 review additions: METRICS-01a-d (Phase 2.1), DEP-05 (Go ≥1.21), CONF-06 (SIGHUP hot-reload), SEC-01 (gRPC TLS), MON-01/02/03 (probe impls promoted from v2), K8S-07 (CAP_BPF), K8S-08 (auto-discovery promoted from v2 OPS-01), PKG-08 (release hosting + cosign + SBOM), SUPPORT-01 (kernel/K8s matrix). Wording fixes: BUG-01 TODO-comment note, BUG-04/STUB-01 scope disambiguation, CONF-03 namespace wording, CICD-03 60% threshold. Earlier (2026-03-30): BUG-01 corrected (ebpf.PossibleCPU), BUG-04 clarified, K8S-01/02 scoped down, CONF-04 security added, DEP-01/PKG-03 annotated, TEST-00 added, traceability phase numbers fixed.*

@@ -55,7 +55,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 ### Phase 2.1: Kernel Metrics Recovery (INSERTED)
 **Goal**: The 4 Prometheus metrics lost during bpftime removal are re-implemented via the kernel eBPF uprobe path, restoring full metrics parity
 **Depends on**: Phase 2
-**Requirements**: METRICS-01 (TBD — add to REQUIREMENTS.md during planning)
+**Requirements**: METRICS-01a, METRICS-01b, METRICS-01c, METRICS-01d
 **Success Criteria** (what must be TRUE):
   1. `loxilb_agent_kernel_execution_time` histogram is populated via kernel eBPF uprobes (not bpftime shared memory)
   2. `loxilb_agent_kernel_thread_exec_count` gauge tracks per-thread GPU kernel call counts from uprobe data
@@ -67,12 +67,13 @@ Decimal phases appear between their surrounding integers in numeric order.
 ### Phase 3: Dependency Modernization
 **Goal**: The agent builds without compile-time GPU headers and uses modern Go standard library patterns
 **Depends on**: Phase 2.1
-**Requirements**: DEP-01, DEP-02, DEP-03, DEP-04
+**Requirements**: DEP-01, DEP-02, DEP-03, DEP-04, DEP-05
 **Success Criteria** (what must be TRUE):
   1. `go build` succeeds without `libnvidia-ml-dev` installed -- NVML is loaded via runtime dlopen through go-nvml
   2. All log output uses structured key-value format via log/slog -- zero logrus imports remain in the codebase
   3. Agent shutdown completes within a bounded timeout using errgroup -- no `time.Sleep` calls in shutdown paths
   4. Dockerfile builds successfully with the simplified dependency set (no bpftime stage, no libnvidia-ml-dev)
+  5. `go.mod` declares `go 1.21` or higher (required by log/slog from DEP-02)
 **Plans**: TBD
 
 ### Phase 4: Build System & Stub Consistency
@@ -90,48 +91,53 @@ Decimal phases appear between their surrounding integers in numeric order.
 ### Phase 5: Dynamic Configuration
 **Goal**: Operators can configure all runtime parameters without recompiling, with validation that catches mistakes at startup
 **Depends on**: Phase 4
-**Requirements**: CONF-01, CONF-02, CONF-03, CONF-04, CONF-05
+**Requirements**: CONF-01, CONF-02, CONF-03, CONF-04, CONF-05, CONF-06
 **Success Criteria** (what must be TRUE):
   1. All library paths (CUDA, libvllm_markers.so, eBPF .o files) are configurable with intelligent discovery fallback
   2. All numeric constants (health thresholds, buffer sizes, lag thresholds) are configurable with documented defaults
   3. Agent startup fails fast with a clear error message when given an invalid port, malformed URL, or nonexistent file path
   4. Startup banner logs all effective configuration values (with secrets redacted) so operators can verify what the agent is using
+  5. Sending `SIGHUP` to the agent reloads safely-reloadable config keys without restart; unsafe keys log a warning and are ignored until restart; startup banner is re-logged after a reload
 **Plans**: TBD
 
 ### Phase 6: Production Hardening
 **Goal**: The agent is operationally trustworthy -- it reports its own health, shuts down cleanly, and handles errors gracefully
 **Depends on**: Phase 5
-**Requirements**: PROD-01, PROD-02, PROD-03, PROD-04, PROD-05, PROD-06
+**Requirements**: PROD-01, PROD-02, PROD-03, PROD-04, PROD-05, PROD-06, SEC-01
 **Success Criteria** (what must be TRUE):
   1. K8s liveness probe (`/healthz`) and readiness probe (`/readyz`) return correct status reflecting actual agent state
   2. `agent_build_info`, `agent_uptime_seconds`, and `agent_errors_total{component}` metrics are scrapeable on :9090/metrics
   3. Sending SIGTERM causes deterministic shutdown: context cancelled, all goroutines drained, eBPF resources closed, within 10 seconds
   4. gRPC endpoints validate input parameters and return structured error responses with appropriate status codes
   5. MCP server respects input bounds on time range queries and returns structured errors for invalid requests
+  6. With `tls.enabled: true` the gRPC server accepts only TLS connections using the configured cert/key; with `tls.require_client_cert: true` it additionally verifies client certs against the configured CA; plaintext connections are refused in either mode
 **Plans**: TBD
 
 ### Phase 7: Plugin Architecture
 **Goal**: Define extensible driver/probe interfaces and registration system; refactor NVIDIA code as first plugin only if Phases 1-6 are stable
 **Depends on**: Phase 6
-**Requirements**: PLUG-01, PLUG-02, PLUG-03, PLUG-04, PLUG-05, PLUG-06
-**Scope decision**: Phase 7 has two tiers. Tier A (PLUG-01 through PLUG-04) defines interfaces + registration + graceful degradation — this is cleanup-compatible work. Tier B (PLUG-05, PLUG-06) refactors all NVIDIA code into a plugin structure — this is architectural redesign that touches every call site. Tier B proceeds ONLY if Phases 1-6 completed cleanly without major scope deviation. If Phases 1-6 had significant rework, Tier B defers to a future milestone.
+**Requirements**: PLUG-01, PLUG-02, PLUG-03, PLUG-04, PLUG-05, PLUG-06, MON-01, MON-02, MON-03
+**Scope decision**: Phase 7 has two tiers. Tier A (PLUG-01 through PLUG-04) defines interfaces + registration + graceful degradation — this is cleanup-compatible work. Tier B (PLUG-05, PLUG-06, MON-01, MON-02, MON-03) refactors all NVIDIA code into a plugin structure AND adds scheduler/memory/thermal probe implementations as reference `ProbeProvider`s — this is architectural redesign that touches every call site plus new probe code. Tier B proceeds ONLY if Phases 1-6 completed cleanly without major scope deviation. If Phases 1-6 had significant rework, Tier B defers to a future milestone.
 **Success Criteria** (what must be TRUE):
   1. `DeviceDriver` and `ProbeProvider` interfaces are defined with clear contracts and documented lifecycle expectations
   2. Plugin registration system works — `Register()` call + health checking + graceful degradation when plugin fails
   3. A new hardware driver can be added by creating a single new package and calling `Register()` -- zero changes to existing files
   4. (Tier B, conditional) Existing NVIDIA NVML + eBPF code is packaged as a plugin implementing both interfaces -- no NVIDIA-specific code in core
+  5. (Tier B, conditional) Scheduler, memory-pressure, and thermal-pressure probes land in `pkg/probes/{scheduler,memory,thermal}/` each implementing `ProbeProvider`, registering via `Register()`, and exposing their events as Prometheus metrics with bounded cardinality (honors PROD-04)
 **Plans**: TBD
 
 ### Phase 8: Kubernetes Integration
 **Goal**: The agent enriches metrics with K8s pod context, provides reference marker injection specs, and a fleet controller aggregates data across nodes
 **Depends on**: Phase 7
-**Requirements**: K8S-00, K8S-01, K8S-02, K8S-03, K8S-04, K8S-05, K8S-06
+**Requirements**: K8S-00, K8S-01, K8S-02, K8S-03, K8S-04, K8S-05, K8S-06, K8S-07, K8S-08
 **Success Criteria** (what must be TRUE):
-  1. DaemonSet agent reads pod labels/annotations from K8s API on its node to enrich metrics with pod context (explicit config with K8s enrichment, not full auto-discovery)
+  1. DaemonSet agent reads pod labels/annotations from K8s API on its node to enrich metrics with pod context (explicit config with K8s enrichment)
   2. Reference InitContainer spec + shared volume configuration documented for operators to add marker injection to vLLM deployments (automatic injection via Mutating Webhook is v2 scope — requires separate design doc)
   3. All Prometheus metrics include pod_name, namespace, and service labels for multi-tenant attribution
   4. Fleet controller Deployment aggregates GPU capacity from all DaemonSet agents and exposes fleet-wide API (NOTE: requires architecture design doc — new binary with gRPC schema, data store, failure handling)
   5. Controller distributes configuration updates to DaemonSet agents via gRPC/HTTP channel
+  6. On a kernel-5.8+ test node the DaemonSet runs with `CAP_BPF + CAP_PERFMON + CAP_NET_ADMIN` instead of `privileged: true` and still loads eBPF programs successfully; a separate values/manifest flag re-enables privileged mode for older kernels
+  7. With auto-discovery enabled (feature flag + label selector), a newly-created pod carrying the configured labels appears in agent-side attribution within 30 seconds without any additional config change
 **Plans**: TBD
 
 ### Phase 9: Test Suite
@@ -149,7 +155,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 ### Phase 10: Packaging & Distribution
 **Goal**: The agent is distributable as static binary, Docker image, and Helm charts for both bare-metal and K8s environments
 **Depends on**: Phase 9
-**Requirements**: PKG-01, PKG-02, PKG-03, PKG-04, PKG-05, PKG-06, PKG-07
+**Requirements**: PKG-01, PKG-02, PKG-03, PKG-04, PKG-05, PKG-06, PKG-07, PKG-08, SUPPORT-01
 **Success Criteria** (what must be TRUE):
   1. Single static binary with embedded eBPF programs runs on bare-metal GPU nodes without additional dependencies
   2. Docker image works with `docker run --gpus all --privileged` on bare-metal and inside K8s
@@ -157,6 +163,8 @@ Decimal phases appear between their surrounding integers in numeric order.
   4. Fleet controller installs with `helm install gpu-controller ./charts/controller`
   5. Install script detects platform, downloads binary, installs systemd service + default config
   6. `make release` builds all artifacts (binary, images, charts) with version tagging
+  7. Each release publishes SHA256 checksums and cosign signatures to GitHub Releases, and an SBOM (CycloneDX or SPDX via syft) is attached per artifact; `cosign verify-blob` succeeds against the release key
+  8. `docs/support.md` (and README section) document the supported kernel/K8s/NVIDIA-driver matrix; CI exercises at least one kernel from each supported tier
 **Plans**: TBD
 
 ### Phase 11: CI/CD Infrastructure
