@@ -14,6 +14,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 
 - [ ] **Phase 1: Dead Code Removal** - Purge all bpftime code, scripts, and Makefile logic to establish a clean baseline
 - [ ] **Phase 2: Critical Bug Fixes** - Fix correctness bugs that produce wrong metrics and wrong routing decisions
+- [ ] **Phase 2.1: Kernel Metrics Recovery** - INSERTED: Re-implement 4 bpftime-only Prometheus metrics via kernel eBPF uprobes
 - [ ] **Phase 3: Dependency Modernization** - Replace CGO NVML with go-nvml, logrus with slog, add errgroup for lifecycle
 - [ ] **Phase 4: Build System & Stub Consistency** - Simplify Makefile/Dockerfile and normalize platform stub patterns
 - [ ] **Phase 5: Dynamic Configuration** - Move all hardcoded paths and constants to validated configuration
@@ -51,9 +52,21 @@ Decimal phases appear between their surrounding integers in numeric order.
   5. Logging output uses a single consistent logger -- no raw log.Printf calls remain
 **Plans**: TBD
 
+### Phase 2.1: Kernel Metrics Recovery (INSERTED)
+**Goal**: The 4 Prometheus metrics lost during bpftime removal are re-implemented via the kernel eBPF uprobe path, restoring full metrics parity
+**Depends on**: Phase 2
+**Requirements**: METRICS-01 (TBD — add to REQUIREMENTS.md during planning)
+**Success Criteria** (what must be TRUE):
+  1. `loxilb_agent_kernel_execution_time` histogram is populated via kernel eBPF uprobes (not bpftime shared memory)
+  2. `loxilb_agent_kernel_thread_exec_count` gauge tracks per-thread GPU kernel call counts from uprobe data
+  3. `loxilb_agent_kernel_thread_exit_time` gauge records per-thread exit timestamps from uprobe events
+  4. `loxilb_agent_gpu_device_monitoring_enabled` gauge reflects actual eBPF program load status
+  5. All 4 metrics appear in Prometheus scrape output at `:9090/metrics` with correct labels
+**Plans**: TBD
+
 ### Phase 3: Dependency Modernization
 **Goal**: The agent builds without compile-time GPU headers and uses modern Go standard library patterns
-**Depends on**: Phase 2
+**Depends on**: Phase 2.1
 **Requirements**: DEP-01, DEP-02, DEP-03, DEP-04
 **Success Criteria** (what must be TRUE):
   1. `go build` succeeds without `libnvidia-ml-dev` installed -- NVML is loaded via runtime dlopen through go-nvml
@@ -161,12 +174,13 @@ Decimal phases appear between their surrounding integers in numeric order.
 ## Progress
 
 **Execution Order:**
-Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8 -> 9 -> 10 -> 11
+Phases execute in numeric order: 1 -> 2 -> 2.1 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8 -> 9 -> 10 -> 11
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Dead Code Removal | 0/TBD | Not started | - |
 | 2. Critical Bug Fixes | 0/TBD | Not started | - |
+| 2.1. Kernel Metrics Recovery | 0/TBD | Not started | - |
 | 3. Dependency Modernization | 0/TBD | Not started | - |
 | 4. Build System & Stub Consistency | 0/TBD | Not started | - |
 | 5. Dynamic Configuration | 0/TBD | Not started | - |
