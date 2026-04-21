@@ -11,8 +11,8 @@ See: .planning/PROJECT.md (updated 2026-03-29)
 
 Phase: 1 of 11 (Dead Code Removal)
 Plan: 0 of TBD in current phase
-Status: Ready to plan
-Last activity: 2026-03-30 -- Peer review R2 fixes applied: 64 requirements (TEST-00, K8S-00 added), Phase 7 two-tier scope, BUG-04 signature completeness
+Status: Context gathered — ready for planning
+Last activity: 2026-04-21 -- Phase 1 context discussion captured 12 decisions across TEST-00 scope, grep verification, DEAD-04 stub handling, and scope edges. See .planning/phases/01-dead-code-removal/01-CONTEXT.md (local, gitignored)
 
 Progress: [░░░░░░░░░░] 0%
 
