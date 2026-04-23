@@ -254,4 +254,27 @@ test-scenarios: test-workloads
 	@echo "Running comprehensive test scenarios..."
 	cd test-workloads && ./test_scenarios.sh
 
-.PHONY: build clean test run docker subsys subsys-clean generate-ebpf test-ebpf test-nvml test-commonmon api-gen deps build-markers lint test-workloads test-basic test-scenarios
+.PHONY: build clean test run docker subsys subsys-clean generate-ebpf test-ebpf test-nvml test-commonmon api-gen deps build-markers lint test-workloads test-basic test-scenarios check-phase1
+
+# Phase 1 closing gate: chains all 6 success-criterion checks for Dead Code Removal.
+# Pre-Wave-1 this target is EXPECTED to fail at step [1/6] (bpftime grep gate)
+# until Plans 02-07 land. Plan 08 invokes this as the phase-close verification.
+check-phase1:
+	@echo "==> Phase 1 Success Criterion gates"
+	@echo "[1/6] Grep term union (D-04/D-05/D-16)..."
+	@bash tests/phase1/check_no_bpftime.sh
+	@echo "[2/6] Duplicate type audit (DEAD-06)..."
+	@bash tests/phase1/check_no_dup_types.sh
+	@echo "[3/6] Makefile zero-token check (success criterion #5)..."
+	@if grep -nE "bpftime|BPFTIME|ENABLE_GPU_DEVICE|LLVM_CONFIG|BPFTIME_DIR" Makefile >/dev/null 2>&1; then \
+		echo "FAIL: Makefile still contains bpftime/BPFTIME/ENABLE_GPU_DEVICE/LLVM_CONFIG/BPFTIME_DIR tokens" >&2; \
+		grep -nE "bpftime|BPFTIME|ENABLE_GPU_DEVICE|LLVM_CONFIG|BPFTIME_DIR" Makefile >&2; \
+		exit 1; \
+	fi
+	@echo "[4/6] Go build clean (darwin cross-compile)..."
+	@GOOS=darwin go build ./...
+	@echo "[5/6] TEST-00 gRPC golden fixtures exist (D-19: prometheus_*.txt fixtures dropped)..."
+	@test -s testdata/golden/grpc_GetEndpointHealth.json || { echo "FAIL: testdata/golden/grpc_GetEndpointHealth.json missing or empty (captured at Plan 01-08 close)" >&2; exit 1; }
+	@test -s testdata/golden/grpc_QueryCapacity.json || { echo "FAIL: testdata/golden/grpc_QueryCapacity.json missing or empty (captured at Plan 01-08 close)" >&2; exit 1; }
+	@echo "[6/6] Linux build (delegated — run via ./scripts/remote-gate.sh 'make build')"
+	@echo "OK: all Phase 1 checks passed (criterion 6 delegated to remote-gate.sh)"
