@@ -38,7 +38,16 @@ Decimal phases appear between their surrounding integers in numeric order.
   4. No duplicate type definitions exist for NVMLConfig, SimpleHealthScoreConfig, or VLLMMarkerMonitorConfig
   5. `grep -n "bpftime\|BPFTIME\|ENABLE_GPU_DEVICE\|LLVM_CONFIG\|BPFTIME_DIR" Makefile` returns zero hits
   6. gRPC API golden fixtures captured before any code deletion (TEST-00 pre-work)
-**Plans**: TBD
+**Plans**: 8 plans
+Plans:
+- [ ] 01-01-PLAN.md — Wave 0 verification infrastructure + TEST-00 golden fixture capture (commit #1)
+- [ ] 01-02-PLAN.md — Delete bpftime .go + vllm_metrics.go; strip EnableVLLMPhaseTracing wiring (commit #2, DEAD-01 expanded per D-13/D-14)
+- [ ] 01-03-PLAN.md — Delete bpftime scripts + orphan .bpf.c/.h + gpu-ebpf/userspace/ (commit #3, DEAD-03 expanded per D-13)
+- [ ] 01-04-PLAN.md — Makefile + gpu-ebpf/Makefile + gpu_libdp.c surgery (commit #4, DEAD-02)
+- [ ] 01-05-PLAN.md — Drop unused fields + DEAD-06 audit doc (commits #5-#6, DEAD-05 + DEAD-06)
+- [ ] 01-06-PLAN.md — Mark scheduler/memory/thermal stubs with Phase-7/Phase-2 markers (commit #7, DEAD-04)
+- [ ] 01-07-PLAN.md — Rewrite docs/, monitoring/, templates/, README.md to remove bpftime + 18-metric refs (docs: commit, D-06 + D-15)
+- [ ] 01-08-PLAN.md — Phase-close verification + checkbox updates + METRICS-02 backlog entry (D-17)
 
 ### Phase 2: Critical Bug Fixes
 **Goal**: The agent produces correct metrics on any hardware configuration and handles errors visibly
@@ -177,7 +186,6 @@ Decimal phases appear between their surrounding integers in numeric order.
   3. `make test-coverage` enforces a minimum coverage threshold and fails the build if not met
   4. `make security` runs govulncheck and reports known vulnerabilities in dependencies
   5. GitHub Actions workflow runs on push/PR/tag — builds, tests, and creates releases on tag
-**Plans**: TBD
 
 ## Progress
 
@@ -186,7 +194,7 @@ Phases execute in numeric order: 1 -> 2 -> 2.1 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8 -> 
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Dead Code Removal | 0/TBD | Not started | - |
+| 1. Dead Code Removal | 0/8 | Planning complete | - |
 | 2. Critical Bug Fixes | 0/TBD | Not started | - |
 | 2.1. Kernel Metrics Recovery | 0/TBD | Not started | - |
 | 3. Dependency Modernization | 0/TBD | Not started | - |
