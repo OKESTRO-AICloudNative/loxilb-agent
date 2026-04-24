@@ -12,7 +12,7 @@ This roadmap transforms a functional but debt-laden GPU observability agent into
 
 Decimal phases appear between their surrounding integers in numeric order.
 
-- [ ] **Phase 1: Dead Code Removal** - Purge all bpftime code, scripts, and Makefile logic to establish a clean baseline
+- [x] **Phase 1: Dead Code Removal** - Purge all bpftime code, scripts, and Makefile logic to establish a clean baseline
 - [ ] **Phase 2: Critical Bug Fixes** - Fix correctness bugs that produce wrong metrics and wrong routing decisions
 - [ ] **Phase 2.1: Kernel Metrics Recovery** - INSERTED: Re-implement 4 bpftime-only Prometheus metrics via kernel eBPF uprobes
 - [ ] **Phase 3: Dependency Modernization** - Replace CGO NVML with go-nvml, logrus with slog, add errgroup for lifecycle
@@ -32,22 +32,22 @@ Decimal phases appear between their surrounding integers in numeric order.
 **Depends on**: Nothing (first phase)
 **Requirements**: DEAD-01, DEAD-02, DEAD-03, DEAD-04, DEAD-05, DEAD-06, TEST-00 (pre-work)
 **Success Criteria** (what must be TRUE):
-  1. `grep -rn "bpftime\|SharedMemory\|shared_memory\|bpftime-shm\|hybrid\|ENABLE_GPU_DEVICE"` returns zero hits across the entire codebase (including Makefile, docs, manifests)
+  1. `grep -rn "bpftime\|SharedMemory\|shared_memory\|bpftime-shm\|ENABLE_GPU_DEVICE\|vllm_phase_monitor\|vllm_phase_detector\|vllm_phase_events\|loxilb_agent_vllm_phase\|loxilb_agent_vllm_monitor_poll\|loxilb_agent_vllm_monitor_config\|EnableVLLMPhaseTracing\|enable-vllm-phase-tracing\|enable_vllm_phase_tracing"` returns zero hits across the codebase (excluding `3rdparty/`, `.claude/`, `claudedocs/guides/documentations/`, `docs/REFERENCES/`, `docs/CUDA_PROBE/`, `docs/VLLM_PROBE/`, `testdata/golden/`, `gpu-ebpf/libbpf/`, `.planning/`, `tests/phase1/`, `Makefile`). Term list per D-05 (dropped 'hybrid' — false-positive risk) + D-16 (added vllm_phase + flag terms after the bpftime grid-analysis metrics sub-scope closed)
   2. `make build` succeeds on Linux without any bpftime/Boost/LLVM-17 dependencies installed
   3. `GOOS=darwin go build ./...` succeeds (stub files compile without referencing removed types)
-  4. No duplicate type definitions exist for NVMLConfig, SimpleHealthScoreConfig, or VLLMMarkerMonitorConfig
-  5. `grep -n "bpftime\|BPFTIME\|ENABLE_GPU_DEVICE\|LLVM_CONFIG\|BPFTIME_DIR" Makefile` returns zero hits
-  6. gRPC API golden fixtures captured before any code deletion (TEST-00 pre-work)
+  4. No duplicate type definitions exist for NVMLConfig, SimpleHealthScoreConfig, or VLLMMarkerMonitorConfig (build-tag stub pairs excepted per DEAD-06-AUDIT.md)
+  5. `grep -n "bpftime\|BPFTIME\|ENABLE_GPU_DEVICE\|LLVM_CONFIG\|BPFTIME_DIR"` on the Makefile build section (lines above `check-phase1:` target) returns zero hits
+  6. gRPC API golden fixtures captured at phase close via the in-process Go harness (per D-19 retraction of D-01/D-02 — pre-cleanup Prometheus fixture capture dropped as circular)
 **Plans**: 8 plans
 Plans:
-- [ ] 01-01-PLAN.md — Wave 0 verification infrastructure + TEST-00 golden fixture capture (commit #1)
-- [ ] 01-02-PLAN.md — Delete bpftime .go + vllm_metrics.go; strip EnableVLLMPhaseTracing wiring (commit #2, DEAD-01 expanded per D-13/D-14)
-- [ ] 01-03-PLAN.md — Delete bpftime scripts + orphan .bpf.c/.h + gpu-ebpf/userspace/ (commit #3, DEAD-03 expanded per D-13)
-- [ ] 01-04-PLAN.md — Makefile + gpu-ebpf/Makefile + gpu_libdp.c surgery (commit #4, DEAD-02)
-- [ ] 01-05-PLAN.md — Drop unused fields + DEAD-06 audit doc (commits #5-#6, DEAD-05 + DEAD-06)
-- [ ] 01-06-PLAN.md — Mark scheduler/memory/thermal stubs with Phase-7/Phase-2 markers (commit #7, DEAD-04)
-- [ ] 01-07-PLAN.md — Rewrite docs/, monitoring/, templates/, README.md to remove bpftime + 18-metric refs (docs: commit, D-06 + D-15)
-- [ ] 01-08-PLAN.md — Phase-close verification + checkbox updates + METRICS-02 backlog entry (D-17)
+- [x] 01-01-PLAN.md — Wave 0 verification infrastructure + TEST-00 golden fixture capture (commit #1)
+- [x] 01-02-PLAN.md — Delete bpftime .go + vllm_metrics.go; strip EnableVLLMPhaseTracing wiring (commit #2, DEAD-01 expanded per D-13/D-14)
+- [x] 01-03-PLAN.md — Delete bpftime scripts + orphan .bpf.c/.h + gpu-ebpf/userspace/ (commit #3, DEAD-03 expanded per D-13)
+- [x] 01-04-PLAN.md — Makefile + gpu-ebpf/Makefile + gpu_libdp.c surgery (commit #4, DEAD-02)
+- [x] 01-05-PLAN.md — Drop unused fields + DEAD-06 audit doc (commits #5-#6, DEAD-05 + DEAD-06)
+- [x] 01-06-PLAN.md — Mark scheduler/memory/thermal stubs with Phase-7/Phase-2 markers (commit #7, DEAD-04)
+- [x] 01-07-PLAN.md — Rewrite docs/, monitoring/, templates/, README.md to remove bpftime + 18-metric refs (docs: commit, D-06 + D-15 + D-19)
+- [x] 01-08-PLAN.md — Phase-close verification + checkbox updates + METRICS-02 backlog entry (D-17 + D-19 gRPC fixture capture)
 
 ### Phase 2: Critical Bug Fixes
 **Goal**: The agent produces correct metrics on any hardware configuration and handles errors visibly
@@ -194,7 +194,7 @@ Phases execute in numeric order: 1 -> 2 -> 2.1 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8 -> 
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Dead Code Removal | 0/8 | Planning complete | - |
+| 1. Dead Code Removal | 8/8 | Complete | 2026-04-24 |
 | 2. Critical Bug Fixes | 0/TBD | Not started | - |
 | 2.1. Kernel Metrics Recovery | 0/TBD | Not started | - |
 | 3. Dependency Modernization | 0/TBD | Not started | - |

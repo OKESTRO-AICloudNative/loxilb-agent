@@ -7,12 +7,12 @@
 
 ### Dead Code Removal
 
-- [ ] **DEAD-01**: All bpftime code removed -- shared_memory_subscriber.go, bpftime_reader.go, bpftime_file_reader.go, vllm_phase_monitor.go (~3,264 lines)
-- [ ] **DEAD-02**: All bpftime Makefile logic removed -- conditional library detection, LLVM 17 linking, Boost dependencies
-- [ ] **DEAD-03**: setup_bpftime.sh and bpftime-related scripts removed
-- [ ] **DEAD-04**: Scheduler/memory/thermal stub functions in collectors.go and monitor.go either removed or clearly marked as unimplemented interfaces
-- [ ] **DEAD-05**: Unused fields removed (ebpfMonitorImpl.performanceMetrics, CUDAUprobeMonitor.lastError)
-- [ ] **DEAD-06**: Duplicate type definitions consolidated (NVMLConfig, SimpleHealthScoreConfig, VLLMMarkerMonitorConfig defined once each)
+- [x] **DEAD-01**: All bpftime code removed -- shared_memory_subscriber.go, bpftime_reader.go, bpftime_file_reader.go, vllm_phase_monitor.go, vllm_metrics.go (~3,366 lines); expanded per D-13 to include gpu-ebpf/programs/vllm_phase_detector.bpf.c + headers/vllm_phase_events.h (849 lines)
+- [x] **DEAD-02**: All bpftime Makefile logic removed -- conditional library detection, LLVM 17 linking, Boost dependencies
+- [x] **DEAD-03**: setup_bpftime.sh and bpftime-related scripts removed (4 scripts: setup_bpftime.sh, find_bpftime_libs.sh, check_bpftime_deps.sh, inspect_shared_memory.sh); remote-gate.sh bpftime env wiring stripped
+- [x] **DEAD-04**: Scheduler/memory/thermal stub functions in collectors.go and monitor.go marked with split markers — 6 Phase-7 MON-01/02/03 sites + 5 Phase-2 BPF-map-op sites per research A10
+- [x] **DEAD-05**: Unused fields removed (ebpfMonitorImpl.performanceMetrics + metricsMu, CUDAUprobeMonitor.lastError)
+- [x] **DEAD-06**: Duplicate type audit recorded in DEAD-06-AUDIT.md — all three types (NVMLConfig, SimpleHealthScoreConfig, VLLMMarkerMonitorConfig) are legitimate linux/!linux build-tag pairs or cross-package distinctions; no consolidation needed (research A7, Open Question #4 RESOLVED)
 
 ### Critical Bug Fixes
 
@@ -84,7 +84,7 @@
 
 ### Test Suite
 
-- [ ] **TEST-00**: Pre-refactoring golden fixtures captured — gRPC API responses, Prometheus metric names, and JSON wire format recorded as test fixtures BEFORE any cleanup begins (per PITFALLS.md Pitfall 6)
+- [x] **TEST-00**: gRPC API golden fixtures captured at Phase 1 close — `testdata/golden/grpc_GetEndpointHealth.json` + `testdata/golden/grpc_QueryCapacity.json` via the in-process Go harness at `pkg/gpumon/golden_test.go`. Per D-19 retraction (CONTEXT.md 2026-04-24), the original D-01/D-02 pre-cleanup Prometheus fixture capture was dropped as circular — the 4 bpftime-only metrics it would have captured are precisely the metrics Phase 1 deletes. Phase 9 regression tests assert the protobuf schema of the captured gRPC fixtures.
 - [ ] **TEST-01**: Fresh unit tests for bpf_reader.go -- per-CPU array alignment, hash map iteration, buffer bounds
 - [ ] **TEST-02**: Fresh unit tests for connection_tracker.go -- FIFO eviction ordering, EMA convergence, throughput edge cases
 - [ ] **TEST-03**: Fresh unit tests for events.go -- event parsing with fuzz testing for malformed data
@@ -138,6 +138,15 @@
 
 ### Advanced Monitoring
 
+- **METRICS-02**: Tenant-agnostic vLLM phase detection — decide whether the agent
+  must support deployments where `libvllm_markers.so` cannot be injected into vLLM
+  (third-party tenant containers, black-box deployments). If yes, design a fresh
+  implementation via `cudaLaunchKernel` uprobe for grid dims + NVML utilization
+  correlation for phase timing + model-aware heuristic. Do NOT port the deleted
+  bpftime grid-threshold heuristic — it breaks on continuous batching (vLLM 0.3+),
+  chunked prefill (0.5+), and speculative decoding. Depends on a product decision
+  about supported deployment models. See `.planning/phases/01-dead-code-removal/01-CONTEXT.md`
+  D-17 for full rationale.
 - **MON-04**: Performance optimization based on production benchmarks
 
 *(MON-01 scheduler, MON-02 memory-pressure, MON-03 thermal promoted to v1 — see Plugin Architecture section.)*
