@@ -30,6 +30,13 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
+// apiDecodeErrors is a package-level handle on the BUG-02 decode-error counter
+// so grpc.go's JSONHandler methods can increment it without a dependency
+// injection through JSONHandler. Assigned at NewPrometheusExporterReal
+// construction; tests may also assign a fresh CounterVec on an isolated
+// registry to avoid touching prometheus.DefaultRegisterer.
+var apiDecodeErrors *prometheus.CounterVec
+
 // PrometheusConfig holds configuration for Prometheus exporter
 type PrometheusConfig struct {
 	ListenAddr string
@@ -101,6 +108,7 @@ type prometheusExporterImpl struct {
 	// Agent Metrics
 	agentCollectionDuration *prometheus.HistogramVec
 	agentCollectionErrors   *prometheus.CounterVec
+	apiDecodeErrors         *prometheus.CounterVec // BUG-02: API request decode errors
 
 	// GPU Device-Internal Metrics scaffolding.
 	// The previous data source for these metrics was removed in Phase 1
@@ -440,6 +448,21 @@ func (e *prometheusExporterImpl) initMetrics() {
 		[]string{"collector"},
 	)
 
+	// BUG-02: API request decode-error counter. Labels bounded at
+	// endpoint × error_type per D-11 (4 error_types × 2 endpoints ≤ 8 series).
+	// Label values are compile-time constants — never user data.
+	e.apiDecodeErrors = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: ns,
+			Name:      "api_decode_errors_total",
+			Help:      "API request decode errors by endpoint and error type",
+		},
+		[]string{"endpoint", "error_type"},
+	)
+	// Assign package-level singleton so grpc.go can increment the counter
+	// without routing through a handler-level dependency injection.
+	apiDecodeErrors = e.apiDecodeErrors
+
 	// Phase 1 MVP: GPU Device-Internal Metrics (GPU kernel instrumentation)
 	// These metrics come from eBPF programs running INSIDE GPU kernels
 
@@ -517,6 +540,7 @@ func (e *prometheusExporterImpl) initMetrics() {
 		e.cudaActiveAllocs,
 		e.agentCollectionDuration,
 		e.agentCollectionErrors,
+		e.apiDecodeErrors,
 		// Phase 1 MVP: GPU device-internal metrics
 		e.kernelThreadExitTime,
 		e.kernelThreadExecCount,
@@ -803,6 +827,15 @@ func (e *prometheusExporterImpl) UpdateHealthScores(scores map[int]*HealthScore,
 // RecordError records a collection error
 func (e *prometheusExporterImpl) RecordError(collector string) {
 	e.agentCollectionErrors.WithLabelValues(collector).Inc()
+}
+
+// RecordDecodeError increments the API decode-error counter for the given
+// endpoint and error type. Called from JSONHandler.HandleHealth /
+// HandleCapacity when json.Decoder.Decode returns a non-nil error (BUG-02).
+// endpoint is one of {"health","capacity"} today; error_type is one of
+// {"decode","validation","deadline","unknown"} per D-11.
+func (e *prometheusExporterImpl) RecordDecodeError(endpoint, errorType string) {
+	e.apiDecodeErrors.WithLabelValues(endpoint, errorType).Inc()
 }
 
 // SetDeviceMonitoringEnabled updates the GPU device monitoring status metric (Phase 1 MVP)
