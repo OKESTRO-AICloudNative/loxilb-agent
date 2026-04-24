@@ -59,7 +59,15 @@ Plans:
   3. Agent detects its own IP address on an air-gapped system with no DNS connectivity
   4. All platform-specific wrapper files have `!linux` stubs with identical exported function/method signatures — verified by `GOOS=darwin go vet ./...` with zero errors (new stubs must use `//go:build !linux` only, no legacy `// +build` syntax)
   5. Logging output uses a single consistent logger -- no raw log.Printf calls remain
-**Plans**: TBD
+**Plans**: 7 plans
+Plans:
+- [ ] 00-PLAN-wave-0-test-scaffolding.md — Wave 0 test-file scaffolds (3 new _test.go files, all t.Skip, gate for BUG-01/02/03)
+- [ ] 01-PLAN-bug-01-percpu-possible-cpu.md — BUG-01 ebpf.PossibleCPU() replaces hardcoded 8; TestReadStatsMapPerCPU
+- [ ] 02-PLAN-bug-02-decode-error-counter.md — BUG-02 loxilb_agent_api_decode_errors_total counter + slog.Warn at HandleHealth/HandleCapacity
+- [ ] 03-PLAN-bug-04-vllm-marker-stub.md — BUG-04 vllm_marker_monitor_wrapper_stub.go + line-1 dead-comment strip on common_probe wrapper
+- [ ] 04-PLAN-bug-03-air-gap-ip-detection.md — BUG-03 detectLocalIP iface-first + DNS fallback + air-gap warn; bootstrap slog.SetDefault
+- [ ] 05-PLAN-bug-05-rtt-lock-audit.md — BUG-05 tech-lead decision: D-22 nil-fix (default) or D-21 rttHistogramTable refactor
+- [ ] 06-PLAN-bug-06-slog-migration.md — BUG-06 140 log.Printf → slog across 10 files in 3 commits + Options.LogFormat
 
 ### Phase 2.1: Kernel Metrics Recovery (INSERTED)
 **Goal**: The 4 Prometheus metrics lost during bpftime removal are re-implemented via the kernel eBPF uprobe path, restoring full metrics parity
