@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"log/slog"
 	"net"
 	"sync"
 
@@ -305,7 +306,14 @@ func (h *JSONHandler) HandleHealth(w ResponseWriter, r Request) {
 	var req GPUHealthRequest
 	if r.Body != nil {
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			// Ignore decode errors - use empty request
+			// BUG-02: surface the decode error via metric + structured log.
+			// err.Error() is passed as an attribute value (not embedded in
+			// the message) so slog's handler escapes it — no log injection
+			// from malformed JSON. Body is never logged (D-13).
+			apiDecodeErrors.WithLabelValues("health", "decode").Inc()
+			slog.Warn("decode error", "endpoint", "health", "error", err.Error())
+			// continue with empty request per D-12 — malformed request is a
+			// client problem; we return the normal response shape, not a 400.
 		}
 	}
 
@@ -326,7 +334,10 @@ func (h *JSONHandler) HandleCapacity(w ResponseWriter, r Request) {
 	var req CapacityRequest
 	if r.Body != nil {
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			// Ignore decode errors - use empty request
+			// BUG-02: see HandleHealth for rationale (D-12 + D-13).
+			apiDecodeErrors.WithLabelValues("capacity", "decode").Inc()
+			slog.Warn("decode error", "endpoint", "capacity", "error", err.Error())
+			// continue with empty request per D-12.
 		}
 	}
 
