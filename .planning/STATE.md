@@ -3,15 +3,15 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-stopped_at: Completed 02-00-PLAN.md (Wave 0 scaffolds)
-last_updated: "2026-04-24T10:44:37.882Z"
+stopped_at: Completed 02-01-PLAN.md (BUG-01 fix)
+last_updated: "2026-04-24T10:56:50.834Z"
 last_activity: 2026-04-24
 progress:
   total_phases: 12
   completed_phases: 0
   total_plans: 15
-  completed_plans: 2
-  percent: 13
+  completed_plans: 3
+  percent: 20
 ---
 
 # Project State
@@ -26,11 +26,11 @@ See: .planning/PROJECT.md (updated 2026-03-29)
 ## Current Position
 
 Phase: 02 (critical-bug-fixes) — EXECUTING
-Plan: 2 of 7
+Plan: 3 of 7
 Status: Ready to execute
 Last activity: 2026-04-24
 
-Progress: [█░░░░░░░░░] 13%
+Progress: [██░░░░░░░░] 20%
 
 ## Performance Metrics
 
@@ -52,6 +52,7 @@ Progress: [█░░░░░░░░░] 13%
 - Trend: N/A
 
 | Phase 02 P00 | 15min | 3 tasks | 4 files |
+| Phase 02 P01 | 5min | 2 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -73,6 +74,8 @@ Recent decisions affecting current work:
 - [Review 2026-03-30]: BUG-04 stubs must have identical method signatures, not just exist; new stubs use `//go:build` only
 - [02-00]: Wave 0 t.Skip scaffold pattern established — three compiling test files with 10 named t.Skip tests so Waves 1-3 have Nyquist-compliant test targets on disk
 - [02-00]: Test scaffolds omit testify imports (plan explicit for Task 3; extended to Tasks 1/2) — avoids goimports stripping unused imports; Wave 1/2 plans add testify when adding real assertions
+- [02-01]: BUG-01 fixed — ebpf.PossibleCPU() returns (int, error) (not just int as stale interfaces snippet claimed); added fallback to n=1 on error for correctness
+- [02-01]: collectors_per_cpu_test.go requires //go:build linux tag — ParseTier1Stats/Tier1Stats live in linux-tagged bpf_reader.go
 
 ### Pending Todos
 
@@ -98,8 +101,8 @@ Recent decisions affecting current work:
 
 ## Session Continuity
 
-Last session: 2026-04-24T10:44:37.876Z
-Stopped at: Completed 02-00-PLAN.md (Wave 0 scaffolds)
-Resume file: pkg/commonmon/metrics_test.go TestMetricsLabels pre-existing failure (see deferred-items.md)
+Last session: 2026-04-24T10:56:50.828Z
+Stopped at: Completed 02-01-PLAN.md (BUG-01 fix)
+Resume file: None
 
 **Planned Phase:** 02 (critical-bug-fixes) — 7 plans — 2026-04-24T10:27:54.169Z

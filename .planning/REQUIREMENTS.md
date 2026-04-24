@@ -16,7 +16,8 @@
 
 ### Critical Bug Fixes
 
-- [ ] **BUG-01
+- [x] **BUG-01
+
 **: Hardcoded CPU count (collectors.go:98) replaced with `ebpf.PossibleCPU()` from cilium/ebpf (NOT `runtime.NumCPU()` — eBPF per-CPU maps use kernel possible CPUs, which differs from logical CPUs in containers). Phase 2 plan MUST also update the existing `// TODO: Get actual CPU count from runtime.NumCPU()` comment — it documents the wrong fix and will mislead future contributors.
 - [ ] **BUG-02
 **: Silent JSON decode errors in gRPC handlers (grpc.go:307,328) logged and counted as Prometheus metrics
@@ -182,7 +183,7 @@
 | DEAD-04 | Phase 1: Dead Code Removal | Pending |
 | DEAD-05 | Phase 1: Dead Code Removal | Pending |
 | DEAD-06 | Phase 1: Dead Code Removal | Pending |
-| BUG-01 | Phase 2: Critical Bug Fixes | Pending |
+| BUG-01 | Phase 2: Critical Bug Fixes | Complete |
 | BUG-02 | Phase 2: Critical Bug Fixes | Pending |
 | BUG-03 | Phase 2: Critical Bug Fixes | Pending |
 | BUG-04 | Phase 2: Critical Bug Fixes | Pending |

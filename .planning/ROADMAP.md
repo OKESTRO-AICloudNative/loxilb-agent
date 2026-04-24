@@ -62,7 +62,7 @@ Plans:
 **Plans**: 7 plans
 Plans:
 - [x] 02-00-PLAN.md — Wave 0 test-file scaffolds (3 new _test.go files, all t.Skip, gate for BUG-01/02/03)
-- [ ] 02-01-PLAN.md — BUG-01 ebpf.PossibleCPU() replaces hardcoded 8; TestReadStatsMapPerCPU
+- [x] 02-01-PLAN.md — BUG-01 ebpf.PossibleCPU() replaces hardcoded 8; TestReadStatsMapPerCPU
 - [ ] 02-02-PLAN.md — BUG-02 loxilb_agent_api_decode_errors_total counter + slog.Warn at HandleHealth/HandleCapacity
 - [ ] 02-03-PLAN.md — BUG-04 vllm_marker_monitor_wrapper_stub.go + line-1 dead-comment strip on common_probe wrapper
 - [ ] 02-04-PLAN.md — BUG-03 detectLocalIP iface-first + DNS fallback + air-gap warn; bootstrap slog.SetDefault
