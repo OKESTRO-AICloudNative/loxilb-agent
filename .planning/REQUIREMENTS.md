@@ -22,7 +22,8 @@
 - [x] **BUG-02
 
 **: Silent JSON decode errors in gRPC handlers (grpc.go:307,328) logged and counted as Prometheus metrics
-- [ ] **BUG-03
+- [x] **BUG-03
+
 **: Network detection (main.go:222) uses interface enumeration as primary, DNS dial as fallback
 - [x] **BUG-04
 **: Missing `!linux` stubs created for vllm_marker_monitor_wrapper.go and common_probe_monitor_wrapper.go with identical exported function/method signatures (VLLMMarkerMonitor needs Start/Stop/Close/GetMetrics stubs; CommonProbeMonitor needs Start/Stop/Close/GetMetrics/GetStats/UpdatePIDFilter stubs); fix broken build tag in common_probe_monitor_wrapper.go line 1 (`// go:build linux` has invalid space); new stubs must use `//go:build !linux` only (no legacy `// +build`). SCOPE: this BUG covers only the two wrapper files listed — STUB-01 in Phase 4 handles the audit+fill for any remaining Linux-only files.
@@ -188,7 +189,7 @@
 | DEAD-06 | Phase 1: Dead Code Removal | Pending |
 | BUG-01 | Phase 2: Critical Bug Fixes | Complete |
 | BUG-02 | Phase 2: Critical Bug Fixes | Complete |
-| BUG-03 | Phase 2: Critical Bug Fixes | Pending |
+| BUG-03 | Phase 2: Critical Bug Fixes | Complete |
 | BUG-04 | Phase 2: Critical Bug Fixes | Pending |
 | BUG-05 | Phase 2: Critical Bug Fixes | Pending |
 | BUG-06 | Phase 2: Critical Bug Fixes | Pending |
