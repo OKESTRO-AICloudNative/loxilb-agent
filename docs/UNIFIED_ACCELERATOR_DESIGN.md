@@ -598,7 +598,6 @@ gpu-ebpf/
 │   ├── hip_runtime_trace.bpf.c           # NEW: AMD HIP uprobes
 │   ├── l0_runtime_trace.bpf.c            # FUTURE: Intel Level Zero uprobes
 │   ├── vllm_marker_uprobe.bpf.c          # Existing: unchanged
-│   ├── vllm_phase_detector.bpf.c         # Existing: unchanged
 │   ├── network_kprobe.bpf.c              # Existing: unchanged
 │   └── ...
 ```

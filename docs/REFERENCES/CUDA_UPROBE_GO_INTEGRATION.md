@@ -36,7 +36,7 @@ This document describes the architecture for integrating `cuda_runtime_trace.bpf
 | Component | Runtime | Ring Buffer | Integration Method |
 |-----------|---------|-------------|-------------------|
 | `cuda_runtime_trace.bpf.c` | Kernel uprobes | ✅ Supported | Direct Go via cilium/ebpf |
-| `gpu_device_monitor.bpf.c` | bpftime userspace | ❌ Limited | Shared memory required |
+| `gpu_device_monitor.bpf.c` | kernel eBPF | ❌ Limited | Shared memory required |
 
 ### Evidence
 
@@ -375,12 +375,12 @@ Add generate directive to `cuda_uprobe.go`:
 4. Add bpf2go generation to build
 
 ### Phase 2: Integrate with Existing Monitor
-1. Add `CUDAUprobeMonitor` as alternative to `SharedMemorySubscriber`
+1. Add `CUDAUprobeMonitor` as alternative to `shared ring buffer subscriber`
 2. Update `ebpfMonitorImpl` to use uprobe monitor when available
 3. Merge events into existing `ProcessMetrics` aggregation
 
 ### Phase 3: Deprecate Shared Memory Path
-1. Keep `SharedMemorySubscriber` for bpftime GPU device monitoring
+1. Keep `shared ring buffer subscriber` for bpftime GPU device monitoring
 2. Use `CUDAUprobeMonitor` for CUDA Runtime API (kernel uprobes)
 3. Document clear separation of concerns
 
@@ -431,7 +431,7 @@ CUDAUprobeMode    string // "auto", "kernel-only", "bpftime-only"
 |------|----------|
 | `auto` (default) | Try kernel uprobes first, fallback to bpftime if unavailable |
 | `kernel-only` | Only use kernel uprobes, fail if unavailable |
-| `bpftime-only` | Only use bpftime shared memory (legacy mode) |
+| `bpftime-only` | Only use kernel ring buffer (legacy mode) |
 
 ### Dual-Mode Operation
 
@@ -442,8 +442,8 @@ The `ebpfMonitorImpl` now supports dual-mode operation:
 │                    ebpfMonitorImpl                          │
 │                                                             │
 │  ┌─────────────────────┐    ┌────────────────────────────┐  │
-│  │ CUDAUprobeMonitor   │    │ SharedMemorySubscriber     │  │
-│  │ (kernel ring buffer)│    │ (bpftime shared memory)    │  │
+│  │ CUDAUprobeMonitor   │    │ shared ring buffer subscriber     │  │
+│  │ (kernel ring buffer)│    │ (kernel ring buffer)    │  │
 │  │                     │    │                            │  │
 │  │ - cudaMalloc/Free   │    │ - GPU kernel execution     │  │
 │  │ - cudaMemcpy        │    │ - Device-level metrics     │  │

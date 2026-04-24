@@ -155,7 +155,7 @@ main.go
   └─ gpumon.GPUMonitor
        ├─ gpumon.EBPFMonitor      (Layer 1)
        ├─ gpumon.NVMLMonitor      (Layer 2)
-       ├─ gpumon.SharedMemorySubscriber  (Layer 3)
+       ├─ gpumon.shared ring buffer subscriber  (Layer 3)
        ├─ gpumon.PrometheusExporter
        ├─ gpumon.GRPCServer
        └─ gpumon.HealthScoreCalculator

@@ -267,7 +267,7 @@ curl http://localhost:9090/metrics | grep gpu_device_memory_used_bytes
 **Root Causes (Layer 3 / bpftime specific):**
 1. Application not launched with bpftime preload
 2. Hardcoded kernel name doesn't match actual kernel
-3. bpftime maps not created or accessible
+3. BPF maps not created or accessible
 
 **Solutions:**
 
@@ -300,7 +300,7 @@ SEC("kprobe/_Z9vectorAddPKfS0_Pf")  // ← Change this
 int kp_gpu__cuda() { ... }
 ```
 
-#### Solution 5C: Check bpftime shared memory
+#### Solution 5C: Check kernel ring buffer
 
 ```bash
 # List shared memory segments

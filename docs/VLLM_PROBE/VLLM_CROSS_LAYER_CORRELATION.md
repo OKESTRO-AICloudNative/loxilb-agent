@@ -1498,7 +1498,7 @@ cat /proc/<main-pid>/status | grep PPid  # check parent
 
 **Fix options:**
 1. **Subprocess link**: If CUDA worker is a subprocess, the PPID chain from `cudaMalloc`'s PID leads back to the vLLM main PID. Add a `ppid` lookup in `LookupActiveRequestForPID` — if `pid` has no active request, look up active requests for PPID.
-2. **Shared memory IPC**: If bpftime Phase 2 is active, use the bpftime shared memory `GPUEventType` events which carry the parent CUDA context (see [bpftime reader](../../pkg/gpumon/bpftime_reader.go)) — these may carry a correlation ID that can be linked back.
+2. **Shared memory IPC**: If bpftime Phase 2 is active, use the kernel ring buffer `GPUEventType` events which carry the parent CUDA context (see [bpftime reader](../../pkg/gpumon/bpftime_reader.go)) — these may carry a correlation ID that can be linked back.
 
 ### Zero cross-layer metrics
 

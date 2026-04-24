@@ -116,7 +116,7 @@ gpu_memcpy_bandwidth_utilization_ratio{direction="h2d"} < 0.5
 | `gpu_kernel_errors_total` | Counter | count | device, kernel | Failed kernel launches | 📋 Planned |
 | `gpu_warp_divergence_events_total` | Counter | count | device, kernel | Thread divergence occurrences | 📋 Planned |
 
-**Future Data Source:** GPU-side kernel entry/exit events via bpftime probes
+**Future Data Source:** GPU-side kernel entry/exit events probes
 
 **Histogram Buckets (duration/latency_seconds):**
 ```

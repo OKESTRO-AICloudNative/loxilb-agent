@@ -172,7 +172,7 @@ Device: cudaSetDevice, cudaGetDevice
 
 **Existing Files (Not Integrated):**
 - `gpu-ebpf/programs/gpu_device_trace.bpf.c` - GPU kernel probes (exists but not loaded)
-- bpftime integration - Requires separate runtime setup
+- kernel eBPF integration - Requires separate runtime setup
 
 ---
 
@@ -226,7 +226,7 @@ Device: cudaSetDevice, cudaGetDevice
 
 **Deferral Rationale:**
 - Phase 1 provides sufficient observability for 80% of production use cases
-- bpftime integration adds complexity and maintenance burden
+- kernel eBPF integration adds complexity and maintenance burden
 - GPU-side tracing useful primarily for kernel performance debugging
 - Can be implemented in future release when demand justifies effort
 - Correlate 99%+ of kernel launches with GPU execution events

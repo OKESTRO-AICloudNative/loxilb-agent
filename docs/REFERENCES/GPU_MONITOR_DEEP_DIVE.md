@@ -134,7 +134,7 @@ The **loxilb-gpu-monitor** (located at `3rdparty/bpftime/example/gpu/loxilb-gpu-
 ┌───────────────────────────────────────────────────────────────┐
 │     loxilb-ebpf-agent (Main Agent - Go)                      │
 │  ┌──────────────────────────────────────────────────────┐     │
-│  │  SharedMemorySubscriber                              │     │
+│  │  shared ring buffer subscriber                              │     │
 │  │  (pkg/gpumon/shared_memory_subscriber.go)           │     │
 │  │                                                       │     │
 │  │  • Poll shared memory (100ms interval)               │     │
@@ -644,7 +644,7 @@ This Go package subscribes to events published by `gpu_device_monitor`.
 #### Architecture
 
 ```go
-type SharedMemorySubscriber struct {
+type shared ring buffer subscriber struct {
     shmFd       int
     shmPtr      unsafe.Pointer
     shmSize     uintptr
@@ -659,7 +659,7 @@ type SharedMemorySubscriber struct {
 #### Initialization
 
 ```go
-func NewSharedMemorySubscriber() (*SharedMemorySubscriber, error) {
+func Newshared ring buffer subscriber() (*shared ring buffer subscriber, error) {
     // Open shared memory
     fd, err := C.shm_open(
         C.CString("/gpu_events_pubsub"),
@@ -684,7 +684,7 @@ func NewSharedMemorySubscriber() (*SharedMemorySubscriber, error) {
         return nil, fmt.Errorf("mmap failed: %v", err)
     }
     
-    sub := &SharedMemorySubscriber{
+    sub := &shared ring buffer subscriber{
         shmFd:   int(fd),
         shmPtr:  ptr,
         shmSize: shmSize,
@@ -698,7 +698,7 @@ func NewSharedMemorySubscriber() (*SharedMemorySubscriber, error) {
 #### Polling Events
 
 ```go
-func (s *SharedMemorySubscriber) Poll(maxEvents int) ([]*GPUEvent, error) {
+func (s *shared ring buffer subscriber) Poll(maxEvents int) ([]*GPUEvent, error) {
     s.mu.Lock()
     defer s.mu.Unlock()
     
@@ -1005,7 +1005,7 @@ See [CUDA_PROBING_EXTENSION_GUIDE.md](./CUDA_PROBING_EXTENSION_GUIDE.md) for det
 
 ## Summary
 
-The **loxilb-gpu-monitor** demonstrates GPU kernel-level instrumentation using bpftime, providing:
+The **loxilb-gpu-monitor** demonstrates GPU kernel-level instrumentation using kernel eBPF, providing:
 
 ✅ **Valuable insights:**
 - Per-kernel execution time

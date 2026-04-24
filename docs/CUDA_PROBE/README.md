@@ -205,7 +205,7 @@ Jump to specific sections based on your current task:
 
 ### 5. Phase 2 Deferred
 **Decision:** CPU-side tracing (Phase 1) shipped first; GPU-side tracing (Phase 2) remains future enhancement  
-**Rationale:** Phase 1 provides 80% of production observability; Phase 2 requires bpftime integration complexity  
+**Rationale:** Phase 1 provides 80% of production observability; Phase 2 requires kernel eBPF integration complexity  
 **Status:** gpu_device_trace.bpf.c exists but not integrated with main monitor  
 **Documents:** [02_PHASE2_GPU_KERNEL_TRACING.md](./02_PHASE2_GPU_KERNEL_TRACING.md)
 
@@ -256,7 +256,7 @@ gpu-ebpf/
 
 **GPU-Side Tracing** (Not yet integrated):
 - 📋 `gpu_device_trace.bpf.c` - GPU kernel execution monitoring
-- 📋 bpftime integration for GPU probes
+- 📋 kernel eBPF integration for GPU probes
 - 📋 Per-warp timing analysis
 - 📋 CPU↔GPU correlation engine
 

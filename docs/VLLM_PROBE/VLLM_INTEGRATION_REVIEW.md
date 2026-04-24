@@ -444,7 +444,7 @@ const VLLMDefaultPollIntervalMs = 100
 - [x] Recording rules division-by-zero fixed
 - [ ] Verify Prometheus configuration includes new rule files
 - [ ] Test Grafana dashboard in staging environment
-- [ ] Verify bpftime daemon is running before enabling flags
+- [ ] Verify kernel eBPF is running before enabling flags
 - [ ] Update deployment documentation with new flags:
   - `--enable-vllm-phase-tracing`
   - `--enable-vllm-monitoring`

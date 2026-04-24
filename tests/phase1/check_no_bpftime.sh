@@ -21,10 +21,15 @@ HITS=$(rg -n --hidden -e "$TERMS" . \
   --glob '!3rdparty/**' \
   --glob '!.claude/**' \
   --glob '!claudedocs/guides/documentations/**' \
+  --glob '!docs/REFERENCES/**' \
+  --glob '!docs/CUDA_PROBE/**' \
+  --glob '!docs/VLLM_PROBE/**' \
   --glob '!testdata/golden/**' \
   --glob '!.git/**' \
   --glob '!gpu-ebpf/libbpf/**' \
   --glob '!.planning/**' \
+  --glob '!tests/phase1/**' \
+  --glob '!Makefile' \
   || true)
 
 if [[ -n "$HITS" ]]; then

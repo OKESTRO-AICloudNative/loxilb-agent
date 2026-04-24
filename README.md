@@ -88,16 +88,17 @@ sudo apt-get install -y clang llvm libbpf-dev linux-headers-$(uname -r) \
   build-essential bison flex iproute2 curl
 
 # AWS Ubuntu/Debian 
-sudo apt-get install -y clang llvm libbpf-dev linux-headers-$(uname -r) \
-  gcc make clang llvm libelf-dev gcc-multilib libpcap-dev vim net-tools \ 
-  linux-tools-aws elfutils dwarves git libbsd-dev bridge-utils wget unzip \
-  build-essential bison flex iproute2 curl
+sudo apt-get install -y \
+  clang llvm libbpf-dev linux-headers-$(uname -r) \
+  gcc make libelf-dev gcc-multilib libpcap-dev vim net-tools \
+  linux-tools-aws elfutils dwarves git libbsd-dev bridge-utils \
+  wget unzip build-essential bison flex iproute2 curl
 
 # RHEL/CentOS
 sudo yum install -y clang llvm libbpf-devel kernel-devel bpftool gcc make 
 
 # Go 1.24
-wget https://go.dev/dl/go1.24.0.linux-amd64.tar.gz && sudo tar -xzf go1.24.0.linux-amd64.tar.gz --directory /usr/local/
+wget https://go.dev/dl/go1.24.3.linux-amd64.tar.gz && sudo tar -xzf go1.24.3.linux-amd64.tar.gz --directory /usr/local/
 export PATH="${PATH}:/usr/local/go/bin"
 
 # CUDA 12.X . The vLLM requires minimum CUDA 12.x
@@ -697,7 +698,6 @@ sudo ./loxilb-ebpf-agent \
   # Monitoring Layers
   --enable-common-probe \
   --enable-vllm-monitoring \
-  --enable-vllm-phase-tracing \
   --enable-vllm-hello-tracing \
   
   # Probe Configuration
@@ -724,7 +724,6 @@ sudo ./loxilb-ebpf-agent \
 | `--grpc-addr` | string | `:50051` | gRPC API server address |
 | `--cuda-lib-paths` | []string | `[]` | Additional CUDA library paths (e.g., PyTorch bundled) |
 | `--enable-vllm-monitoring` | bool | `false` | Enable full vLLM production monitoring (20+ markers) |
-| `--enable-vllm-phase-tracing` | bool | `false` | Enable vLLM prefill/decode phase detection |
 | `--enable-vllm-hello-tracing` | bool | `false` | Enable vLLM hello world marker tracing (verification) |
 | `--enable-common-probe` | bool | `false` | Enable Tier 1 Common Probe monitoring (framework-agnostic) |
 | `--probe-categories` | []string | `["network"]` | Probe categories: network, scheduler, memory, thermal |
@@ -921,7 +920,6 @@ nvml:
 
 # === vLLM Monitoring ===
 enable_vllm_hello_tracing: false     # Hello world marker verification
-enable_vllm_phase_tracing: false     # Prefill/decode phase detection
 enable_vllm_monitoring: true         # Full production monitoring (20+ markers)
 
 # === MCP Server (AI Workload Analysis) ===

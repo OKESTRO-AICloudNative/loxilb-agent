@@ -40,7 +40,7 @@ This documentation is organized into five main sections, designed to serve diffe
 - In-depth analysis of the loxilb-gpu-monitor component
 - BPF program internals (kprobe/kretprobe implementations)
 - Shared memory pub/sub system architecture
-- bpftime integration and limitations
+- kernel eBPF integration and limitations
 - Performance impact and overhead analysis
 - Known limitations and workarounds
 

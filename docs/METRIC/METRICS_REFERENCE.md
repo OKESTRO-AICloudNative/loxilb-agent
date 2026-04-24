@@ -506,8 +506,8 @@ changes(count(loxilb_agent_process_gpu_memory_bytes) by (instance, device_id)[5m
 |-------|----------------|----------|
 | No `ebpf_kernel_launches` | Process started before agent | Restart vLLM |
 | No `cuda_alloc_*` | PyTorch pre-allocated memory | Expected - use sync metrics |
-| No `kernel_execution_time_seconds_bucket` | GPU instrumentation disabled | Enable bpftime for per-kernel metrics |
-| No vLLM metrics | Shared memory not found | Check vLLM startup logs |
+| No `kernel_execution_time_seconds_bucket` | Data source retired in Phase 1; metric name is still registered but emits zeros | Awaiting Phase 2.1 — data source will be restored via a kernel-uprobe path |
+| No vLLM metrics | vLLM marker library not injected | Check vLLM startup logs for libvllm_markers.so |
 
 ### Zero Values
 

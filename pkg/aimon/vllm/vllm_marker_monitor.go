@@ -10,8 +10,8 @@
  * This module implements the FrameworkMonitor interface for vLLM,
  * reading uprobe events from the marker library via ring buffer.
  *
- * Complements the GPU-based phase detection in gpumon/vllm_phase_monitor.go
- * by providing CPU-side visibility into vLLM inference lifecycle.
+ * Provides CPU-side visibility into vLLM inference lifecycle via marker-library
+ * uprobes, with phase (prefill/decode) inferred from marker call sequences.
  *
  * Reference: docs/VLLM_PRODUCTION_INSTRUMENTATION_PLAN.md
  */

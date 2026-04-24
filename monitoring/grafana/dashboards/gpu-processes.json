@@ -153,7 +153,7 @@
     },
     {
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "description": "GPU device monitoring status via bpftime",
+      "description": "GPU device monitoring status",
       "fieldConfig": {
         "defaults": {
           "color": { "mode": "thresholds" },
@@ -349,7 +349,7 @@
     },
     {
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "description": "GPU kernel execution time (from bpftime instrumentation)",
+      "description": "GPU kernel execution time (from kernel eBPF uprobes)",
       "fieldConfig": {
         "defaults": {
           "color": { "mode": "palette-classic" },

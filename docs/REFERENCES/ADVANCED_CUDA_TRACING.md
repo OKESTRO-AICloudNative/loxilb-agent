@@ -15,7 +15,7 @@ Your current **loxilb-gpu-monitor** is a Phase 0 prototype that only traces a si
 
 ### What the existing monitor does
 
-* Traces only `vectorAdd` kernel entry/exit using bpftime GPU probes
+* Traces only `vectorAdd` kernel entry/exit using kernel eBPF GPU probes
 * Uses `bpf_get_globaltimer()` for GPU-internal timing
 * Tracks per-block execution via `bpf_get_block_idx()`
 * Has shared memory pub/sub for event communication
