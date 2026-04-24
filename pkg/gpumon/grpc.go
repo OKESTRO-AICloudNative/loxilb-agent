@@ -20,7 +20,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"log/slog"
 	"net"
 	"sync"
@@ -108,9 +107,9 @@ func (s *grpcServerImpl) Start(ctx context.Context) error {
 	s.running = true
 
 	go func() {
-		log.Printf("[gRPC] Starting server on %s", s.config.ListenAddr)
+		slog.Info("grpc server starting", "addr", s.config.ListenAddr)
 		if err := s.server.Serve(listener); err != nil {
-			log.Printf("[gRPC] Server error: %v", err)
+			slog.Error("grpc server error", "error", err)
 		}
 	}()
 
@@ -137,7 +136,7 @@ func (s *grpcServerImpl) Stop() error {
 	}
 
 	s.running = false
-	log.Printf("[gRPC] Server stopped")
+	slog.Info("grpc server stopped")
 
 	return nil
 }
@@ -284,7 +283,7 @@ func (s *grpcServerImpl) QueryCapacity(ctx context.Context, req *CapacityRequest
 func RegisterGPUHealthService(server *grpc.Server, impl *grpcServerImpl) {
 	// Note: In production, this would use generated protobuf code
 	// For now, we use a simple unary handler approach
-	log.Printf("[gRPC] GPU health service registered")
+	slog.Info("grpc service registered", "service", "GPUHealth")
 }
 
 // JSONHandler wraps the gRPC server with a simple JSON-over-HTTP interface

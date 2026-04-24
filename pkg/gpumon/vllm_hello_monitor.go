@@ -261,7 +261,7 @@ import "C"
 import (
 	"context"
 	"fmt"
-	"log"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -409,9 +409,9 @@ func (m *VLLMHelloMonitor) Start(ctx context.Context) error {
 		return fmt.Errorf("hello monitor already started")
 	}
 
-	log.Printf("[vllm-hello] Starting vLLM hello trace monitor...")
-	log.Printf("[vllm-hello] BPF object: %s", m.bpfObjectPath)
-	log.Printf("[vllm-hello] Library path: %s", m.libraryPath)
+	slog.Info("starting vllm hello trace monitor",
+		"bpf_object", m.bpfObjectPath,
+		"library_path", m.libraryPath)
 
 	// Load BPF object
 	cBPFPath := C.CString(m.bpfObjectPath)
@@ -421,7 +421,7 @@ func (m *VLLMHelloMonitor) Start(ctx context.Context) error {
 	if m.bpfObj == nil {
 		return fmt.Errorf("failed to load BPF object from %s", m.bpfObjectPath)
 	}
-	log.Printf("[vllm-hello] ✅ BPF object loaded")
+	slog.Info("bpf object loaded")
 
 	// Attach uprobe to vllm_mark_hello
 	cProgName := C.CString("trace_vllm_hello")
@@ -437,7 +437,7 @@ func (m *VLLMHelloMonitor) Start(ctx context.Context) error {
 		m.bpfObj = nil
 		return fmt.Errorf("failed to attach uprobe to vllm_mark_hello in %s", m.libraryPath)
 	}
-	log.Printf("[vllm-hello] ✅ Uprobe attached to vllm_mark_hello")
+	slog.Info("uprobe attached", "function", "vllm_mark_hello")
 
 	// Get ring buffer FD
 	cMapName := C.CString("vllm_hello_events")
@@ -452,7 +452,7 @@ func (m *VLLMHelloMonitor) Start(ctx context.Context) error {
 		return fmt.Errorf("failed to get ring buffer FD")
 	}
 	m.ringbufFD = int(ringbufFD)
-	log.Printf("[vllm-hello] ✅ Ring buffer FD: %d", m.ringbufFD)
+	slog.Info("ring buffer fd obtained", "fd", m.ringbufFD)
 
 	// Register monitor and get handle (avoids CGO pointer issues)
 	m.handle = registerMonitor(m)
@@ -466,7 +466,7 @@ func (m *VLLMHelloMonitor) Start(ctx context.Context) error {
 		m.bpfObj = nil
 		return fmt.Errorf("failed to create ring buffer reader")
 	}
-	log.Printf("[vllm-hello] ✅ Ring buffer reader created")
+	slog.Info("ring buffer reader created")
 
 	m.initialized = true
 	m.enabled = true
@@ -475,8 +475,8 @@ func (m *VLLMHelloMonitor) Start(ctx context.Context) error {
 	m.wg.Add(1)
 	go m.pollLoop(ctx)
 
-	log.Printf("[vllm-hello] Monitor initialized and ready to receive events")
-	log.Printf("[vllm-hello] To test: run 'python3 vllm-markers/test_hello.py'")
+	slog.Info("vllm hello monitor initialized and ready to receive events")
+	slog.Info("to test run 'python3 vllm-markers/test_hello.py'")
 
 	return nil
 }
@@ -485,21 +485,21 @@ func (m *VLLMHelloMonitor) Start(ctx context.Context) error {
 func (m *VLLMHelloMonitor) pollLoop(ctx context.Context) {
 	defer m.wg.Done()
 
-	log.Printf("[vllm-hello] Event polling loop started")
+	slog.Info("event polling loop started")
 
 	for {
 		select {
 		case <-m.stopCh:
-			log.Printf("[vllm-hello] Polling loop stopped")
+			slog.Info("polling loop stopped")
 			return
 		case <-ctx.Done():
-			log.Printf("[vllm-hello] Context cancelled, stopping polling")
+			slog.Info("context cancelled, stopping polling")
 			return
 		default:
 			// Poll ring buffer with 100ms timeout
 			ret := C.poll_ringbuf(m.ringbuf, 100)
 			if ret < 0 {
-				log.Printf("[vllm-hello] Ring buffer poll error: %d", ret)
+				slog.Error("ring buffer poll error", "ret", ret)
 			}
 		}
 	}
@@ -549,8 +549,12 @@ func goHandleHelloEvent(handle C.uintptr_t, data unsafe.Pointer, size C.size_t) 
 	}
 
 	// Log the event
-	log.Printf("[VLLM] Hello event: magic=0x%x, sequence=%d, pid=%d, tid=%d, ts=%d",
-		magic, sequence, pid, tid, timestampNs)
+	slog.Debug("vllm hello event",
+		"magic", fmt.Sprintf("0x%x", magic),
+		"sequence", sequence,
+		"pid", pid,
+		"tid", tid,
+		"timestamp_ns", timestampNs)
 
 	return 0
 }
@@ -563,7 +567,7 @@ func (m *VLLMHelloMonitor) Stop() error {
 		return nil
 	}
 
-	log.Printf("[vllm-hello] Stopping hello trace monitor...")
+	slog.Info("stopping hello trace monitor")
 
 	// Close stop channel if not already closed
 	select {
@@ -586,9 +590,9 @@ func (m *VLLMHelloMonitor) Stop() error {
 
 	select {
 	case <-done:
-		log.Printf("[vllm-hello] Polling loop stopped gracefully")
+		slog.Info("polling loop stopped gracefully")
 	case <-time.After(2 * time.Second):
-		log.Printf("[vllm-hello] Polling loop stop timed out")
+		slog.Warn("polling loop stop timed out")
 	}
 
 	// Cleanup BPF resources
@@ -613,8 +617,7 @@ func (m *VLLMHelloMonitor) Stop() error {
 		m.bpfObj = nil
 	}
 
-	log.Printf("[vllm-hello] Hello trace monitor stopped (total events: %d)",
-		atomic.LoadUint64(&m.eventsTotal))
+	slog.Info("hello trace monitor stopped", "events_total", atomic.LoadUint64(&m.eventsTotal))
 
 	return nil
 }

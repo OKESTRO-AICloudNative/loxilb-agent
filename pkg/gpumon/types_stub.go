@@ -20,18 +20,18 @@
 package gpumon
 
 import (
-	"log"
+	"log/slog"
 
 	"github.com/loxilb-io/loxilb-ebpf-agent/options"
 )
 
 // NewEBPFMonitor creates an eBPF monitor - returns mock on non-Linux platforms
 func NewEBPFMonitor(opts interface{}) (EBPFMonitor, error) {
-	log.Printf("[TRACE] NewEBPFMonitor called on non-Linux platform, using mock")
+	slog.Debug("NewEBPFMonitor on non-linux, using mock")
 
 	// Handle *options.Options for compatibility
 	if appOpts, ok := opts.(*options.Options); ok {
-		log.Printf("[TRACE] Options received: sampling_rate=%.2f", appOpts.EBPF.SamplingRate)
+		slog.Debug("options received", "sampling_rate", appOpts.EBPF.SamplingRate)
 	}
 
 	return &mockEBPFMonitor{}, nil
@@ -39,11 +39,11 @@ func NewEBPFMonitor(opts interface{}) (EBPFMonitor, error) {
 
 // NewNVMLMonitor creates an NVML monitor - returns mock on non-Linux platforms
 func NewNVMLMonitor(opts interface{}) (NVMLMonitor, error) {
-	log.Printf("[TRACE] NewNVMLMonitor called on non-Linux platform, using mock")
+	slog.Debug("NewNVMLMonitor on non-linux, using mock")
 
 	// Handle *options.Options for compatibility
 	if appOpts, ok := opts.(*options.Options); ok {
-		log.Printf("[TRACE] NVML enabled in options: %v", appOpts.NVML.Enabled)
+		slog.Debug("nvml enabled in options", "enabled", appOpts.NVML.Enabled)
 	}
 
 	return &mockNVMLMonitor{}, nil

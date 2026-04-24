@@ -20,18 +20,19 @@
 package gpumon
 
 import (
-	"log"
+	"fmt"
+	"log/slog"
 
 	"github.com/loxilb-io/loxilb-ebpf-agent/options"
 )
 
 // NewEBPFMonitor creates an eBPF monitor - uses shared memory implementation on Linux
 func NewEBPFMonitor(opts interface{}) (EBPFMonitor, error) {
-	log.Printf("[TRACE] NewEBPFMonitor called with opts type: %T (using shared memory approach)", opts)
+	slog.Debug("NewEBPFMonitor called", "opts_type", fmt.Sprintf("%T", opts), "approach", "shared memory")
 
 	// Handle *options.Options (from main application)
 	if appOpts, ok := opts.(*options.Options); ok {
-		log.Printf("[TRACE] Converting *options.Options to config (sampling_rate=%.2f)", appOpts.EBPF.SamplingRate)
+		slog.Debug("converting options.Options to config", "sampling_rate", appOpts.EBPF.SamplingRate)
 
 		// Use production-ready shared memory monitor
 		return NewEBPFMonitorReal(appOpts)
@@ -39,24 +40,24 @@ func NewEBPFMonitor(opts interface{}) (EBPFMonitor, error) {
 
 	// Handle direct EBPFMonitorConfig (for backwards compatibility)
 	if config, ok := opts.(*EBPFMonitorConfig); ok {
-		log.Printf("[TRACE] Using EBPFMonitorConfig directly")
+		slog.Debug("using EBPFMonitorConfig directly")
 		return NewEBPFMonitorReal(config)
 	}
 
 	// Default case - use monitor with default config
-	log.Printf("[TRACE] Using default monitor configuration")
+	slog.Debug("using default monitor configuration")
 	return NewEBPFMonitorReal(opts)
 }
 
 // NewNVMLMonitor creates an NVML monitor - uses real implementation on Linux
 func NewNVMLMonitor(opts interface{}) (NVMLMonitor, error) {
-	log.Printf("[TRACE] NewNVMLMonitor called with opts type: %T", opts)
+	slog.Debug("NewNVMLMonitor called", "opts_type", fmt.Sprintf("%T", opts))
 
 	// Handle *options.Options (from main application)
 	if appOpts, ok := opts.(*options.Options); ok {
-		log.Printf("[TRACE] Converting *options.Options to *NVMLConfig (enabled=%v)", appOpts.NVML.Enabled)
+		slog.Debug("converting options.Options to NVMLConfig", "enabled", appOpts.NVML.Enabled)
 		if !appOpts.NVML.Enabled {
-			log.Printf("[TRACE] NVML disabled in config, using mock")
+			slog.Debug("nvml disabled in config, using mock")
 			return &mockNVMLMonitor{}, nil
 		}
 		config := &NVMLConfig{
@@ -68,12 +69,12 @@ func NewNVMLMonitor(opts interface{}) (NVMLMonitor, error) {
 
 	// Handle direct *NVMLConfig (from gpumon package)
 	if config, ok := opts.(*NVMLConfig); ok {
-		log.Printf("[TRACE] Using direct *NVMLConfig")
+		slog.Debug("using direct NVMLConfig")
 		return NewNVMLMonitorReal(config)
 	}
 
 	// Fall back to mock for development/testing
-	log.Printf("[WARN] NewNVMLMonitor: Unknown opts type %T, using mock implementation", opts)
+	slog.Warn("NewNVMLMonitor: unknown opts type, using mock implementation", "opts_type", fmt.Sprintf("%T", opts))
 	return &mockNVMLMonitor{}, nil
 }
 

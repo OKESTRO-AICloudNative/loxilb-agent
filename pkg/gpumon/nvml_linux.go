@@ -101,7 +101,7 @@ import "C"
 import (
 	"context"
 	"fmt"
-	"log"
+	"log/slog"
 	"sync"
 	"time"
 	"unsafe"
@@ -201,7 +201,7 @@ func (n *nvmlMonitorImpl) Start(ctx context.Context) error {
 	n.wg.Add(1)
 	go n.pollLoop()
 
-	log.Printf("[NVML] Monitor started: %d GPU(s) detected", n.deviceCount)
+	slog.Info("nvml monitor started", "gpu_count", n.deviceCount)
 
 	return nil
 }
@@ -230,7 +230,7 @@ func (n *nvmlMonitorImpl) Stop() error {
 	}
 
 	n.running = false
-	log.Printf("[NVML] Monitor stopped")
+	slog.Info("nvml monitor stopped")
 
 	return nil
 }
@@ -281,7 +281,7 @@ func (n *nvmlMonitorImpl) pollLoop() {
 func (n *nvmlMonitorImpl) collectDeviceStats() {
 	newStats := make(map[int]*GPUMetrics)
 
-	log.Printf("[TRACE] NVML collectDeviceStats: deviceCount=%d", n.deviceCount)
+	slog.Debug("nvml collectDeviceStats", "device_count", n.deviceCount)
 
 	for i := 0; i < n.deviceCount; i++ {
 		// Check if we should monitor this device
@@ -301,10 +301,13 @@ func (n *nvmlMonitorImpl) collectDeviceStats() {
 		metrics := n.collectDeviceMetrics(i)
 		if metrics != nil {
 			newStats[i] = metrics
-			log.Printf("[TRACE] NVML device %d: %s, temp=%dC, mem=%dMB/%dMB, util=%d%%",
-				i, metrics.DeviceName, metrics.Temperature,
-				metrics.MemoryUsed/(1024*1024), metrics.MemoryTotal/(1024*1024),
-				metrics.GPUUtilization)
+			slog.Debug("nvml device metrics",
+				"device_id", i,
+				"device_name", metrics.DeviceName,
+				"temperature_c", metrics.Temperature,
+				"memory_used_mb", metrics.MemoryUsed/(1024*1024),
+				"memory_total_mb", metrics.MemoryTotal/(1024*1024),
+				"gpu_utilization_pct", metrics.GPUUtilization)
 		}
 	}
 
@@ -312,7 +315,7 @@ func (n *nvmlMonitorImpl) collectDeviceStats() {
 	n.deviceStats = newStats
 	n.statsMu.Unlock()
 
-	log.Printf("[TRACE] NVML collectDeviceStats: collected %d devices", len(newStats))
+	slog.Debug("nvml collectDeviceStats complete", "collected_count", len(newStats))
 }
 
 // collectDeviceMetrics collects metrics for a single device
@@ -388,7 +391,7 @@ func (n *nvmlMonitorImpl) collectDeviceMetrics(deviceIndex int) *GPUMetrics {
 func (n *nvmlMonitorImpl) collectProcessStats() {
 	newProcessStats := make(map[uint32]*ProcessMetrics)
 
-	log.Printf("[TRACE] NVML collectProcessStats: collecting process info from %d devices", n.deviceCount)
+	slog.Debug("nvml collectProcessStats start", "device_count", n.deviceCount)
 
 	for i := 0; i < n.deviceCount; i++ {
 		device := n.devices[i]
@@ -398,12 +401,12 @@ func (n *nvmlMonitorImpl) collectProcessStats() {
 		ret := C.nvml_device_get_compute_running_processes_wrapper(device, &count, nil)
 
 		if ret != C.NVML_SUCCESS && ret != C.NVML_ERROR_INSUFFICIENT_SIZE {
-			log.Printf("[TRACE] NVML: Failed to get process count for device %d: %d", i, ret)
+			slog.Debug("nvml failed to get process count", "device_id", i, "ret", ret)
 			continue
 		}
 
 		if count == 0 {
-			log.Printf("[TRACE] NVML: No processes running on device %d", i)
+			slog.Debug("nvml no processes running on device", "device_id", i)
 			continue
 		}
 
@@ -412,11 +415,11 @@ func (n *nvmlMonitorImpl) collectProcessStats() {
 		ret = C.nvml_device_get_compute_running_processes_wrapper(device, &count, &processInfos[0])
 
 		if ret != C.NVML_SUCCESS {
-			log.Printf("[TRACE] NVML: Failed to get process info for device %d: %d", i, ret)
+			slog.Debug("nvml failed to get process info", "device_id", i, "ret", ret)
 			continue
 		}
 
-		log.Printf("[TRACE] NVML: Found %d processes on device %d", count, i)
+		slog.Debug("nvml found processes on device", "count", count, "device_id", i)
 
 		// Process each PID
 		for j := C.uint(0); j < count; j++ {
@@ -438,8 +441,10 @@ func (n *nvmlMonitorImpl) collectProcessStats() {
 				}
 			}
 
-			log.Printf("[TRACE] NVML: PID %d on device %d using %d MB GPU memory",
-				pid, i, memUsed/(1024*1024))
+			slog.Debug("nvml pid gpu memory",
+				"pid", pid,
+				"device_id", i,
+				"memory_mb", memUsed/(1024*1024))
 		}
 	}
 
@@ -448,7 +453,7 @@ func (n *nvmlMonitorImpl) collectProcessStats() {
 	n.processStats = newProcessStats
 	n.statsMu.Unlock()
 
-	log.Printf("[TRACE] NVML collectProcessStats: collected %d processes", len(newProcessStats))
+	slog.Debug("nvml collectProcessStats complete", "process_count", len(newProcessStats))
 }
 
 // GetProcessMetrics returns per-process GPU memory metrics from NVML

@@ -19,7 +19,7 @@ package gpumon
 import (
 	"context"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -573,9 +573,9 @@ func (e *prometheusExporterImpl) Start(ctx context.Context) error {
 	e.running = true
 
 	go func() {
-		log.Printf("[Prometheus] Starting server on %s", e.config.ListenAddr)
+		slog.Info("prometheus server starting", "addr", e.config.ListenAddr)
 		if err := e.server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Printf("[Prometheus] Server error: %v", err)
+			slog.Error("prometheus server error", "error", err)
 		}
 	}()
 
@@ -602,12 +602,12 @@ func (e *prometheusExporterImpl) Stop() error {
 
 	if e.server != nil {
 		if err := e.server.Shutdown(ctx); err != nil {
-			log.Printf("[Prometheus] Shutdown error: %v", err)
+			slog.Error("prometheus shutdown error", "error", err)
 		}
 	}
 
 	e.running = false
-	log.Printf("[Prometheus] Server stopped")
+	slog.Info("prometheus server stopped")
 
 	return nil
 }
@@ -616,8 +616,11 @@ func (e *prometheusExporterImpl) Stop() error {
 func (e *prometheusExporterImpl) UpdateMetrics(gpuMetrics map[int]*GPUMetrics, processMetrics map[uint32]*ProcessMetrics, kernelMetrics []GPUKernelMetric, cudaStats map[uint32]*CUDAProcessStats) {
 	start := time.Now()
 
-	log.Printf("[TRACE] Prometheus UpdateMetrics: gpuMetrics=%d, processMetrics=%d, kernelMetrics=%d, cudaStats=%d",
-		len(gpuMetrics), len(processMetrics), len(kernelMetrics), len(cudaStats))
+	slog.Debug("prometheus UpdateMetrics",
+		"gpu_metrics", len(gpuMetrics),
+		"process_metrics", len(processMetrics),
+		"kernel_metrics", len(kernelMetrics),
+		"cuda_stats", len(cudaStats))
 
 	// Update GPU device metrics
 	for _, metrics := range gpuMetrics {
@@ -627,9 +630,13 @@ func (e *prometheusExporterImpl) UpdateMetrics(gpuMetrics map[int]*GPUMetrics, p
 			deviceName = fmt.Sprintf("GPU-%d", metrics.DeviceID)
 		}
 
-		log.Printf("[TRACE] Prometheus: Setting metrics for GPU %s (%s): temp=%d, util=%d%%, mem=%dMB/%dMB",
-			deviceID, deviceName, metrics.Temperature, metrics.GPUUtilization,
-			metrics.MemoryUsed/(1024*1024), metrics.MemoryTotal/(1024*1024))
+		slog.Debug("prometheus setting gpu metrics",
+			"device_id", deviceID,
+			"device_name", deviceName,
+			"temperature_c", metrics.Temperature,
+			"gpu_utilization_pct", metrics.GPUUtilization,
+			"memory_used_mb", metrics.MemoryUsed/(1024*1024),
+			"memory_total_mb", metrics.MemoryTotal/(1024*1024))
 
 		e.gpuTemperature.WithLabelValues(e.instanceID, deviceID, deviceName).Set(float64(metrics.Temperature))
 		e.gpuPowerUsage.WithLabelValues(e.instanceID, deviceID, deviceName).Set(float64(metrics.PowerUsage))
@@ -649,8 +656,10 @@ func (e *prometheusExporterImpl) UpdateMetrics(gpuMetrics map[int]*GPUMetrics, p
 
 		// Calculate and update health score
 		healthScore := CalculateHealthScore(metrics, nil)
-		log.Printf("[TRACE] Prometheus: Health score for GPU %s: overall=%.2f, recommendation=%s",
-			deviceID, healthScore.Overall, healthScore.Recommendation)
+		slog.Debug("prometheus health score",
+			"device_id", deviceID,
+			"overall", healthScore.Overall,
+			"recommendation", healthScore.Recommendation)
 		e.gpuHealthOverall.WithLabelValues(e.instanceID, deviceID, deviceName, healthScore.Recommendation).Set(healthScore.Overall)
 		e.gpuHealthTemp.WithLabelValues(e.instanceID, deviceID, deviceName).Set(healthScore.Temperature)
 		e.gpuHealthMemory.WithLabelValues(e.instanceID, deviceID, deviceName).Set(healthScore.Memory)
@@ -675,8 +684,11 @@ func (e *prometheusExporterImpl) UpdateMetrics(gpuMetrics map[int]*GPUMetrics, p
 		pidKey := fmt.Sprintf("%s_%s", pid, deviceID)
 		currentPIDs[pidKey] = true
 
-		log.Printf("[TRACE] Prometheus: Setting process metrics PID=%s, device=%s, mem=%dMB, kernels=%d",
-			pid, deviceID, metrics.GPUMemoryAllocated/(1024*1024), metrics.KernelLaunches)
+		slog.Debug("prometheus setting process metrics",
+			"pid", pid,
+			"device_id", deviceID,
+			"memory_mb", metrics.GPUMemoryAllocated/(1024*1024),
+			"kernel_launches", metrics.KernelLaunches)
 
 		// Set eBPF-collected metrics (all cumulative values from uprobe tracing)
 		e.processGPUMemory.WithLabelValues(e.instanceID, pid, deviceID, podName, namespace).Set(float64(metrics.GPUMemoryAllocated))
@@ -707,8 +719,13 @@ func (e *prometheusExporterImpl) UpdateMetrics(gpuMetrics map[int]*GPUMetrics, p
 		pidKey := fmt.Sprintf("%s_%s", pidStr, deviceID)
 		currentPIDs[pidKey] = true
 
-		log.Printf("[TRACE] Prometheus: Setting CUDA metrics PID=%s, device=%s, active=%dMB, allocs=%d, frees=%d, sync=%d",
-			pidStr, deviceID, cudaStat.ActiveAllocBytes/(1024*1024), cudaStat.AllocCount, cudaStat.FreeCount, cudaStat.SyncCount)
+		slog.Debug("prometheus setting cuda metrics",
+			"pid", pidStr,
+			"device_id", deviceID,
+			"active_mb", cudaStat.ActiveAllocBytes/(1024*1024),
+			"alloc_count", cudaStat.AllocCount,
+			"free_count", cudaStat.FreeCount,
+			"sync_count", cudaStat.SyncCount)
 
 		// Set all CUDA-specific metrics
 		e.cudaTotalAllocBytes.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.TotalAllocBytes))
@@ -740,7 +757,9 @@ func (e *prometheusExporterImpl) UpdateMetrics(gpuMetrics map[int]*GPUMetrics, p
 			if len(parts) == 2 {
 				pid := parts[0]
 				deviceID := parts[1]
-				log.Printf("[eBPF-CLEANUP] Removing Prometheus metrics for PID=%s, device=%s (process exited)", pid, deviceID)
+				slog.Debug("removing prometheus metrics for exited process",
+					"pid", pid,
+					"device_id", deviceID)
 
 				// Delete from all process metric vectors
 				e.processGPUMemory.DeleteLabelValues(pid, deviceID, "unknown", "unknown")
@@ -772,7 +791,7 @@ func (e *prometheusExporterImpl) UpdateMetrics(gpuMetrics map[int]*GPUMetrics, p
 	// replacement source. Registration scaffolding stays so scrapers do
 	// not break.
 	if len(kernelMetrics) > 0 {
-		log.Printf("[GPU-DEVICE] Updating %d kernel metrics in Prometheus", len(kernelMetrics))
+		slog.Debug("updating kernel metrics in prometheus", "count", len(kernelMetrics))
 		for _, kernel := range kernelMetrics {
 			pidStr := fmt.Sprintf("%d", kernel.PID)
 			kernelName := kernel.KernelName
@@ -784,8 +803,11 @@ func (e *prometheusExporterImpl) UpdateMetrics(gpuMetrics map[int]*GPUMetrics, p
 			if kernel.TotalExecTimeNs > 0 {
 				execTimeSec := float64(kernel.TotalExecTimeNs) / 1e9
 				e.kernelExecutionTime.WithLabelValues(kernelName).Observe(execTimeSec)
-				log.Printf("[GPU-DEVICE] Kernel %s (PID %s): %d calls, %.3f ms total",
-					kernelName, pidStr, kernel.CallCount, execTimeSec*1000)
+				slog.Debug("gpu device kernel exec time",
+					"kernel_name", kernelName,
+					"pid", pidStr,
+					"call_count", kernel.CallCount,
+					"total_ms", execTimeSec*1000)
 			}
 
 			// Record call count per thread/kernel
@@ -796,7 +818,7 @@ func (e *prometheusExporterImpl) UpdateMetrics(gpuMetrics map[int]*GPUMetrics, p
 			}
 		}
 	} else {
-		log.Printf("[GPU-DEVICE] No kernel metrics available (data source pending Phase 2.1)")
+		slog.Debug("no kernel metrics available", "reason", "data source pending Phase 2.1")
 	}
 
 	// Record collection duration
@@ -804,7 +826,7 @@ func (e *prometheusExporterImpl) UpdateMetrics(gpuMetrics map[int]*GPUMetrics, p
 	e.agentCollectionDuration.WithLabelValues("prometheus").Observe(duration)
 
 	if len(gpuMetrics) == 0 {
-		log.Printf("[WARN] Prometheus UpdateMetrics: No GPU metrics received - check NVML monitor")
+		slog.Warn("prometheus update: no gpu metrics received, check nvml monitor")
 	}
 }
 

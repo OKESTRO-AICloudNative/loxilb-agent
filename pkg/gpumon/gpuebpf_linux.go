@@ -22,7 +22,7 @@ package gpumon
 import (
 	"context"
 	"fmt"
-	"log"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -85,8 +85,9 @@ func NewEBPFMonitorReal(opts interface{}) (EBPFMonitor, error) {
 			CUDAUprobeBPFPath:  "gpu-ebpf/programs/.output/cuda_runtime_trace.bpf.o",
 			CUDAUprobeMode:     "auto",
 		}
-		log.Printf("[ebpf-monitor] DEBUG: Config created with AdditionalCUDALibs: %v (from v.CUDALibPaths: %v)",
-			config.AdditionalCUDALibs, v.CUDALibPaths)
+		slog.Debug("ebpf monitor config created",
+			"additional_cuda_libs", config.AdditionalCUDALibs,
+			"cuda_lib_paths", v.CUDALibPaths)
 	case *EBPFMonitorConfig:
 		config = v
 	default:
@@ -114,14 +115,14 @@ func (e *ebpfMonitorImpl) Start(ctx context.Context) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	log.Printf("[ebpf-monitor] Starting kernel uprobe monitor")
+	slog.Info("starting kernel uprobe monitor")
 
 	// Initialize CUDA Uprobe Monitor (kernel uprobes with ring buffer)
 	if e.config.EnableCUDAUprobe {
 		if err := e.initCUDAUprobeMonitor(ctx); err != nil {
-			log.Printf("[ebpf-monitor] CUDA uprobe monitor initialization failed: %v", err)
+			slog.Error("cuda uprobe monitor initialization failed", "error", err)
 		} else {
-			log.Printf("[ebpf-monitor] CUDA uprobe monitor initialized (kernel ring buffer mode)")
+			slog.Info("cuda uprobe monitor initialized", "mode", "kernel ring buffer")
 		}
 	}
 
@@ -131,8 +132,9 @@ func (e *ebpfMonitorImpl) Start(ctx context.Context) error {
 	e.wg.Add(1)
 	go e.healthCheckRoutine(ctx)
 
-	log.Printf("[ebpf-monitor] Started successfully (cuda_uprobe=%v, mode=%s)",
-		e.cudaUprobeEnabled, e.cudaUprobeMonitoringMode)
+	slog.Info("ebpf monitor started successfully",
+		"cuda_uprobe", e.cudaUprobeEnabled,
+		"mode", e.cudaUprobeMonitoringMode)
 	return nil
 }
 
@@ -142,7 +144,7 @@ func (e *ebpfMonitorImpl) Stop() error {
 		return nil // Already stopped
 	}
 
-	log.Printf("[ebpf-monitor] Initiating graceful shutdown")
+	slog.Info("initiating graceful shutdown")
 
 	// Signal all goroutines to stop
 	close(e.stopCh)
@@ -156,9 +158,9 @@ func (e *ebpfMonitorImpl) Stop() error {
 
 	select {
 	case <-done:
-		log.Printf("[ebpf-monitor] All background routines stopped gracefully")
+		slog.Info("all background routines stopped gracefully")
 	case <-time.After(10 * time.Second):
-		log.Printf("[ebpf-monitor] Timeout waiting for graceful shutdown, forcing emergency shutdown")
+		slog.Warn("timeout waiting for graceful shutdown, forcing emergency shutdown")
 		atomic.StoreInt64(&e.emergencyShutdown, 1)
 	}
 
@@ -167,7 +169,7 @@ func (e *ebpfMonitorImpl) Stop() error {
 
 	// Stop CUDA uprobe monitor
 	if e.cudaUprobeMonitor != nil {
-		log.Printf("[ebpf-monitor] Stopping CUDA uprobe monitor")
+		slog.Info("stopping cuda uprobe monitor")
 		e.cudaUprobeMonitor.Stop()
 		e.cudaUprobeMonitor = nil
 		e.cudaUprobeEnabled = false
@@ -179,7 +181,7 @@ func (e *ebpfMonitorImpl) Stop() error {
 	e.mu.Unlock()
 
 	// Final statistics
-	log.Printf("[ebpf-monitor] Shutdown complete")
+	slog.Info("ebpf monitor shutdown complete")
 	close(e.cleanupDone)
 
 	return nil
@@ -255,7 +257,7 @@ func (e *ebpfMonitorImpl) healthCheckRoutine(ctx context.Context) {
 	ticker := time.NewTicker(e.healthCheckInterval)
 	defer ticker.Stop()
 
-	log.Printf("[ebpf-monitor] Health check routine started (interval=%v)", e.healthCheckInterval)
+	slog.Info("health check routine started", "interval", e.healthCheckInterval)
 
 	for {
 		select {
@@ -284,10 +286,11 @@ func (e *ebpfMonitorImpl) performHealthCheck() {
 	e.mu.RUnlock()
 
 	if uprobeEnabled && uprobeMon != nil {
-		log.Printf("[ebpf-monitor] Health check: cuda_uprobe=enabled, events=%d",
-			uprobeMon.GetEventCount())
+		slog.Debug("health check",
+			"cuda_uprobe", "enabled",
+			"events", uprobeMon.GetEventCount())
 	} else {
-		log.Printf("[ebpf-monitor] Health check: cuda_uprobe=disabled")
+		slog.Debug("health check", "cuda_uprobe", "disabled")
 	}
 
 	e.lastHealthCheck = time.Now()
@@ -375,8 +378,9 @@ func (e *ebpfMonitorImpl) initCUDAUprobeMonitor(ctx context.Context) error {
 	e.cudaUprobeEnabled = true
 	e.cudaUprobeMonitoringMode = "kernel-uprobe"
 
-	log.Printf("[ebpf-monitor] CUDA uprobe monitor started (mode=%s, bpf=%s)",
-		e.cudaUprobeMonitoringMode, e.config.CUDAUprobeBPFPath)
+	slog.Info("cuda uprobe monitor started",
+		"mode", e.cudaUprobeMonitoringMode,
+		"bpf_path", e.config.CUDAUprobeBPFPath)
 	return nil
 }
 
