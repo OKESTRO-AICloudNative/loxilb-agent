@@ -22,17 +22,13 @@ package gpumon
 import (
 	"context"
 	"fmt"
-
-	"github.com/prometheus/client_golang/prometheus"
 )
 
-// Stub implementations for vLLM monitoring types on non-Linux platforms
+// Stub implementations for vLLM Hello monitoring types on non-Linux platforms.
+// VLLMMarkerMonitor stubs live in vllm_marker_monitor_wrapper_stub.go (D-17).
 
 // VLLMHelloMonitor stub
 type VLLMHelloMonitor struct{}
-
-// VLLMMarkerMonitor stub
-type VLLMMarkerMonitor struct{}
 
 // VLLMHelloMetrics stub
 type VLLMHelloMetrics struct{}
@@ -44,21 +40,8 @@ type VLLMHelloMonitorConfig struct {
 	EnableMetrics bool
 }
 
-// VLLMMarkerMonitorConfig stub
-type VLLMMarkerMonitorConfig struct {
-	BPFObjectPath string
-	LibraryPath   string
-	EnableMetrics bool
-	InstanceID    string
-}
-
 // NewVLLMHelloMonitor stub
 func NewVLLMHelloMonitor(cfg *VLLMHelloMonitorConfig) (*VLLMHelloMonitor, error) {
-	return nil, fmt.Errorf("vLLM monitoring not supported on non-Linux platforms")
-}
-
-// NewVLLMMarkerMonitor stub
-func NewVLLMMarkerMonitor(cfg *VLLMMarkerMonitorConfig) (*VLLMMarkerMonitor, error) {
 	return nil, fmt.Errorf("vLLM monitoring not supported on non-Linux platforms")
 }
 
@@ -74,20 +57,6 @@ func (m *VLLMHelloMonitor) Start(ctx context.Context) error {
 
 func (m *VLLMHelloMonitor) Stop() {
 	// Silent no-op
-}
-
-// VLLMMarkerMonitor stub methods
-func (m *VLLMMarkerMonitor) Start(ctx context.Context) error {
-	return fmt.Errorf("not supported on non-Linux platforms")
-}
-
-func (m *VLLMMarkerMonitor) Close(ctx context.Context) error {
-	return nil
-}
-
-// GetMetrics returns nil on non-Linux (no Prometheus collectors to register).
-func (m *VLLMMarkerMonitor) GetMetrics() []prometheus.Collector {
-	return nil
 }
 
 // VLLMHelloMetrics stub methods
