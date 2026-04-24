@@ -47,7 +47,6 @@ data:
 
     # vLLM monitoring configuration
     enable_vllm_hello_tracing: false   # Verification tracing (test only)
-    enable_vllm_phase_tracing: false   # Prefill/decode phase detection
     enable_vllm_monitoring: false      # Full vLLM production monitoring (20+ markers)
 
     # Common Probe (Tier 1) monitoring - framework-agnostic

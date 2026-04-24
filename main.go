@@ -65,7 +65,6 @@ Provides real-time GPU resource monitoring and intelligent endpoint health manag
 
 	// vLLM monitoring flags
 	rootCmd.PersistentFlags().BoolVar(&opts.EnableVLLMHelloTracing, "enable-vllm-hello-tracing", false, "Enable vLLM hello world marker tracing (verification)")
-	rootCmd.PersistentFlags().BoolVar(&opts.EnableVLLMPhaseTracing, "enable-vllm-phase-tracing", false, "Enable vLLM prefill/decode phase detection")
 	rootCmd.PersistentFlags().BoolVar(&opts.EnableVLLMMonitoring, "enable-vllm-monitoring", false, "Enable full vLLM production monitoring (20+ markers)")
 
 	// Common Probe (Tier 1) monitoring flags

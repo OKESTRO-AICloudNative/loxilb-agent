@@ -28,10 +28,10 @@
  * - Attaching uprobes to libcudart.so functions
  * - Reading events from kernel ring buffer
  *
- * Key differences from SharedMemorySubscriber:
- * - Kernel uprobes (not bpftime userspace)
- * - Ring buffer (not HASH maps + shared memory)
- * - Direct Go integration (no C IPC layer)
+ * Implementation notes:
+ * - Uses kernel uprobes attached to libcudart.so functions
+ * - Streams events through a kernel ring buffer (not HASH maps + IPC)
+ * - Direct Go integration via cilium/ebpf (no C IPC layer)
  *
  * Critical Implementation Lessons (from cuda_runtime_monitor.c):
  * 1. func_name specification: Always specify function name explicitly
@@ -254,14 +254,14 @@ var cudaFunctions = []struct {
 	{"cudaMemsetAsync", true},
 	{"cudaMemGetInfo", true},
 	// Kernel launch
-	// NOTE: cudaLaunchKernel uprobe disabled by default to avoid conflicts with bpftime GPU patching
-	// When bpftime intercepts __cudaRegisterFatBinary for GPU kernel instrumentation,
-	// having a uprobe on cudaLaunchKernel causes crashes in patched kernels.
-	// To enable: set ENABLE_CUDA_LAUNCH_KERNEL_UPROBE=1 environment variable
-	// {"cudaLaunchKernel", true},  // DISABLED - conflicts with bpftime
+	// NOTE: the legacy `cudaLaunchKernel` symbol uprobe is disabled by default.
+	// It is retained as a tunable opt-in via ENABLE_CUDA_LAUNCH_KERNEL_UPROBE=1
+	// pending re-evaluation in a later phase. Modern launch variants below
+	// (used by PyTorch/vLLM in CUDA 11.2+) are always attached.
+	// {"cudaLaunchKernel", true},  // disabled by default; toggle via env var
 	//
-	// Modern CUDA kernel launch variants (CUDA 11.2+) - these don't conflict with bpftime
-	// PyTorch/vLLM primarily use these instead of the legacy cudaLaunchKernel
+	// Modern CUDA kernel launch variants (CUDA 11.2+).
+	// PyTorch/vLLM primarily use these instead of the legacy cudaLaunchKernel.
 	{"cudaLaunchKernel_ptsz", true},    // Per-thread default stream (PyTorch uses this!)
 	{"cudaLaunchKernelExC", true},      // Extended configuration
 	{"cudaLaunchKernelExC_ptsz", true}, // Extended + per-thread stream
@@ -309,12 +309,12 @@ func NewCUDAUprobeMonitor(config *CUDAUprobeConfig) (*CUDAUprobeMonitor, error) 
 		"bpf_path":    config.BPFObjectPath,
 	}).Info("[CUDA-UPROBE] Initializing uprobe monitor")
 
-	// Check if cudaLaunchKernel uprobe should be enabled (disabled by default to avoid bpftime conflicts)
+	// Check if the legacy cudaLaunchKernel uprobe should be enabled (disabled by default).
 	enableLaunchKernelUprobe := os.Getenv("ENABLE_CUDA_LAUNCH_KERNEL_UPROBE") == "1"
 	if enableLaunchKernelUprobe {
-		logrus.Warn("[CUDA-UPROBE] cudaLaunchKernel uprobe enabled - may conflict with bpftime GPU patching")
+		logrus.Warn("[CUDA-UPROBE] legacy cudaLaunchKernel uprobe enabled via env override")
 	} else {
-		logrus.Info("[CUDA-UPROBE] cudaLaunchKernel uprobe disabled (avoids bpftime conflicts)")
+		logrus.Info("[CUDA-UPROBE] legacy cudaLaunchKernel uprobe disabled (default)")
 	}
 
 	// Discover ALL CUDA runtime libraries (system + PyTorch + TensorFlow + etc.)

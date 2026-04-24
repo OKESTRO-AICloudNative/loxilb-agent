@@ -73,7 +73,12 @@ type CUDAProcessStats struct {
 	DeviceID            uint32 `json:"device_id"`
 }
 
-// GPUKernelMetric represents GPU kernel execution metrics from bpftime ring buffer
+// GPUKernelMetric represents GPU kernel execution metrics.
+//
+// Phase 1 (DEAD-01) removed the previous data source that populated this
+// struct. The type is preserved as the contract for the four
+// loxilb_agent_kernel_* Prometheus metrics and Phase 2.1 (METRICS-01) will
+// wire a replacement source.
 type GPUKernelMetric struct {
 	PID             uint32    `json:"pid"`                // Process ID
 	DeviceID        uint32    `json:"device_id"`          // GPU device ID
@@ -83,7 +88,11 @@ type GPUKernelMetric struct {
 	LastUpdated     time.Time `json:"last_updated"`       // Last time this metric was updated
 }
 
-// GPUEventType represents types of GPU events from shared memory
+// GPUEventType represents types of GPU events.
+//
+// The previous event-stream consumer was removed in Phase 1 (DEAD-01). The
+// enum and GPUEvent struct are retained as a typed vocabulary for any
+// future event source.
 type GPUEventType uint32
 
 const (
@@ -99,7 +108,7 @@ const (
 	GPUEventHeartbeat     GPUEventType = 10
 )
 
-// GPUEvent represents a GPU event from shared memory
+// GPUEvent represents a GPU event observed from a kernel/userspace probe.
 type GPUEvent struct {
 	Timestamp  time.Time
 	EventType  GPUEventType
@@ -137,14 +146,10 @@ type EBPFMonitorConfig struct {
 	HealthCheckEnabled bool   // Enable probe health monitoring
 	TraceLevel         int    // eBPF trace level
 
-	// GPU Device Monitoring (bpftime integration)
-	EnableGPUDeviceReader bool   // Enable reading from bpftime shared memory
-	BpftimeShmPath        string // Path to bpftime shared memory
-
-	// CUDA Uprobe Monitoring (kernel uprobes with ring buffer - no shared memory)
+	// CUDA Uprobe Monitoring (kernel uprobes with ring buffer)
 	EnableCUDAUprobe  bool   // Enable CUDA Runtime API monitoring via kernel uprobes
 	CUDAUprobeBPFPath string // Path to cuda_runtime_trace.bpf.o
-	CUDAUprobeMode    string // "auto", "kernel-only", "bpftime-only" - default "auto"
+	CUDAUprobeMode    string // "auto" or "kernel-only" - default "auto"
 }
 
 // DefaultEBPFConfig returns default eBPF configuration
@@ -162,12 +167,10 @@ func DefaultEBPFConfig() *EBPFMonitorConfig {
 		FallbackEnabled:       true,
 		HealthCheckEnabled:    true,
 		TraceLevel:            0,
-		EnableGPUDeviceReader: true,
-		BpftimeShmPath:        "/dev/shm/gpu_events_pubsub",
 		// CUDA Uprobe defaults - auto mode tries kernel uprobes first
 		EnableCUDAUprobe:  true,
 		CUDAUprobeBPFPath: "gpu-ebpf/programs/.output/cuda_runtime_trace.bpf.o",
-		CUDAUprobeMode:    "auto", // auto, kernel-only, bpftime-only
+		CUDAUprobeMode:    "auto", // auto, kernel-only
 	}
 }
 
@@ -187,8 +190,8 @@ type EBPFMonitor interface {
 	Start(ctx context.Context) error
 	Stop() error
 	GetProcessStats() map[uint32]*ProcessMetrics
-	IsDeviceMonitoringEnabled() bool                  // Phase 1 MVP: Check if GPU device monitoring is active
-	GetKernelMetrics() ([]GPUKernelMetric, error)     // Phase 1: Get GPU kernel metrics from bpftime
+	IsDeviceMonitoringEnabled() bool                  // True when GPU device-internal monitoring is wired (always false until Phase 2.1 METRICS-01)
+	GetKernelMetrics() ([]GPUKernelMetric, error)     // GPU kernel metrics; returns nil/nil until Phase 2.1 wires a data source (Phase 1 DEAD-01 removed the previous source)
 	GetCUDAUprobeStats() map[uint32]*CUDAProcessStats // Get detailed CUDA runtime statistics from uprobe monitor
 }
 

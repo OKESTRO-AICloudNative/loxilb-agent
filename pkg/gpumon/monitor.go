@@ -36,12 +36,8 @@ type GPUMonitor struct {
 	grpcAPI  GRPCServer
 
 	// vLLM monitoring components
-	vllmHelloMon  *VLLMHelloMonitor
-	vllmMarkerMon *VLLMMarkerMonitor
-
-	// vLLM Phase Detection (prefill/decode monitoring)
-	vllmPhaseMon     *VLLMPhaseMonitor
-	vllmMetrics      *VLLMMetricsExporter
+	vllmHelloMon     *VLLMHelloMonitor
+	vllmMarkerMon    *VLLMMarkerMonitor
 	vllmHelloMetrics *VLLMHelloMetrics
 
 	// Common Probe (Tier 1) monitoring
@@ -143,35 +139,6 @@ func NewGPUMonitor(opts *options.Options) (*GPUMonitor, error) {
 		}
 	} else {
 		logrus.Debug("[GPU-Monitor] vLLM monitoring is disabled")
-	}
-
-	// Initialize vLLM Phase Detection (prefill/decode phase metrics)
-	// This is separate from the marker-based monitoring above
-	if opts.EnableVLLMPhaseTracing {
-		logrus.Info("[GPU-Monitor] Initializing vLLM phase detection monitor...")
-
-		// Create phase monitor
-		vllmPhaseMon := NewVLLMPhaseMonitor(nil) // Use default config
-		if vllmPhaseMon.IsAvailable() {
-			if err := vllmPhaseMon.Initialize(); err != nil {
-				logrus.Warnf("[GPU-Monitor] Failed to initialize vLLM phase monitor: %v", err)
-			} else {
-				monitor.vllmPhaseMon = vllmPhaseMon
-
-				// Create and register metrics exporter
-				vllmMetrics := NewVLLMMetricsExporter(vllmPhaseMon, &VLLMMetricsConfig{
-					Namespace: "loxilb_agent",
-				})
-				if err := vllmMetrics.Register(); err != nil {
-					logrus.Warnf("[GPU-Monitor] Failed to register vLLM metrics: %v", err)
-				} else {
-					monitor.vllmMetrics = vllmMetrics
-					logrus.Info("[GPU-Monitor] vLLM phase metrics registered with Prometheus")
-				}
-			}
-		} else {
-			logrus.Info("[GPU-Monitor] vLLM phase detection BPF maps not available (bpftime not running?)")
-		}
 	}
 
 	// Initialize vLLM hello world metrics (for verification testing)
@@ -298,15 +265,6 @@ func (g *GPUMonitor) Start(ctx context.Context) error {
 		}
 	}
 
-	// Start vLLM phase detection polling if enabled
-	if g.vllmPhaseMon != nil {
-		if err := g.vllmPhaseMon.StartPolling(); err != nil {
-			logrus.Warnf("Failed to start vLLM phase polling: %v", err)
-		} else {
-			logrus.Info("vLLM phase detection polling started")
-		}
-	}
-
 	// Start Common Probe monitoring if enabled
 	if g.commonProbeMon != nil {
 		if err := g.commonProbeMon.Start(ctx); err != nil {
@@ -352,14 +310,6 @@ func (g *GPUMonitor) Close() error {
 	}
 	if g.vllmHelloMon != nil {
 		g.vllmHelloMon.Stop()
-	}
-
-	// Stop vLLM phase detection and unregister metrics
-	if g.vllmPhaseMon != nil {
-		g.vllmPhaseMon.Close()
-	}
-	if g.vllmMetrics != nil {
-		g.vllmMetrics.Unregister()
 	}
 
 	if g.nvmlMon != nil {
@@ -488,7 +438,7 @@ func (g *GPUMonitor) collectAndProcess() {
 
 	logrus.WithField("merged_process_count", len(processMetrics)).Info("[TRACE] Final merged process metrics count")
 
-	// Collect GPU kernel metrics from bpftime (Phase 1)
+	// Collect GPU kernel metrics (data source pending Phase 2.1; see DEAD-01)
 	var kernelMetrics []GPUKernelMetric
 	if g.ebpfMon != nil && g.ebpfMon.IsDeviceMonitoringEnabled() {
 		metrics, err := g.ebpfMon.GetKernelMetrics()
@@ -556,15 +506,6 @@ func (g *GPUMonitor) collectAndProcess() {
 		}
 	} else {
 		logrus.Warn("[TRACE] exporter is nil, skipping UpdateMetrics")
-	}
-
-	// Update vLLM phase detection metrics
-	if g.vllmMetrics != nil {
-		if err := g.vllmMetrics.Update(); err != nil {
-			logrus.WithError(err).Debug("[vLLM] Failed to update phase metrics")
-		} else {
-			logrus.Debug("[vLLM] Phase metrics updated")
-		}
 	}
 
 	duration := time.Since(start)

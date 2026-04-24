@@ -102,7 +102,11 @@ type prometheusExporterImpl struct {
 	agentCollectionDuration *prometheus.HistogramVec
 	agentCollectionErrors   *prometheus.CounterVec
 
-	// Phase 1 MVP: GPU Device-Internal Metrics (bpftime integration)
+	// GPU Device-Internal Metrics scaffolding.
+	// The previous data source for these metrics was removed in Phase 1
+	// (DEAD-01). Names and registration are preserved as the contract with
+	// external scrapers; values will repopulate when Phase 2.1 (METRICS-01)
+	// wires a replacement source.
 	kernelThreadExitTime       *prometheus.GaugeVec
 	kernelThreadExecCount      *prometheus.GaugeVec
 	kernelExecutionTime        *prometheus.HistogramVec
@@ -739,7 +743,10 @@ func (e *prometheusExporterImpl) UpdateMetrics(gpuMetrics map[int]*GPUMetrics, p
 	e.activePIDs = currentPIDs
 	e.pidsMu.Unlock()
 
-	// Update GPU kernel metrics from bpftime (Phase 1)
+	// Update GPU kernel-execution metrics. Source removed in Phase 1
+	// (DEAD-01); kernelMetrics will be empty until Phase 2.1 wires a
+	// replacement source. Registration scaffolding stays so scrapers do
+	// not break.
 	if len(kernelMetrics) > 0 {
 		log.Printf("[GPU-DEVICE] Updating %d kernel metrics in Prometheus", len(kernelMetrics))
 		for _, kernel := range kernelMetrics {
@@ -765,7 +772,7 @@ func (e *prometheusExporterImpl) UpdateMetrics(gpuMetrics map[int]*GPUMetrics, p
 			}
 		}
 	} else {
-		log.Printf("[GPU-DEVICE] No kernel metrics available (bpftime may not be running)")
+		log.Printf("[GPU-DEVICE] No kernel metrics available (data source pending Phase 2.1)")
 	}
 
 	// Record collection duration

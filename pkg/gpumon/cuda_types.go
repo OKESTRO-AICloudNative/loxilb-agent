@@ -22,9 +22,10 @@ package gpumon
 // The structures here are used by cuda_uprobe.go to parse events received
 // from the kernel ring buffer WITHOUT shared memory IPC.
 
-// CUDATraceEventType matches enum gpu_event_type in gpu_trace_events.h
-// This is for kernel uprobe events (cuda_runtime_trace.bpf.c)
-// Separate from GPUEventType which is for bpftime shared memory events
+// CUDATraceEventType matches enum gpu_event_type in gpu_trace_events.h.
+// This is for kernel uprobe events (cuda_runtime_trace.bpf.c).
+// Distinct from GPUEventType, which describes events at the
+// process/device-monitoring level.
 type CUDATraceEventType uint32
 
 const (
@@ -55,7 +56,8 @@ const (
 	// Process lifecycle events
 	CUDAEventProcessExit CUDATraceEventType = 40
 
-	// GPU-side kernel execution events (Phase 2 - bpftime)
+	// GPU-side kernel execution events (reserved enum values; producer
+	// removed in Phase 1 DEAD-01).
 	CUDAEventKernelEntry    CUDATraceEventType = 100
 	CUDAEventKernelExit     CUDATraceEventType = 101
 	CUDAEventWarpDivergence CUDATraceEventType = 102
@@ -237,7 +239,7 @@ type CUDATraceEvent struct {
 
 // Ring buffer and map size constants (from gpu_trace_events.h)
 const (
-	// Ring buffer size - 256KB for bpftime compatibility, can increase for kernel
+	// Ring buffer size - 256KB default for the kernel uprobe ring buffer
 	GPUTraceRingbufSize = 256 * 1024
 
 	// Map sizes

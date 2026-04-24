@@ -22,15 +22,11 @@ package gpumon
 import (
 	"context"
 	"fmt"
+
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 // Stub implementations for vLLM monitoring types on non-Linux platforms
-
-// VLLMPhaseMonitor stub
-type VLLMPhaseMonitor struct{}
-
-// VLLMMetricsExporter stub
-type VLLMMetricsExporter struct{}
 
 // VLLMHelloMonitor stub
 type VLLMHelloMonitor struct{}
@@ -40,20 +36,6 @@ type VLLMMarkerMonitor struct{}
 
 // VLLMHelloMetrics stub
 type VLLMHelloMetrics struct{}
-
-// VLLMPhaseMetrics stub
-type VLLMPhaseMetrics struct{}
-
-// VLLMPhaseSummary stub
-type VLLMPhaseSummary struct{}
-
-// VLLMPhaseConfig stub
-type VLLMPhaseConfig struct{}
-
-// VLLMMetricsConfig stub
-type VLLMMetricsConfig struct {
-	Namespace string
-}
 
 // VLLMHelloMonitorConfig stub
 type VLLMHelloMonitorConfig struct {
@@ -67,16 +49,7 @@ type VLLMMarkerMonitorConfig struct {
 	BPFObjectPath string
 	LibraryPath   string
 	EnableMetrics bool
-}
-
-// NewVLLMPhaseMonitor stub
-func NewVLLMPhaseMonitor(cfg interface{}) *VLLMPhaseMonitor {
-	return &VLLMPhaseMonitor{}
-}
-
-// NewVLLMMetricsExporter stub
-func NewVLLMMetricsExporter(monitor *VLLMPhaseMonitor, cfg *VLLMMetricsConfig) *VLLMMetricsExporter {
-	return &VLLMMetricsExporter{}
+	InstanceID    string
 }
 
 // NewVLLMHelloMonitor stub
@@ -94,60 +67,6 @@ func NewVLLMHelloMetrics(namespace string) *VLLMHelloMetrics {
 	return &VLLMHelloMetrics{}
 }
 
-// VLLMPhaseMonitor stub methods
-func (m *VLLMPhaseMonitor) IsAvailable() bool {
-	return false
-}
-
-func (m *VLLMPhaseMonitor) Initialize() error {
-	return fmt.Errorf("not supported on non-Linux platforms")
-}
-
-func (m *VLLMPhaseMonitor) StartPolling() error {
-	return fmt.Errorf("not supported on non-Linux platforms")
-}
-
-func (m *VLLMPhaseMonitor) Close() error {
-	return nil
-}
-
-func (m *VLLMPhaseMonitor) GetPrefillMetrics() (*VLLMPhaseMetrics, error) {
-	return nil, fmt.Errorf("not supported on non-Linux platforms")
-}
-
-func (m *VLLMPhaseMonitor) GetDecodeMetrics() (*VLLMPhaseMetrics, error) {
-	return nil, fmt.Errorf("not supported on non-Linux platforms")
-}
-
-func (m *VLLMPhaseMonitor) GetRawSummaries() (*VLLMPhaseSummary, *VLLMPhaseSummary) {
-	return nil, nil
-}
-
-func (m *VLLMPhaseMonitor) GetConfig() (*VLLMPhaseConfig, error) {
-	return nil, fmt.Errorf("not supported on non-Linux platforms")
-}
-
-func (m *VLLMPhaseMonitor) GetStatistics() (uint64, uint64, uint64) {
-	return 0, 0, 0
-}
-
-// VLLMMetricsExporter stub methods
-func (e *VLLMMetricsExporter) Register() error {
-	return nil // Silent no-op on non-Linux
-}
-
-func (e *VLLMMetricsExporter) Unregister() {
-	// Silent no-op on non-Linux
-}
-
-func (e *VLLMMetricsExporter) Update() error {
-	return nil // Silent no-op on non-Linux
-}
-
-func (e *VLLMMetricsExporter) GetMonitor() *VLLMPhaseMonitor {
-	return nil
-}
-
 // VLLMHelloMonitor stub methods
 func (m *VLLMHelloMonitor) Start(ctx context.Context) error {
 	return fmt.Errorf("not supported on non-Linux platforms")
@@ -163,6 +82,11 @@ func (m *VLLMMarkerMonitor) Start(ctx context.Context) error {
 }
 
 func (m *VLLMMarkerMonitor) Close(ctx context.Context) error {
+	return nil
+}
+
+// GetMetrics returns nil on non-Linux (no Prometheus collectors to register).
+func (m *VLLMMarkerMonitor) GetMetrics() []prometheus.Collector {
 	return nil
 }
 

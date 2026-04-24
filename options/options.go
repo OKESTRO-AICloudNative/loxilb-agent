@@ -50,7 +50,6 @@ type Options struct {
 
 	// vLLM monitoring configuration
 	EnableVLLMHelloTracing bool `yaml:"enable_vllm_hello_tracing"` // Enable vLLM hello world tracing
-	EnableVLLMPhaseTracing bool `yaml:"enable_vllm_phase_tracing"` // Enable vLLM phase detection
 	EnableVLLMMonitoring   bool `yaml:"enable_vllm_monitoring"`    // Enable full vLLM production monitoring
 
 	// Common Probe (Tier 1) monitoring configuration
@@ -186,7 +185,6 @@ func (o *Options) LoadConfigWithOverrides(cliOverrides map[string]bool) error {
 	cmdLineTraceLevel := o.TraceLevel
 	cmdLineConfigFile := o.ConfigFile
 	cmdLineEnableVLLMHelloTracing := o.EnableVLLMHelloTracing
-	cmdLineEnableVLLMPhaseTracing := o.EnableVLLMPhaseTracing
 	cmdLineEnableVLLMMonitoring := o.EnableVLLMMonitoring
 	cmdLineEnableCommonProbe := o.EnableCommonProbe
 	cmdLineProbeCategories := o.ProbeCategories
@@ -249,9 +247,6 @@ func (o *Options) LoadConfigWithOverrides(cliOverrides map[string]bool) error {
 	}
 	if wasSet("enable-vllm-hello-tracing") {
 		o.EnableVLLMHelloTracing = cmdLineEnableVLLMHelloTracing
-	}
-	if wasSet("enable-vllm-phase-tracing") {
-		o.EnableVLLMPhaseTracing = cmdLineEnableVLLMPhaseTracing
 	}
 	if wasSet("enable-vllm-monitoring") {
 		o.EnableVLLMMonitoring = cmdLineEnableVLLMMonitoring
@@ -326,9 +321,6 @@ func (o *Options) LoadConfigWithOverrides(cliOverrides map[string]bool) error {
 			}
 			if wasSet("enable-vllm-hello-tracing") {
 				o.EnableVLLMHelloTracing = cmdLineEnableVLLMHelloTracing
-			}
-			if wasSet("enable-vllm-phase-tracing") {
-				o.EnableVLLMPhaseTracing = cmdLineEnableVLLMPhaseTracing
 			}
 			if wasSet("enable-vllm-monitoring") {
 				o.EnableVLLMMonitoring = cmdLineEnableVLLMMonitoring
