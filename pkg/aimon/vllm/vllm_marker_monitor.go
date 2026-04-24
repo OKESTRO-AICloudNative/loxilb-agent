@@ -24,7 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -298,7 +298,7 @@ func (m *VLLMMarkerMonitor) Initialize(ctx context.Context) error {
 	m.metrics.KVCacheHitRatio.WithLabelValues(labelValues...).Set(0)
 
 	m.initialized = true
-	log.Printf("[vllm-marker-monitor] Initialized (lib=%s)", m.markerLibPath)
+	slog.Info("vllm marker monitor initialized", "marker_lib_path", m.markerLibPath)
 	return nil
 }
 
@@ -331,7 +331,7 @@ func (m *VLLMMarkerMonitor) LoadEBPFPrograms(ctx context.Context) error {
 	}
 	m.ringBuf = rb
 
-	log.Printf("[vllm-marker-monitor] BPF programs loaded from %s", m.bpfObjPath)
+	slog.Info("bpf programs loaded", "bpf_obj_path", m.bpfObjPath)
 	return nil
 }
 
@@ -386,7 +386,7 @@ func (m *VLLMMarkerMonitor) AttachProbes(ctx context.Context, pid int) error {
 	for _, target := range probeTargets {
 		prog := m.collection.Programs[target.progName]
 		if prog == nil {
-			log.Printf("[vllm-marker-monitor] Warning: program %s not found", target.progName)
+			slog.Warn("program not found", "program", target.progName)
 			continue
 		}
 
@@ -394,7 +394,7 @@ func (m *VLLMMarkerMonitor) AttachProbes(ctx context.Context, pid int) error {
 			PID: pid,
 		})
 		if err != nil {
-			log.Printf("[vllm-marker-monitor] Warning: failed to attach uprobe %s: %v", target.funcName, err)
+			slog.Warn("failed to attach uprobe", "function", target.funcName, "error", err)
 			if m.selfMetrics != nil {
 				m.selfMetrics.UprobeAttachErrors.WithLabelValues(m.instance, target.funcName).Inc()
 			}
@@ -405,7 +405,7 @@ func (m *VLLMMarkerMonitor) AttachProbes(ctx context.Context, pid int) error {
 
 	m.links[pid] = pidLinks
 	m.attachedPIDs[pid] = struct{}{}
-	log.Printf("[vllm-marker-monitor] Attached %d uprobes to PID %d", len(pidLinks), pid)
+	slog.Info("attached uprobes", "count", len(pidLinks), "pid", pid)
 	return nil
 }
 
@@ -427,7 +427,7 @@ func (m *VLLMMarkerMonitor) DetachProbes(ctx context.Context, pid int) error {
 	}
 	delete(m.attachedPIDs, pid)
 
-	log.Printf("[vllm-marker-monitor] Detached uprobes from PID %d", pid)
+	slog.Info("detached uprobes", "pid", pid)
 	return nil
 }
 
@@ -472,9 +472,9 @@ func (m *VLLMMarkerMonitor) discoverAndAttachProcesses(ctx context.Context) erro
 			// Extract the actual library path from maps
 			actualLibPath := m.extractLibraryPath(maps)
 			if actualLibPath != "" && actualLibPath != m.markerLibPath {
-				log.Printf("[vllm-marker-monitor] ⚠️  Process PID=%d loaded library from: %s", pid, actualLibPath)
-				log.Printf("[vllm-marker-monitor] ⚠️  Agent configured for: %s", m.markerLibPath)
-				log.Printf("[vllm-marker-monitor] 🔄 Updating library path to match running process")
+				slog.Warn("vllm process loaded library from unexpected path", "pid", pid, "actual_path", actualLibPath)
+				slog.Warn("agent configured for different library path", "configured_path", m.markerLibPath)
+				slog.Warn("updating library path to match running process")
 				m.markerLibPath = actualLibPath
 			}
 
@@ -488,13 +488,13 @@ func (m *VLLMMarkerMonitor) discoverAndAttachProcesses(ctx context.Context) erro
 			// Check if it's Python-related (python, python3, or vllm/VLLM process)
 			cmdStr := strings.ToLower(string(cmdline))
 			if strings.Contains(cmdStr, "python") || strings.Contains(cmdStr, "vllm") {
-				log.Printf("[vllm-marker-monitor] 🔍 Found NEW vLLM process: PID=%d", pid)
+				slog.Info("found new vllm process", "pid", pid)
 
 				// Attach uprobes to this process
 				if err := m.AttachProbes(ctx, pid); err != nil {
-					log.Printf("[vllm-marker-monitor] ⚠️  Failed to attach to PID %d: %v", pid, err)
+					slog.Error("failed to attach to pid", "pid", pid, "error", err)
 				} else {
-					log.Printf("[vllm-marker-monitor] ✅ Successfully attached to PID %d", pid)
+					slog.Info("successfully attached to pid", "pid", pid)
 					attached++
 					newlyAttached++
 				}
@@ -503,11 +503,11 @@ func (m *VLLMMarkerMonitor) discoverAndAttachProcesses(ctx context.Context) erro
 	}
 
 	if attached == 0 {
-		log.Printf("[vllm-marker-monitor] ⚠️  No vLLM processes found with libvllm_markers.so loaded")
-		log.Printf("[vllm-marker-monitor] Make sure vLLM is running and has imported the markers module")
-		log.Printf("[vllm-marker-monitor] Check: lsof | grep libvllm_markers.so")
+		slog.Warn("no vllm processes found with libvllm_markers.so loaded")
+		slog.Warn("make sure vllm is running and has imported the markers module")
+		slog.Warn("check: lsof | grep libvllm_markers.so")
 	} else if newlyAttached > 0 {
-		log.Printf("[vllm-marker-monitor] ✅ Attached to %d vLLM process(es) (%d newly attached)", attached, newlyAttached)
+		slog.Info("attached to vllm processes", "total", attached, "newly_attached", newlyAttached)
 	}
 	// Don't log if just re-discovering already-attached processes
 
@@ -568,7 +568,7 @@ func (m *VLLMMarkerMonitor) periodicCleanup(ctx context.Context) {
 		case <-ticker.C:
 			removed := m.correlator.CleanupStale()
 			if removed > 0 {
-				log.Printf("[vllm-marker-monitor] Cleaned up %d stale requests", removed)
+				slog.Info("cleaned up stale requests", "removed", removed)
 			}
 
 			// Read BPF-side drop counter and emit delta (US-402)
@@ -580,8 +580,7 @@ func (m *VLLMMarkerMonitor) periodicCleanup(ctx context.Context) {
 				if m.selfMetrics != nil {
 					m.selfMetrics.RingbufBPFDropsTotal.WithLabelValues(m.instance, "vllm").Add(float64(delta))
 				}
-				log.Printf("[vllm-marker-monitor] BPF ring buffer drops: +%d (total=%d)",
-					delta, atomic.LoadUint64(&m.bpfDropsTotal))
+				slog.Warn("bpf ring buffer drops", "delta", delta, "total", atomic.LoadUint64(&m.bpfDropsTotal))
 			}
 			atomic.StoreUint64(&m.lastBPFDropCount, currentDrops)
 
@@ -635,8 +634,8 @@ func (m *VLLMMarkerMonitor) Start(ctx context.Context) error {
 
 	// Discover and attach to existing Python processes loading the marker library
 	if err := m.discoverAndAttachProcesses(ctx); err != nil {
-		log.Printf("[vllm-marker-monitor] Warning: Failed to discover processes: %v", err)
-		log.Printf("[vllm-marker-monitor] You can manually attach to a vLLM process using AttachProbes(pid)")
+		slog.Warn("failed to discover processes", "error", err)
+		slog.Warn("manually attach to a vllm process using AttachProbes(pid)")
 	}
 
 	// Launch background goroutines with WaitGroup tracking for graceful shutdown
@@ -647,7 +646,7 @@ func (m *VLLMMarkerMonitor) Start(ctx context.Context) error {
 	go m.periodicProcessDiscovery(ctx)
 	go m.periodicCleanup(ctx)
 
-	log.Printf("[vllm-marker-monitor] Started event processing")
+	slog.Info("started event processing")
 	return nil
 }
 
@@ -659,7 +658,7 @@ func (m *VLLMMarkerMonitor) Start(ctx context.Context) error {
 func (m *VLLMMarkerMonitor) readEvents(ctx context.Context) {
 	defer m.wg.Done()
 
-	log.Printf("[vllm-marker-monitor] Ring buffer reader started")
+	slog.Info("ring buffer reader started")
 
 	readCount := uint64(0)
 	consecutiveErrors := 0
@@ -668,10 +667,10 @@ func (m *VLLMMarkerMonitor) readEvents(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			log.Printf("[vllm-marker-monitor] Ring buffer reader stopping (ctx done)")
+			slog.Info("ring buffer reader stopping", "reason", "ctx done")
 			return
 		case <-m.stopCh:
-			log.Printf("[vllm-marker-monitor] Ring buffer reader stopping (stopCh)")
+			slog.Info("ring buffer reader stopping", "reason", "stopCh")
 			return
 		default:
 		}
@@ -680,14 +679,16 @@ func (m *VLLMMarkerMonitor) readEvents(ctx context.Context) {
 		readCount++
 
 		if readCount%10000 == 0 {
-			log.Printf("[vllm-marker-monitor] Heartbeat: %d events received, %d parse errors, %d dropped, %d reconnects",
-				atomic.LoadUint64(&m.eventsReceived), atomic.LoadUint64(&m.parseErrors),
-				atomic.LoadUint64(&m.eventsDropped), atomic.LoadUint64(&m.ringbufReconnects))
+			slog.Info("heartbeat",
+				"events_received", atomic.LoadUint64(&m.eventsReceived),
+				"parse_errors", atomic.LoadUint64(&m.parseErrors),
+				"events_dropped", atomic.LoadUint64(&m.eventsDropped),
+				"reconnects", atomic.LoadUint64(&m.ringbufReconnects))
 		}
 
 		if err != nil {
 			if err == ringbuf.ErrClosed {
-				log.Printf("[vllm-marker-monitor] Ring buffer closed")
+				slog.Info("ring buffer closed")
 				return
 			}
 
@@ -709,8 +710,11 @@ func (m *VLLMMarkerMonitor) readEvents(ctx context.Context) {
 					if backoffIdx >= len(m.readBackoffs) {
 						backoffIdx = len(m.readBackoffs) - 1
 					}
-					log.Printf("[vllm-marker-monitor] Transient read error (attempt %d/%d), backing off %v: %v",
-						consecutiveErrors, m.maxReconnectAttempts, m.readBackoffs[backoffIdx], err)
+					slog.Warn("transient read error, backing off",
+						"attempt", consecutiveErrors,
+						"max_attempts", m.maxReconnectAttempts,
+						"backoff", m.readBackoffs[backoffIdx],
+						"error", err)
 					select {
 					case <-time.After(m.readBackoffs[backoffIdx]):
 					case <-m.stopCh:
@@ -722,10 +726,10 @@ func (m *VLLMMarkerMonitor) readEvents(ctx context.Context) {
 				}
 
 				// Exceeded maxReconnectAttempts — attempt ring buffer reconnect
-				log.Printf("[vllm-marker-monitor] Max retry attempts (%d) exceeded, attempting ring buffer reconnect",
-					m.maxReconnectAttempts)
+				slog.Warn("max retry attempts exceeded, attempting ring buffer reconnect",
+					"max_attempts", m.maxReconnectAttempts)
 				if !m.reconnectRingBuffer(ctx, 0) {
-					log.Printf("[vllm-marker-monitor] FATAL: ring buffer reconnect failed, readEvents exiting")
+					slog.Error("ring buffer reconnect failed, readEvents exiting")
 					return
 				}
 				atomic.AddUint64(&m.ringbufReconnects, 1)
@@ -740,7 +744,7 @@ func (m *VLLMMarkerMonitor) readEvents(ctx context.Context) {
 			// Non-transient, non-repeated error — log and continue.
 			// Reset backoff counter but record time for repeat detection.
 			consecutiveErrors = 0
-			log.Printf("[vllm-marker-monitor] Ring buffer read error: %v", err)
+			slog.Error("ring buffer read error", "error", err)
 			continue
 		}
 
@@ -760,7 +764,7 @@ func (m *VLLMMarkerMonitor) readEvents(ctx context.Context) {
 			if m.selfMetrics != nil {
 				m.selfMetrics.ParseErrorsTotal.WithLabelValues(m.instance, "vllm").Inc()
 			}
-			log.Printf("[vllm-marker-monitor] Parse error: %v", err)
+			slog.Error("parse error", "error", err)
 			continue
 		}
 
@@ -804,24 +808,24 @@ func (m *VLLMMarkerMonitor) reconnectRingBuffer(ctx context.Context, cooldown ti
 
 	// Check if BPF map still exists
 	if m.collection == nil {
-		log.Printf("[vllm-marker-monitor] FATAL: BPF collection is nil, cannot reconnect ring buffer")
+		slog.Error("bpf collection is nil, cannot reconnect ring buffer")
 		return false
 	}
 	bpfMap := m.collection.Maps["vllm_marker_events"]
 	if bpfMap == nil {
-		log.Printf("[vllm-marker-monitor] FATAL: BPF ring buffer map 'vllm_marker_events' is gone")
+		slog.Error("bpf ring buffer map is gone", "map", "vllm_marker_events")
 		return false
 	}
 
 	// Attempt reader-only recreation (no eBPF ELF reload)
 	rb, err := m.ringBufFactory(bpfMap)
 	if err != nil {
-		log.Printf("[vllm-marker-monitor] FATAL: failed to create new ring buffer reader: %v", err)
+		slog.Error("failed to create new ring buffer reader", "error", err)
 		return false
 	}
 
 	m.ringBuf = rb
-	log.Printf("[vllm-marker-monitor] Ring buffer reader reconnected successfully")
+	slog.Info("ring buffer reader reconnected successfully")
 	return true
 }
 
@@ -875,7 +879,7 @@ func (m *VLLMMarkerMonitor) parseEvent(data []byte) (*common.AIFrameworkEvent, e
 	}
 
 	// Debug: Log every event type received
-	log.Printf("[vllm-marker-monitor] 📥 Received event: type=%d pid=%d tid=%d", header.EventType, header.PID, header.TID)
+	slog.Debug("received event", "event_type", header.EventType, "pid", header.PID, "tid", header.TID)
 
 	// Parse event-specific data based on type
 	payloadOffset := aiEventHeaderSize
@@ -893,8 +897,10 @@ func (m *VLLMMarkerMonitor) parseEvent(data []byte) (*common.AIFrameworkEvent, e
 			event.RequestIDHigh = binary.LittleEndian.Uint64(payload[0:8])
 			event.RequestIDLow = binary.LittleEndian.Uint64(payload[8:16])
 			event.PromptTokens = binary.LittleEndian.Uint32(payload[16:20])
-			log.Printf("[vllm-marker-monitor] 🟢 RequestArrive: reqID=%d-%d tokens=%d",
-				event.RequestIDHigh, event.RequestIDLow, event.PromptTokens)
+			slog.Debug("request arrive",
+				"req_id_high", event.RequestIDHigh,
+				"req_id_low", event.RequestIDLow,
+				"prompt_tokens", event.PromptTokens)
 		}
 
 	case AIEventRequestComplete:
@@ -903,8 +909,11 @@ func (m *VLLMMarkerMonitor) parseEvent(data []byte) (*common.AIFrameworkEvent, e
 			event.RequestIDLow = binary.LittleEndian.Uint64(payload[8:16])
 			event.TotalTokens = binary.LittleEndian.Uint32(payload[16:20])
 			event.Status = binary.LittleEndian.Uint32(payload[20:24])
-			log.Printf("[vllm-marker-monitor] ✅ RequestComplete: reqID=%d-%d tokens=%d status=%d",
-				event.RequestIDHigh, event.RequestIDLow, event.TotalTokens, event.Status)
+			slog.Debug("request complete",
+				"req_id_high", event.RequestIDHigh,
+				"req_id_low", event.RequestIDLow,
+				"total_tokens", event.TotalTokens,
+				"status", event.Status)
 		}
 
 	case AIEventScheduleStart:
@@ -922,22 +931,28 @@ func (m *VLLMMarkerMonitor) parseEvent(data []byte) (*common.AIFrameworkEvent, e
 			event.PreemptedRequests = binary.LittleEndian.Uint32(payload[16:20])
 			// Validate preemption counter - if suspiciously high, likely garbage
 			if event.PreemptedRequests > 10000 {
-				log.Printf("[WARN] Suspicious preemption count detected: %d (likely uninitialized memory or wrong register)",
-					event.PreemptedRequests)
+				slog.Warn("suspicious preemption count detected",
+					"preempted_requests", event.PreemptedRequests,
+					"reason", "likely uninitialized memory or wrong register")
 				event.PreemptedRequests = 0
 			}
 			event.DurationNs = binary.LittleEndian.Uint64(payload[24:32])
-			log.Printf("[DEBUG] ScheduleEnd: batch=%d tokens=%d duration_ns=%d payload_len=%d",
-				event.BatchSize, event.ScheduledTokens, event.DurationNs, len(payload))
-			log.Printf("[DEBUG] ScheduleEnd RAW bytes[20:32]: %v", payload[20:32])
+			slog.Debug("schedule end",
+				"batch_size", event.BatchSize,
+				"scheduled_tokens", event.ScheduledTokens,
+				"duration_ns", event.DurationNs,
+				"payload_len", len(payload))
+			slog.Debug("schedule end raw bytes", "bytes_20_32", payload[20:32])
 		}
 
 	case AIEventPrefillStart, AIEventPrefillEnd:
 		if len(payload) >= 32 {
 			event.RequestIDHigh = binary.LittleEndian.Uint64(payload[0:8])
 			event.RequestIDLow = binary.LittleEndian.Uint64(payload[8:16])
-			log.Printf("[vllm-marker-monitor] 🔵 Prefill event: type=%d reqID=%d-%d",
-				header.EventType, event.RequestIDHigh, event.RequestIDLow)
+			slog.Debug("prefill event",
+				"event_type", header.EventType,
+				"req_id_high", event.RequestIDHigh,
+				"req_id_low", event.RequestIDLow)
 			event.NumTokens = binary.LittleEndian.Uint32(payload[16:20])
 			if header.EventType == AIEventPrefillEnd && len(payload) >= 32 {
 				event.DurationNs = binary.LittleEndian.Uint64(payload[24:32])
@@ -992,7 +1007,7 @@ func (m *VLLMMarkerMonitor) parseEvent(data []byte) (*common.AIFrameworkEvent, e
 
 	default:
 		atomic.AddUint64(&m.parseErrors, 1)
-		log.Printf("[vllm-marker-monitor] ⚠️  Unknown event type in parseEvent: %d", header.EventType)
+		slog.Warn("unknown event type in parseEvent", "event_type", header.EventType)
 	}
 
 	return event, nil
@@ -1001,15 +1016,15 @@ func (m *VLLMMarkerMonitor) parseEvent(data []byte) (*common.AIFrameworkEvent, e
 // processEvents processes events from the channel
 func (m *VLLMMarkerMonitor) processEvents(ctx context.Context) {
 	defer m.wg.Done()
-	log.Printf("[vllm-marker-monitor] 📬 Event processor started")
+	slog.Info("event processor started")
 
 	for {
 		select {
 		case <-ctx.Done():
-			log.Printf("[vllm-marker-monitor] Event processor stopping (ctx done)")
+			slog.Info("event processor stopping", "reason", "ctx done")
 			return
 		case <-m.stopCh:
-			log.Printf("[vllm-marker-monitor] Event processor stopping (stopCh)")
+			slog.Info("event processor stopping", "reason", "stopCh")
 			return
 		case event := <-m.eventCh:
 			m.ProcessEvent(ctx, event)
@@ -1023,15 +1038,15 @@ func (m *VLLMMarkerMonitor) ProcessEvent(ctx context.Context, event *common.AIFr
 		return nil
 	}
 
-	log.Printf("[vllm-marker-monitor] 🔄 ProcessEvent: type=%d", event.EventType)
+	slog.Debug("process event", "event_type", event.EventType)
 
 	switch event.EventType {
 	case common.EventType(AIEventRequestArrive):
-		log.Printf("[vllm-marker-monitor] 🟢 INCREMENTING RequestsActive")
+		slog.Debug("incrementing requests active")
 		m.metrics.RequestsActive.WithLabelValues(m.instance, m.deviceID).Inc()
 
 	case common.EventType(AIEventRequestComplete):
-		log.Printf("[vllm-marker-monitor] ✅ DECREMENTING RequestsActive (status=%d)", event.Status)
+		slog.Debug("decrementing requests active", "status", event.Status)
 		m.metrics.RequestsActive.WithLabelValues(m.instance, m.deviceID).Dec()
 
 		// Status codes from vLLM v1 marker implementation (output_processor.py):
@@ -1041,16 +1056,16 @@ func (m *VLLMMarkerMonitor) ProcessEvent(ctx context.Context, event *common.AIFr
 		// 3 = error (abort/error)
 		if event.Status == 0 || event.Status == 1 || event.Status == 2 {
 			// Success completion (generic, stopped, or length-capped)
-			log.Printf("[vllm-marker-monitor] 📊 INCREMENTING RequestsTotal (success)")
+			slog.Debug("incrementing requests total", "result", "success")
 			m.metrics.RequestsTotal.WithLabelValues(m.instance, m.deviceID, "success").Inc()
 		} else if event.Status == 3 {
 			// Error or abort
-			log.Printf("[vllm-marker-monitor] 📊 INCREMENTING RequestsTotal (failed)")
+			slog.Debug("incrementing requests total", "result", "failed")
 			m.metrics.RequestsTotal.WithLabelValues(m.instance, m.deviceID, "failed").Inc()
 			m.metrics.ErrorsTotal.WithLabelValues(m.instance, m.deviceID, "request_failed").Inc()
 		} else {
 			// Unknown status - log but count as success to avoid losing metrics
-			log.Printf("[vllm-marker-monitor] ⚠️  Unknown request completion status: %d (counting as success)", event.Status)
+			slog.Warn("unknown request completion status, counting as success", "status", event.Status)
 			m.metrics.RequestsTotal.WithLabelValues(m.instance, m.deviceID, "success").Inc()
 		}
 
@@ -1063,8 +1078,9 @@ func (m *VLLMMarkerMonitor) ProcessEvent(ctx context.Context, event *common.AIFr
 		if durationSec > 0 && durationSec < 60 {
 			m.metrics.ScheduleDuration.WithLabelValues(m.instance, m.deviceID).Observe(durationSec)
 		} else if durationSec >= 60 {
-			log.Printf("[WARN] Abnormally high schedule duration: %.2fs (likely vLLM performance degradation)",
-				durationSec)
+			slog.Warn("abnormally high schedule duration",
+				"duration_sec", durationSec,
+				"reason", "likely vllm performance degradation")
 		}
 		m.metrics.ScheduleBatchSize.WithLabelValues(m.instance, m.deviceID).Set(float64(event.BatchSize))
 		// Only record valid preemption counts (already validated during parsing)
@@ -1075,37 +1091,43 @@ func (m *VLLMMarkerMonitor) ProcessEvent(ctx context.Context, event *common.AIFr
 	case common.EventType(AIEventPrefillEnd):
 		durationSec := float64(event.DurationNs) / 1e9
 		if durationSec <= 0 {
-			log.Printf("[WARN] Invalid prefill duration: %d ns (timestamp not captured or event correlation failed)",
-				event.DurationNs)
+			slog.Warn("invalid prefill duration",
+				"duration_ns", event.DurationNs,
+				"reason", "timestamp not captured or event correlation failed")
 			return nil
 		}
 		if durationSec > 30 {
-			log.Printf("[WARN] Abnormally high prefill duration: %.2fs (GPU not utilized or CPU fallback)",
-				durationSec)
+			slog.Warn("abnormally high prefill duration",
+				"duration_sec", durationSec,
+				"reason", "gpu not utilized or cpu fallback")
 		}
 		m.metrics.PrefillDuration.WithLabelValues(m.instance, m.deviceID).Observe(durationSec)
 
 	case common.EventType(AIEventDecodeEnd):
 		durationSec := float64(event.DurationNs) / 1e9
 		if durationSec <= 0 {
-			log.Printf("[WARN] Invalid decode duration: %d ns", event.DurationNs)
+			slog.Warn("invalid decode duration", "duration_ns", event.DurationNs)
 			return nil
 		}
 		if durationSec > 1.0 {
-			log.Printf("[WARN] Abnormally high decode duration: %.2fs (expected 0.01-0.1s, likely GPU not utilized or extreme batch size)",
-				durationSec)
+			slog.Warn("abnormally high decode duration",
+				"duration_sec", durationSec,
+				"expected_range", "0.01-0.1s",
+				"reason", "likely gpu not utilized or extreme batch size")
 		}
 		m.metrics.DecodeDuration.WithLabelValues(m.instance, m.deviceID).Observe(durationSec)
 
 	case common.EventType(AIEventForwardEnd):
 		durationSec := float64(event.DurationNs) / 1e9
 		if durationSec <= 0 {
-			log.Printf("[WARN] Invalid forward pass duration: %d ns", event.DurationNs)
+			slog.Warn("invalid forward pass duration", "duration_ns", event.DurationNs)
 			return nil
 		}
 		if durationSec > 1.0 {
-			log.Printf("[WARN] Abnormally high forward pass duration: %.2fs (expected 0.01-0.1s, likely GPU not utilized)",
-				durationSec)
+			slog.Warn("abnormally high forward pass duration",
+				"duration_sec", durationSec,
+				"expected_range", "0.01-0.1s",
+				"reason", "likely gpu not utilized")
 		}
 		m.metrics.ForwardDuration.WithLabelValues(m.instance, m.deviceID).Observe(durationSec)
 
@@ -1114,13 +1136,17 @@ func (m *VLLMMarkerMonitor) ProcessEvent(ctx context.Context, event *common.AIFr
 		m.metrics.SampleDuration.WithLabelValues(m.instance, m.deviceID).Observe(durationSec)
 
 	case common.EventType(AIEventKVCacheAlloc):
-		log.Printf("[vllm-marker-monitor] 🔓 KV Cache Alloc: %d blocks (reqID=%d-%d)",
-			event.Blocks, event.RequestIDHigh, event.RequestIDLow)
+		slog.Debug("kv cache alloc",
+			"blocks", event.Blocks,
+			"req_id_high", event.RequestIDHigh,
+			"req_id_low", event.RequestIDLow)
 		m.metrics.KVCacheBlocks.WithLabelValues(m.instance, m.deviceID, "allocated").Add(float64(event.Blocks))
 
 	case common.EventType(AIEventKVCacheFree):
-		log.Printf("[vllm-marker-monitor] 🔒 KV Cache Free: %d blocks (reqID=%d-%d)",
-			event.Blocks, event.RequestIDHigh, event.RequestIDLow)
+		slog.Debug("kv cache free",
+			"blocks", event.Blocks,
+			"req_id_high", event.RequestIDHigh,
+			"req_id_low", event.RequestIDLow)
 		m.metrics.KVCacheBlocks.WithLabelValues(m.instance, m.deviceID, "allocated").Sub(float64(event.Blocks))
 
 	case common.EventType(AIEventKVCacheHit):
@@ -1128,7 +1154,7 @@ func (m *VLLMMarkerMonitor) ProcessEvent(ctx context.Context, event *common.AIFr
 
 	default:
 		atomic.AddUint64(&m.parseErrors, 1)
-		log.Printf("[vllm-marker-monitor] ⚠️  Unknown event type in ProcessEvent: %d", event.EventType)
+		slog.Warn("unknown event type in ProcessEvent", "event_type", event.EventType)
 	}
 
 	// Correlate events for request lifecycle tracking
@@ -1194,9 +1220,9 @@ func (m *VLLMMarkerMonitor) Stop(ctx context.Context) error {
 
 	select {
 	case <-waitCh:
-		log.Printf("[vllm-marker-monitor] All goroutines stopped gracefully")
+		slog.Info("all goroutines stopped gracefully")
 	case <-time.After(5 * time.Second):
-		log.Printf("[vllm-marker-monitor] Stop timed out waiting for goroutines")
+		slog.Warn("stop timed out waiting for goroutines")
 	}
 
 	// Drain and close outEventCh so the orchestrator's channel range loop
@@ -1236,10 +1262,10 @@ drainOutCh:
 	m.initialized = false
 	m.mu.Unlock()
 
-	log.Printf("[vllm-marker-monitor] Stopped. Events: received=%d dropped=%d errors=%d",
-		atomic.LoadUint64(&m.eventsReceived),
-		atomic.LoadUint64(&m.eventsDropped),
-		atomic.LoadUint64(&m.parseErrors))
+	slog.Info("stopped",
+		"events_received", atomic.LoadUint64(&m.eventsReceived),
+		"events_dropped", atomic.LoadUint64(&m.eventsDropped),
+		"parse_errors", atomic.LoadUint64(&m.parseErrors))
 
 	return nil
 }
