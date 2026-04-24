@@ -27,7 +27,8 @@
 **: Network detection (main.go:222) uses interface enumeration as primary, DNS dial as fallback
 - [x] **BUG-04
 **: Missing `!linux` stubs created for vllm_marker_monitor_wrapper.go and common_probe_monitor_wrapper.go with identical exported function/method signatures (VLLMMarkerMonitor needs Start/Stop/Close/GetMetrics stubs; CommonProbeMonitor needs Start/Stop/Close/GetMetrics/GetStats/UpdatePIDFilter stubs); fix broken build tag in common_probe_monitor_wrapper.go line 1 (`// go:build linux` has invalid space); new stubs must use `//go:build !linux` only (no legacy `// +build`). SCOPE: this BUG covers only the two wrapper files listed — STUB-01 in Phase 4 handles the audit+fill for any remaining Linux-only files.
-- [ ] **BUG-05**: Double-lock risk in collectors.go processRTTUpdate fixed
+- [x] **BUG-05
+**: Double-lock risk in collectors.go processRTTUpdate fixed
 - [ ] **BUG-06**: Logging unified -- all log.Printf calls replaced with consistent logger
 
 ### Kernel Metrics Recovery
@@ -191,7 +192,7 @@
 | BUG-02 | Phase 2: Critical Bug Fixes | Complete |
 | BUG-03 | Phase 2: Critical Bug Fixes | Complete |
 | BUG-04 | Phase 2: Critical Bug Fixes | Pending |
-| BUG-05 | Phase 2: Critical Bug Fixes | Pending |
+| BUG-05 | Phase 2: Critical Bug Fixes | Complete |
 | BUG-06 | Phase 2: Critical Bug Fixes | Pending |
 | METRICS-01a | Phase 2.1: Kernel Metrics Recovery | Pending |
 | METRICS-01b | Phase 2.1: Kernel Metrics Recovery | Pending |

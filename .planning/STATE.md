@@ -3,15 +3,15 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-stopped_at: Completed 02-04-PLAN.md
-last_updated: "2026-04-24T20:26:06.974Z"
+stopped_at: Completed 02-05-PLAN.md
+last_updated: "2026-04-24T20:33:42.057Z"
 last_activity: 2026-04-24
 progress:
   total_phases: 12
   completed_phases: 0
   total_plans: 15
-  completed_plans: 6
-  percent: 40
+  completed_plans: 7
+  percent: 47
 ---
 
 # Project State
@@ -26,11 +26,11 @@ See: .planning/PROJECT.md (updated 2026-03-29)
 ## Current Position
 
 Phase: 02 (critical-bug-fixes) — EXECUTING
-Plan: 5 of 7
+Plan: 6 of 7
 Status: Ready to execute
 Last activity: 2026-04-24
 
-Progress: [████░░░░░░] 40%
+Progress: [█████░░░░░] 47%
 
 ## Performance Metrics
 
@@ -55,6 +55,7 @@ Progress: [████░░░░░░] 40%
 | Phase 02 P01 | 5min | 2 tasks | 2 files |
 | Phase 02 P02 | 6min | 3 tasks | 3 files |
 | Phase 02 P02-04 | 30min | 2 tasks | 2 files |
+| Phase 02 P05 | 3min | 2 tasks | 0 files |
 
 ## Accumulated Context
 
@@ -82,6 +83,8 @@ Recent decisions affecting current work:
 - [02-04]: BUG-03 detectLocalIP uses three-injector form (lister+addrsOf+dialer); addrsOf separated because net.Interface.Addrs() is a method not a field
 - [02-04]: Minimal slog.SetDefault(TextHandler,Info) bootstrap installed in BUG-03 commit (before detectInstanceID); BUG-06 will later formalize from config per D-03/D-05
 - [02-04]: getExternalIP + getInternalIP deleted (folded into detectLocalIP); interface enumeration now primary, DNS dial secondary (D-06)
+- [02-05]: Auto-selected D-22 nil-fix for BUG-05 at checkpoint:decision (orchestrator auto-mode first-option policy); audit re-verified connTracker.mu is a leaf lock with zero callbacks into NetworkCollector -- no circular wait possible; rttHistogramTable D-21 refactor rejected as defensive churn not worth production-code risk
+- [02-05]: D-22 audit commit uses --allow-empty so git diff --stat HEAD~1 HEAD -- pkg/commonmon/ is empty; pattern established for future nil-fix closures -- docs(phase-plan): close BUG-XX as non-issue after audit with detailed evidence block citing source line numbers and grep invariants
 
 ### Pending Todos
 
@@ -107,8 +110,8 @@ Recent decisions affecting current work:
 
 ## Session Continuity
 
-Last session: 2026-04-24T20:26:06.965Z
-Stopped at: Completed 02-04-PLAN.md
+Last session: 2026-04-24T20:33:42.045Z
+Stopped at: Completed 02-05-PLAN.md
 Resume file: None
 
 **Planned Phase:** 02 (critical-bug-fixes) — 7 plans — 2026-04-24T10:27:54.169Z

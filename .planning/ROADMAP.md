@@ -66,7 +66,7 @@ Plans:
 - [x] 02-02-PLAN.md — BUG-02 loxilb_agent_api_decode_errors_total counter + slog.Warn at HandleHealth/HandleCapacity
 - [x] 02-03-PLAN.md — BUG-04 vllm_marker_monitor_wrapper_stub.go + line-1 dead-comment strip on common_probe wrapper
 - [x] 02-04-PLAN.md — BUG-03 detectLocalIP iface-first + DNS fallback + air-gap warn; bootstrap slog.SetDefault
-- [ ] 02-05-PLAN.md — BUG-05 tech-lead decision: D-22 nil-fix (default) or D-21 rttHistogramTable refactor
+- [x] 02-05-PLAN.md — BUG-05 tech-lead decision: D-22 nil-fix (default) or D-21 rttHistogramTable refactor
 - [ ] 02-06-PLAN.md — BUG-06 140 log.Printf → slog across 10 files in 3 commits + Options.LogFormat
 
 ### Phase 2.1: Kernel Metrics Recovery (INSERTED)
@@ -203,7 +203,7 @@ Phases execute in numeric order: 1 -> 2 -> 2.1 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8 -> 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Dead Code Removal | 8/8 | Complete | 2026-04-24 |
-| 2. Critical Bug Fixes | 5/7 | In Progress | - |
+| 2. Critical Bug Fixes | 6/7 | In Progress | - |
 | 2.1. Kernel Metrics Recovery | 0/TBD | Not started | - |
 | 3. Dependency Modernization | 0/TBD | Not started | - |
 | 4. Build System & Stub Consistency | 0/TBD | Not started | - |
