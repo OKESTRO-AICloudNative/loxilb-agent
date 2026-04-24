@@ -211,7 +211,6 @@ type CUDAUprobeMonitor struct {
 
 	// Status
 	initialized bool
-	lastError   error
 }
 
 // CUDAUprobeConfig configuration for uprobe monitor

@@ -52,8 +52,6 @@ type ebpfMonitorImpl struct {
 	started             int64 // atomic
 	healthCheckInterval time.Duration
 	lastHealthCheck     time.Time
-	performanceMetrics  map[string]interface{}
-	metricsMu           sync.RWMutex
 
 	// Lifecycle management
 	stopCh            chan struct{}
@@ -100,7 +98,6 @@ func NewEBPFMonitorReal(opts interface{}) (EBPFMonitor, error) {
 		config:              config,
 		processStats:        make(map[uint32]*ProcessMetrics),
 		healthCheckInterval: 10 * time.Second,
-		performanceMetrics:  make(map[string]interface{}),
 		stopCh:              make(chan struct{}),
 		cleanupDone:         make(chan struct{}),
 	}
@@ -133,9 +130,6 @@ func (e *ebpfMonitorImpl) Start(ctx context.Context) error {
 	// Start background monitoring routines
 	e.wg.Add(1)
 	go e.healthCheckRoutine(ctx)
-
-	e.wg.Add(1)
-	go e.performanceMonitoringRoutine(ctx)
 
 	log.Printf("[ebpf-monitor] Started successfully (cuda_uprobe=%v, mode=%s)",
 		e.cudaUprobeEnabled, e.cudaUprobeMonitoringMode)
@@ -299,54 +293,6 @@ func (e *ebpfMonitorImpl) performHealthCheck() {
 	e.lastHealthCheck = time.Now()
 }
 
-// performanceMonitoringRoutine monitors performance metrics
-func (e *ebpfMonitorImpl) performanceMonitoringRoutine(ctx context.Context) {
-	defer e.wg.Done()
-
-	ticker := time.NewTicker(1 * time.Minute) // Monitor every minute
-	defer ticker.Stop()
-
-	log.Printf("[ebpf-monitor] Performance monitoring routine started")
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-e.stopCh:
-			return
-		case <-ticker.C:
-			if atomic.LoadInt64(&e.emergencyShutdown) == 1 {
-				return
-			}
-			e.updateAndLogPerformanceMetrics()
-		}
-	}
-}
-
-// updateAndLogPerformanceMetrics logs comprehensive performance metrics
-func (e *ebpfMonitorImpl) updateAndLogPerformanceMetrics() {
-	e.mu.RLock()
-	uprobeMon := e.cudaUprobeMonitor
-	uprobeEnabled := e.cudaUprobeEnabled
-	e.mu.RUnlock()
-
-	if !uprobeEnabled || uprobeMon == nil {
-		return
-	}
-
-	now := time.Now()
-	eventCount := uprobeMon.GetEventCount()
-
-	e.metricsMu.Lock()
-	e.performanceMetrics["last_update"] = now
-	e.performanceMetrics["cuda_uprobe_events"] = eventCount
-	e.performanceMetrics["uptime"] = now.Sub(time.Unix(atomic.LoadInt64(&e.started), 0))
-	e.metricsMu.Unlock()
-
-	log.Printf("[ebpf-monitor] Performance: cuda_uprobe_events=%d, uptime=%v",
-		eventCount, now.Sub(time.Unix(atomic.LoadInt64(&e.started), 0)))
-}
-
 // GetDetailedStatistics returns comprehensive statistics for monitoring
 func (e *ebpfMonitorImpl) GetDetailedStatistics() map[string]interface{} {
 	e.mu.RLock()
@@ -368,13 +314,6 @@ func (e *ebpfMonitorImpl) GetDetailedStatistics() map[string]interface{} {
 		result["cuda_uprobe_initialized"] = e.cudaUprobeMonitor.IsInitialized()
 		result["cuda_uprobe_active_allocs"] = len(e.cudaUprobeMonitor.GetActiveAllocations())
 	}
-
-	// Performance metrics
-	e.metricsMu.RLock()
-	for key, value := range e.performanceMetrics {
-		result["perf_"+key] = value
-	}
-	e.metricsMu.RUnlock()
 
 	return result
 }
