@@ -17,35 +17,95 @@
 package main
 
 import (
+	"errors"
+	"net"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-// TestDetectLocalIP_SingleIface is the Wave 0 scaffold for BUG-03 (air-gap-hostile
-// local IP detection in main.go). Body is t.Skip until the Wave 2 BUG-03 plan
-// introduces the injectable-fake local-IP detection helper with lister+dialer
-// parameters. No build tag: net.Interfaces and net.Dial are cross-platform
-// stdlib calls.
+// TestDetectLocalIP_SingleIface exercises the D-06 happy path: a single
+// non-loopback, up interface with one IPv4 address is returned without
+// consulting the DNS-dial fallback.
 func TestDetectLocalIP_SingleIface(t *testing.T) {
-	t.Skip("Wave 2 BUG-03 plan wires detectLocalIP with injected lister+dialer")
+	ifaces := []net.Interface{
+		{Index: 1, Name: "eth0", Flags: net.FlagUp},
+	}
+	addrsOf := func(iface net.Interface) ([]net.Addr, error) {
+		if iface.Name == "eth0" {
+			return []net.Addr{
+				&net.IPNet{IP: net.ParseIP("10.0.0.5"), Mask: net.CIDRMask(24, 32)},
+			}, nil
+		}
+		return nil, errors.New("unexpected iface")
+	}
+	lister := func() ([]net.Interface, error) { return ifaces, nil }
+	dialer := func() (net.IP, error) { return nil, errors.New("should not be called") }
+
+	ip, _ := detectLocalIP(lister, addrsOf, dialer)
+	require.NotNil(t, ip, "single non-loopback up iface must return its IP")
+	assert.Equal(t, "10.0.0.5", ip.String())
 }
 
-// TestDetectLocalIP_MultiIface is the Wave 0 scaffold exercising the
-// first-match-in-enumeration-order behavior from D-07. Body is t.Skip until
-// Wave 2 BUG-03 plan wires the real fake-lister assertion.
+// TestDetectLocalIP_MultiIface asserts D-07 first-match-wins: when two
+// non-loopback up interfaces both have IPv4 addresses, enumeration returns
+// the first one in net.Interfaces() order (no sorting, no preference).
 func TestDetectLocalIP_MultiIface(t *testing.T) {
-	t.Skip("Wave 2 BUG-03 plan wires detectLocalIP with injected lister+dialer")
+	ifaces := []net.Interface{
+		{Index: 1, Name: "eth0", Flags: net.FlagUp},
+		{Index: 2, Name: "eth1", Flags: net.FlagUp},
+	}
+	addrsOf := func(iface net.Interface) ([]net.Addr, error) {
+		switch iface.Name {
+		case "eth0":
+			return []net.Addr{&net.IPNet{IP: net.ParseIP("10.0.0.5"), Mask: net.CIDRMask(24, 32)}}, nil
+		case "eth1":
+			return []net.Addr{&net.IPNet{IP: net.ParseIP("172.16.0.9"), Mask: net.CIDRMask(16, 32)}}, nil
+		}
+		return nil, nil
+	}
+	lister := func() ([]net.Interface, error) { return ifaces, nil }
+	dialer := func() (net.IP, error) { return nil, errors.New("should not be called") }
+
+	ip, _ := detectLocalIP(lister, addrsOf, dialer)
+	require.NotNil(t, ip)
+	assert.Equal(t, "10.0.0.5", ip.String(), "first-match (eth0) wins per D-07")
 }
 
-// TestDetectLocalIP_NoNet is the Wave 0 scaffold for the air-gap path from D-08
-// (both enumeration and UDP dial fail -> slog.Warn, return nil). Body is t.Skip
-// until Wave 2 BUG-03 plan wires the real fallback assertion.
+// TestDetectLocalIP_NoNet exercises the D-08 air-gap path: iface enumeration
+// fails AND the DNS dial fails. Must return (nil, nil) so the agent keeps
+// starting. The slog.Warn side-effect is not asserted here (deferred to
+// Phase 9 TEST-08 slog-handler-mock work).
 func TestDetectLocalIP_NoNet(t *testing.T) {
-	t.Skip("Wave 2 BUG-03 plan wires detectLocalIP with injected lister+dialer")
+	lister := func() ([]net.Interface, error) { return nil, errors.New("permission denied") }
+	dialer := func() (net.IP, error) { return nil, errors.New("no route to host") }
+	// addrsOf won't be called because lister errored; pass a noop.
+	addrsOf := func(net.Interface) ([]net.Addr, error) { return nil, nil }
+
+	ip, err := detectLocalIP(lister, addrsOf, dialer)
+	assert.Nil(t, ip, "both-fail must return nil IP per D-08")
+	assert.NoError(t, err, "D-08: return nil error, NOT propagate — agent must continue starting")
 }
 
-// TestDetectLocalIP_BridgeFilter is the Wave 0 scaffold for the D-06 bridge-name
-// skip list (docker*, veth*, br-*). Body is t.Skip until Wave 2 BUG-03 plan
-// wires the real fake-lister assertion.
+// TestDetectLocalIP_BridgeFilter asserts D-06 prefix filtering: docker*,
+// veth*, br-* interfaces are skipped before their addresses are inspected,
+// even if they carry valid IPv4 addresses. When every iface is filtered AND
+// the dialer fails, the result is nil (fall through to hostname in the
+// caller).
 func TestDetectLocalIP_BridgeFilter(t *testing.T) {
-	t.Skip("Wave 2 BUG-03 plan wires detectLocalIP with injected lister+dialer")
+	ifaces := []net.Interface{
+		{Index: 1, Name: "docker0", Flags: net.FlagUp},
+		{Index: 2, Name: "veth1abc", Flags: net.FlagUp},
+		{Index: 3, Name: "br-bridge0", Flags: net.FlagUp},
+	}
+	addrsOf := func(iface net.Interface) ([]net.Addr, error) {
+		// docker0 has an IP, but the filter should skip it before addrsOf runs.
+		return []net.Addr{&net.IPNet{IP: net.ParseIP("172.17.0.1"), Mask: net.CIDRMask(16, 32)}}, nil
+	}
+	lister := func() ([]net.Interface, error) { return ifaces, nil }
+	dialer := func() (net.IP, error) { return nil, errors.New("no route") }
+
+	ip, _ := detectLocalIP(lister, addrsOf, dialer)
+	assert.Nil(t, ip, "all ifaces filtered out (docker/veth/br-) AND dialer fails → nil per D-06+D-08")
 }
