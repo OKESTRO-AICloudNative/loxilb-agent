@@ -3,15 +3,15 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-stopped_at: Completed 02-05-PLAN.md
-last_updated: "2026-04-24T20:33:42.057Z"
+stopped_at: Completed 02-06-PLAN.md — Phase 2 complete
+last_updated: "2026-04-24T20:47:28.637Z"
 last_activity: 2026-04-24
 progress:
   total_phases: 12
-  completed_phases: 0
+  completed_phases: 1
   total_plans: 15
-  completed_plans: 7
-  percent: 47
+  completed_plans: 8
+  percent: 53
 ---
 
 # Project State
@@ -26,11 +26,11 @@ See: .planning/PROJECT.md (updated 2026-03-29)
 ## Current Position
 
 Phase: 02 (critical-bug-fixes) — EXECUTING
-Plan: 6 of 7
+Plan: 7 of 7
 Status: Ready to execute
 Last activity: 2026-04-24
 
-Progress: [█████░░░░░] 47%
+Progress: [█████░░░░░] 53%
 
 ## Performance Metrics
 
@@ -56,6 +56,7 @@ Progress: [█████░░░░░] 47%
 | Phase 02 P02 | 6min | 3 tasks | 3 files |
 | Phase 02 P02-04 | 30min | 2 tasks | 2 files |
 | Phase 02 P05 | 3min | 2 tasks | 0 files |
+| Phase 02 P06 | 12min | 4 tasks tasks | 10 files files |
 
 ## Accumulated Context
 
@@ -85,6 +86,8 @@ Recent decisions affecting current work:
 - [02-04]: getExternalIP + getInternalIP deleted (folded into detectLocalIP); interface enumeration now primary, DNS dial secondary (D-06)
 - [02-05]: Auto-selected D-22 nil-fix for BUG-05 at checkpoint:decision (orchestrator auto-mode first-option policy); audit re-verified connTracker.mu is a leaf lock with zero callbacks into NetworkCollector -- no circular wait possible; rttHistogramTable D-21 refactor rejected as defensive churn not worth production-code risk
 - [02-05]: D-22 audit commit uses --allow-empty so git diff --stat HEAD~1 HEAD -- pkg/commonmon/ is empty; pattern established for future nil-fix closures -- docs(phase-plan): close BUG-XX as non-issue after audit with detailed evidence block citing source line numbers and grep invariants
+- [02-06]: 140 raw log.Printf sites across 9 files migrated to log/slog via D-04 keyword heuristic + RESEARCH-expanded emoji/bracket overrides; per-event trace lines downgraded to slog.Debug so Info output stays readable under load; tasks 2a + 2b produced a single atomic Commit B covering all 7 pkg/gpumon files (D-25 per-package discipline preserved)
+- [02-06]: Options.LogFormat field added with validated text|json enum (default text) + CLI flag --log-format; main.go slog.SetDefault replaced with config-driven handler switch; parseSlogLevel helper maps LogLevel string to slog.Level; single install site preserved (D-05 compliance)
 
 ### Pending Todos
 
@@ -110,8 +113,8 @@ Recent decisions affecting current work:
 
 ## Session Continuity
 
-Last session: 2026-04-24T20:33:42.045Z
-Stopped at: Completed 02-05-PLAN.md
+Last session: 2026-04-24T20:47:28.626Z
+Stopped at: Completed 02-06-PLAN.md — Phase 2 complete
 Resume file: None
 
 **Planned Phase:** 02 (critical-bug-fixes) — 7 plans — 2026-04-24T10:27:54.169Z

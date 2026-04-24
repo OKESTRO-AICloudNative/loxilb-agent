@@ -13,7 +13,7 @@ This roadmap transforms a functional but debt-laden GPU observability agent into
 Decimal phases appear between their surrounding integers in numeric order.
 
 - [x] **Phase 1: Dead Code Removal** - Purge all bpftime code, scripts, and Makefile logic to establish a clean baseline
-- [ ] **Phase 2: Critical Bug Fixes** - Fix correctness bugs that produce wrong metrics and wrong routing decisions
+- [x] **Phase 2: Critical Bug Fixes** - Fix correctness bugs that produce wrong metrics and wrong routing decisions
 - [ ] **Phase 2.1: Kernel Metrics Recovery** - INSERTED: Re-implement 4 bpftime-only Prometheus metrics via kernel eBPF uprobes
 - [ ] **Phase 3: Dependency Modernization** - Replace CGO NVML with go-nvml, logrus with slog, add errgroup for lifecycle
 - [ ] **Phase 4: Build System & Stub Consistency** - Simplify Makefile/Dockerfile and normalize platform stub patterns
@@ -67,7 +67,7 @@ Plans:
 - [x] 02-03-PLAN.md — BUG-04 vllm_marker_monitor_wrapper_stub.go + line-1 dead-comment strip on common_probe wrapper
 - [x] 02-04-PLAN.md — BUG-03 detectLocalIP iface-first + DNS fallback + air-gap warn; bootstrap slog.SetDefault
 - [x] 02-05-PLAN.md — BUG-05 tech-lead decision: D-22 nil-fix (default) or D-21 rttHistogramTable refactor
-- [ ] 02-06-PLAN.md — BUG-06 140 log.Printf → slog across 10 files in 3 commits + Options.LogFormat
+- [x] 02-06-PLAN.md — BUG-06 140 log.Printf → slog across 10 files in 3 commits + Options.LogFormat
 
 ### Phase 2.1: Kernel Metrics Recovery (INSERTED)
 **Goal**: The 4 Prometheus metrics lost during bpftime removal are re-implemented via the kernel eBPF uprobe path, restoring full metrics parity

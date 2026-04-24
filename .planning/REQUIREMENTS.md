@@ -29,7 +29,8 @@
 **: Missing `!linux` stubs created for vllm_marker_monitor_wrapper.go and common_probe_monitor_wrapper.go with identical exported function/method signatures (VLLMMarkerMonitor needs Start/Stop/Close/GetMetrics stubs; CommonProbeMonitor needs Start/Stop/Close/GetMetrics/GetStats/UpdatePIDFilter stubs); fix broken build tag in common_probe_monitor_wrapper.go line 1 (`// go:build linux` has invalid space); new stubs must use `//go:build !linux` only (no legacy `// +build`). SCOPE: this BUG covers only the two wrapper files listed — STUB-01 in Phase 4 handles the audit+fill for any remaining Linux-only files.
 - [x] **BUG-05
 **: Double-lock risk in collectors.go processRTTUpdate fixed
-- [ ] **BUG-06**: Logging unified -- all log.Printf calls replaced with consistent logger
+- [x] **BUG-06
+**: Logging unified -- all log.Printf calls replaced with consistent logger
 
 ### Kernel Metrics Recovery
 
