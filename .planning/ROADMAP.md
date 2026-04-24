@@ -61,13 +61,13 @@ Plans:
   5. Logging output uses a single consistent logger -- no raw log.Printf calls remain
 **Plans**: 7 plans
 Plans:
-- [ ] 00-PLAN-wave-0-test-scaffolding.md — Wave 0 test-file scaffolds (3 new _test.go files, all t.Skip, gate for BUG-01/02/03)
-- [ ] 01-PLAN-bug-01-percpu-possible-cpu.md — BUG-01 ebpf.PossibleCPU() replaces hardcoded 8; TestReadStatsMapPerCPU
-- [ ] 02-PLAN-bug-02-decode-error-counter.md — BUG-02 loxilb_agent_api_decode_errors_total counter + slog.Warn at HandleHealth/HandleCapacity
-- [ ] 03-PLAN-bug-04-vllm-marker-stub.md — BUG-04 vllm_marker_monitor_wrapper_stub.go + line-1 dead-comment strip on common_probe wrapper
-- [ ] 04-PLAN-bug-03-air-gap-ip-detection.md — BUG-03 detectLocalIP iface-first + DNS fallback + air-gap warn; bootstrap slog.SetDefault
-- [ ] 05-PLAN-bug-05-rtt-lock-audit.md — BUG-05 tech-lead decision: D-22 nil-fix (default) or D-21 rttHistogramTable refactor
-- [ ] 06-PLAN-bug-06-slog-migration.md — BUG-06 140 log.Printf → slog across 10 files in 3 commits + Options.LogFormat
+- [x] 02-00-PLAN.md — Wave 0 test-file scaffolds (3 new _test.go files, all t.Skip, gate for BUG-01/02/03)
+- [ ] 02-01-PLAN.md — BUG-01 ebpf.PossibleCPU() replaces hardcoded 8; TestReadStatsMapPerCPU
+- [ ] 02-02-PLAN.md — BUG-02 loxilb_agent_api_decode_errors_total counter + slog.Warn at HandleHealth/HandleCapacity
+- [ ] 02-03-PLAN.md — BUG-04 vllm_marker_monitor_wrapper_stub.go + line-1 dead-comment strip on common_probe wrapper
+- [ ] 02-04-PLAN.md — BUG-03 detectLocalIP iface-first + DNS fallback + air-gap warn; bootstrap slog.SetDefault
+- [ ] 02-05-PLAN.md — BUG-05 tech-lead decision: D-22 nil-fix (default) or D-21 rttHistogramTable refactor
+- [ ] 02-06-PLAN.md — BUG-06 140 log.Printf → slog across 10 files in 3 commits + Options.LogFormat
 
 ### Phase 2.1: Kernel Metrics Recovery (INSERTED)
 **Goal**: The 4 Prometheus metrics lost during bpftime removal are re-implemented via the kernel eBPF uprobe path, restoring full metrics parity
@@ -203,7 +203,7 @@ Phases execute in numeric order: 1 -> 2 -> 2.1 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8 -> 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Dead Code Removal | 8/8 | Complete | 2026-04-24 |
-| 2. Critical Bug Fixes | 0/TBD | Not started | - |
+| 2. Critical Bug Fixes | 1/7 | In Progress | - |
 | 2.1. Kernel Metrics Recovery | 0/TBD | Not started | - |
 | 3. Dependency Modernization | 0/TBD | Not started | - |
 | 4. Build System & Stub Consistency | 0/TBD | Not started | - |

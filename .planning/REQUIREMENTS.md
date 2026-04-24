@@ -16,9 +16,12 @@
 
 ### Critical Bug Fixes
 
-- [ ] **BUG-01**: Hardcoded CPU count (collectors.go:98) replaced with `ebpf.PossibleCPU()` from cilium/ebpf (NOT `runtime.NumCPU()` — eBPF per-CPU maps use kernel possible CPUs, which differs from logical CPUs in containers). Phase 2 plan MUST also update the existing `// TODO: Get actual CPU count from runtime.NumCPU()` comment — it documents the wrong fix and will mislead future contributors.
-- [ ] **BUG-02**: Silent JSON decode errors in gRPC handlers (grpc.go:307,328) logged and counted as Prometheus metrics
-- [ ] **BUG-03**: Network detection (main.go:222) uses interface enumeration as primary, DNS dial as fallback
+- [ ] **BUG-01
+**: Hardcoded CPU count (collectors.go:98) replaced with `ebpf.PossibleCPU()` from cilium/ebpf (NOT `runtime.NumCPU()` — eBPF per-CPU maps use kernel possible CPUs, which differs from logical CPUs in containers). Phase 2 plan MUST also update the existing `// TODO: Get actual CPU count from runtime.NumCPU()` comment — it documents the wrong fix and will mislead future contributors.
+- [ ] **BUG-02
+**: Silent JSON decode errors in gRPC handlers (grpc.go:307,328) logged and counted as Prometheus metrics
+- [ ] **BUG-03
+**: Network detection (main.go:222) uses interface enumeration as primary, DNS dial as fallback
 - [ ] **BUG-04**: Missing `!linux` stubs created for vllm_marker_monitor_wrapper.go and common_probe_monitor_wrapper.go with identical exported function/method signatures (VLLMMarkerMonitor needs Start/Stop/Close/GetMetrics stubs; CommonProbeMonitor needs Start/Stop/Close/GetMetrics/GetStats/UpdatePIDFilter stubs); fix broken build tag in common_probe_monitor_wrapper.go line 1 (`// go:build linux` has invalid space); new stubs must use `//go:build !linux` only (no legacy `// +build`). SCOPE: this BUG covers only the two wrapper files listed — STUB-01 in Phase 4 handles the audit+fill for any remaining Linux-only files.
 - [ ] **BUG-05**: Double-lock risk in collectors.go processRTTUpdate fixed
 - [ ] **BUG-06**: Logging unified -- all log.Printf calls replaced with consistent logger

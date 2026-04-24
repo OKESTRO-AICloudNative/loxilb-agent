@@ -2,15 +2,15 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-status: planning
-stopped_at: Phase 2 context gathered
-last_updated: "2026-04-24T10:27:54.176Z"
+status: executing
+stopped_at: Completed 02-00-PLAN.md (Wave 0 scaffolds)
+last_updated: "2026-04-24T10:44:37.882Z"
 last_activity: 2026-04-24
 progress:
   total_phases: 12
   completed_phases: 0
-  total_plans: 8
-  completed_plans: 1
+  total_plans: 15
+  completed_plans: 2
   percent: 13
 ---
 
@@ -21,16 +21,16 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-29)
 
 **Core value:** Reliably collect GPU metrics, correlate with inference stages, and expose actionable health data to loxilb -- with clean architecture extensible to NPU/IPU hardware.
-**Current focus:** Phase 01 — dead-code-removal
+**Current focus:** Phase 02 — critical-bug-fixes
 
 ## Current Position
 
-Phase: 2
-Plan: Not started
-Status: Ready to plan
+Phase: 02 (critical-bug-fixes) — EXECUTING
+Plan: 2 of 7
+Status: Ready to execute
 Last activity: 2026-04-24
 
-Progress: [░░░░░░░░░░] 0%
+Progress: [█░░░░░░░░░] 13%
 
 ## Performance Metrics
 
@@ -51,6 +51,8 @@ Progress: [░░░░░░░░░░] 0%
 - Last 5 plans: none yet
 - Trend: N/A
 
+| Phase 02 P00 | 15min | 3 tasks | 4 files |
+
 ## Accumulated Context
 
 ### Decisions
@@ -69,6 +71,8 @@ Recent decisions affecting current work:
 - [Review 2026-03-30]: Phase 7 split into Tier A (interfaces+registration) and Tier B (NVIDIA refactor, conditional on Phases 1-6 stability)
 - [Review 2026-03-30]: K8S-00 added — fleet controller architecture design doc required before K8S-04/05/06 planning
 - [Review 2026-03-30]: BUG-04 stubs must have identical method signatures, not just exist; new stubs use `//go:build` only
+- [02-00]: Wave 0 t.Skip scaffold pattern established — three compiling test files with 10 named t.Skip tests so Waves 1-3 have Nyquist-compliant test targets on disk
+- [02-00]: Test scaffolds omit testify imports (plan explicit for Task 3; extended to Tasks 1/2) — avoids goimports stripping unused imports; Wave 1/2 plans add testify when adding real assertions
 
 ### Pending Todos
 
@@ -94,8 +98,8 @@ Recent decisions affecting current work:
 
 ## Session Continuity
 
-Last session: --stopped-at
-Stopped at: Phase 2 context gathered
-Resume file: --resume-file
+Last session: 2026-04-24T10:44:37.876Z
+Stopped at: Completed 02-00-PLAN.md (Wave 0 scaffolds)
+Resume file: pkg/commonmon/metrics_test.go TestMetricsLabels pre-existing failure (see deferred-items.md)
 
 **Planned Phase:** 02 (critical-bug-fixes) — 7 plans — 2026-04-24T10:27:54.169Z
