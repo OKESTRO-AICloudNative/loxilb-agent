@@ -20,9 +20,11 @@ package commonmon
 
 import (
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
+	"github.com/cilium/ebpf"
 	"github.com/sirupsen/logrus"
 )
 
@@ -47,10 +49,25 @@ type NetworkCollector struct {
 	lastBytesRecv      uint64
 	lastRetrans        uint64
 	lastUpdateTime     time.Time
+
+	// numCPUs is the kernel's possible-CPU count, cached once at construction
+	// (see NewNetworkCollector). Used to size per-CPU eBPF map reads. Replaces
+	// the literal 8 that previously hardcoded this value (BUG-01).
+	numCPUs int
 }
 
 // NewNetworkCollector creates a new network event collector
 func NewNetworkCollector(metrics *CommonProbeMetrics) *NetworkCollector {
+	// ebpf.PossibleCPU reads /sys/devices/system/cpu/possible. In the extremely
+	// rare event of an error (e.g. procfs not mounted), fall back to 1 so the
+	// aggregation loop still runs over at least one slot rather than zero.
+	n, err := ebpf.PossibleCPU()
+	if err != nil || n <= 0 {
+		slog.Warn("failed to determine possible CPU count, falling back to 1",
+			"err", err)
+		n = 1
+	}
+	slog.Info("per-CPU map size", "cpus", n)
 	return &NetworkCollector{
 		metrics:        metrics,
 		connTracker:    NewConnectionTracker(10000, 5*time.Minute),
@@ -59,6 +76,7 @@ func NewNetworkCollector(metrics *CommonProbeMetrics) *NetworkCollector {
 		statsMapFD:     -1,
 		connTrackerFD:  -1,
 		lastUpdateTime: time.Now(),
+		numCPUs:        n,
 	}
 }
 
@@ -96,9 +114,9 @@ func (c *NetworkCollector) UpdateMetricsFromBPFMaps() error {
 func (c *NetworkCollector) readStatsMap() error {
 	reader := NewBPFMapReader(c.statsMapFD)
 
-	// Read per-CPU stats (key=0)
-	numCPUs := 8 // TODO: Get actual CPU count from runtime.NumCPU()
-	perCPUData, err := reader.ReadPerCPUArray(0, 128, numCPUs)
+	// Read per-CPU stats (key=0). c.numCPUs is kernel possible-CPU count,
+	// cached once at NewNetworkCollector construction (see field docstring).
+	perCPUData, err := reader.ReadPerCPUArray(0, 128, c.numCPUs)
 	if err != nil {
 		logrus.WithError(err).Warn("[NetworkCollector] Failed to read per-CPU stats array")
 		return fmt.Errorf("failed to read per-CPU stats: %w", err)
