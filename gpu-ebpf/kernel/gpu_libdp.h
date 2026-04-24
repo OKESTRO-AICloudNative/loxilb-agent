@@ -241,28 +241,4 @@ void gpu_dp_set_log_level(int level);
 /* Log to file instead of stderr */
 int gpu_dp_set_log_file(const char *path);
 
-/*
- * ============================================================================
- * NOTE: GPU Device-Side Monitoring (DEPRECATED IN THIS LIBRARY)
- * ============================================================================
- * 
- * The old gpu_device_* functions are removed. GPU device monitoring is now
- * handled by a separate standalone program instead of direct integration:
- * 
- * NEW ARCHITECTURE:
- *   1. gpu_device_monitor (standalone C program)
- *      - Loads gpu_device_trace.bpf.c via bpftime
- *      - Runs with: LD_PRELOAD=libbpftime-syscall-server.so
- *      - Creates: /dev/shm/bpftime_maps_shm
- * 
- *   2. loxilb-ebpf-agent (this library)
- *      - Reads from /dev/shm/bpftime_maps_shm
- *      - Aggregates CPU-side + GPU-internal metrics
- *      - NO direct bpftime linking needed
- * 
- * See: dev-docs/BPFTIME_ARCHITECTURE.md for complete design
- * See: gpu-ebpf/userspace/ for gpu_device_monitor implementation (Phase 0)
- * ============================================================================
- */
-
 #endif /* __GPU_LIBDP_H__ */

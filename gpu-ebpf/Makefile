@@ -25,22 +25,7 @@ export kerninstalldir
 LIBBPF_DIR = libbpf
 LIBBPF_SUBMODULE = $(LIBBPF_DIR)/.git
 
-# bpftime setup for GPU kernel instrumentation
-BPFTIME_DIR = ../3rdparty/bpftime
-BPFTIME_INSTALL = $(BPFTIME_DIR)/install
-BPFTIME_USER_DIR = $(HOME)/.bpftime
-BPFTIME_LIB = $(BPFTIME_INSTALL)/lib/libbpftime-runtime.so
-BPFTIME_USER_LIB = $(BPFTIME_USER_DIR)/libbpftime-agent.so
-
-# Determine actual bpftime location
-BPFTIME_ACTUAL_DIR = $(shell [ -f $(BPFTIME_USER_LIB) ] && echo "$(BPFTIME_USER_DIR)" || echo "$(BPFTIME_INSTALL)")
-BPFTIME_ACTUAL_INCLUDE = $(shell [ -f $(BPFTIME_USER_LIB) ] && echo "$(BPFTIME_USER_DIR)/include" || echo "$(BPFTIME_INSTALL)/include")
-BPFTIME_ACTUAL_LIB = $(shell [ -f $(BPFTIME_USER_LIB) ] && echo "$(BPFTIME_USER_DIR)" || echo "$(BPFTIME_INSTALL)/lib")
-
-# Enable GPU device monitoring (requires bpftime)
-ENABLE_GPU_DEVICE ?= 0
-
-.PHONY: clean $(ALL_TARGETS) $(KERN_CLEAN) $(KERN_INST) check-submodule check-bpftime check-sizes
+.PHONY: clean $(ALL_TARGETS) $(KERN_CLEAN) $(KERN_INST) check-submodule check-sizes
 
 all: check-submodule $(ALL_TARGETS)
 clean: $(KERN_CLEAN)
@@ -53,29 +38,8 @@ check-submodule:
 		git submodule update --init --recursive $(LIBBPF_DIR); \
 	fi
 
-# Check bpftime installation for GPU device monitoring
-check-bpftime:
-	@if [ "$(OS)" = "Darwin" ]; then \
-		echo "ℹ️  Building on macOS - skipping GPU kernel module (build on Ubuntu 22.04 for deployment)"; \
-	elif [ "$(ENABLE_GPU_DEVICE)" = "1" ]; then \
-		if [ -f $(BPFTIME_USER_LIB) ]; then \
-			echo "bpftime found at $(BPFTIME_USER_DIR)"; \
-			echo "GPU device monitoring: ENABLED"; \
-		elif [ -f $(BPFTIME_LIB) ]; then \
-			echo "bpftime found at $(BPFTIME_INSTALL)"; \
-			echo "GPU device monitoring: ENABLED"; \
-		else \
-			echo "ERROR: bpftime not found. Run: ./scripts/setup_bpftime.sh"; \
-			exit 1; \
-		fi; \
-	else \
-		echo "GPU device monitoring: DISABLED (set ENABLE_GPU_DEVICE=1 to enable)"; \
-	fi
-
-$(KERN): check-submodule check-bpftime
-	$(MAKE) -C $@ ENABLE_GPU_DEVICE=$(ENABLE_GPU_DEVICE) \
-		BPFTIME_INCLUDE=$(BPFTIME_ACTUAL_INCLUDE) \
-		BPFTIME_LIB=$(BPFTIME_ACTUAL_LIB)
+$(KERN): check-submodule
+	$(MAKE) -C $@
 
 # Build common probe programs (Tier 1)
 $(PROGRAMS): check-submodule

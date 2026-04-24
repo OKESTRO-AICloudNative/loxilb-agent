@@ -2,12 +2,6 @@
 bin=loxilb-agent
 dock=loxilb-ebpf-agent
 
-# bpftime paths (check both user install and custom install)
-BPFTIME_USER_DIR := $(HOME)/.bpftime
-BPFTIME_CUSTOM_DIR := 3rdparty/bpftime/install
-BPFTIME_DIR := $(shell [ -d "$(BPFTIME_USER_DIR)" ] && echo "$(BPFTIME_USER_DIR)" || echo "$(BPFTIME_CUSTOM_DIR)")
-BPFTIME_LIB_NAME := $(shell [ -f "$(BPFTIME_USER_DIR)/libbpftime-agent.so" ] && echo "bpftime-agent" || echo "bpftime-runtime")
-
 # Check if debug mode is enabled
 ifdef DEBUG
 GO_BUILD_TAGS := -tags debug
@@ -15,98 +9,11 @@ else
 GO_BUILD_TAGS :=
 endif
 
-# CGO flags for bpftime integration (if ENABLE_GPU_DEVICE=1)
-ifdef ENABLE_GPU_DEVICE
-ifeq ($(ENABLE_GPU_DEVICE),1)
-export CGO_CFLAGS := -DENABLE_GPU_DEVICE -I$(BPFTIME_DIR)/include
-
-# Phase 3: Full bpftime C++ API integration
-# Discover bpftime library locations (check multiple possible paths)
-BPFTIME_BUILD_DIR := 3rdparty/bpftime/build
-BPFTIME_USER_DIR := $(HOME)/.bpftime
-BPFTIME_INSTALL_DIR := 3rdparty/bpftime/install/lib
-
-# All required static libraries for nv_attach_impl
-BPFTIME_NV_ATTACH_STATIC := $(BPFTIME_BUILD_DIR)/attach/nv_attach_impl/libbpftime_nv_attach_impl.a
-BPFTIME_LLVM_VM_STATIC := $(BPFTIME_BUILD_DIR)/vm/compat/llvm-vm/libbpftime_llvm_vm.a
-BPFTIME_LLVM_BPF_VM_STATIC := $(BPFTIME_BUILD_DIR)/vm/compat/llvm-vm/libllvmbpf_vm.a
-BPFTIME_VM_CORE_STATIC := $(BPFTIME_BUILD_DIR)/vm/vm-core/libbpftime_vm.a
-BPFTIME_SPDLOG_STATIC := $(BPFTIME_BUILD_DIR)/third_party/spdlog/libspdlog.a
-BPFTIME_FRIDA_GUM_STATIC := $(BPFTIME_BUILD_DIR)/FridaGum-prefix/src/FridaGum/libfrida-gum.a
-
-# Check which library directory exists
-ifeq ($(shell test -f $(BPFTIME_USER_DIR)/libbpftime-agent.so && echo yes),yes)
-    # User installation in ~/.bpftime (preferred)
-    BPFTIME_LIB_DIRS := -L$(BPFTIME_USER_DIR) -Wl,-rpath,$(BPFTIME_USER_DIR)
-else ifeq ($(shell test -f $(BPFTIME_BUILD_DIR)/runtime/agent/libbpftime-agent.so && echo yes),yes)
-    # Build directory
-    BPFTIME_LIB_DIRS := -L$(BPFTIME_BUILD_DIR)/runtime/agent -Wl,-rpath,$(BPFTIME_BUILD_DIR)/runtime/agent
-else ifeq ($(shell test -f $(BPFTIME_INSTALL_DIR)/libbpftime-agent.so && echo yes),yes)
-    # Install directory
-    BPFTIME_LIB_DIRS := -L$(BPFTIME_INSTALL_DIR) -Wl,-rpath,$(BPFTIME_INSTALL_DIR)
-else
-    $(warning ⚠️  bpftime libraries not found. Run: ./scripts/setup_bpftime.sh)
-    BPFTIME_LIB_DIRS := -L$(BPFTIME_BUILD_DIR)/runtime/agent
-endif
-
-# Link bpftime-agent (shared) and all static dependencies if they exist
-ifeq ($(shell test -f $(BPFTIME_NV_ATTACH_STATIC) && echo yes),yes)
-    # Phase 3: Link all required static libraries with proper dependency order
-    # Order matters: libraries must come before their dependencies
-    STATIC_LIBS := -Wl,--whole-archive $(BPFTIME_NV_ATTACH_STATIC) -Wl,--no-whole-archive
-    
-    # Add VM core library if exists
-    ifeq ($(shell test -f $(BPFTIME_VM_CORE_STATIC) && echo yes),yes)
-        STATIC_LIBS += $(BPFTIME_VM_CORE_STATIC)
-    endif
-    
-    # Add LLVM VM libraries if exist (both are needed)
-    ifeq ($(shell test -f $(BPFTIME_LLVM_VM_STATIC) && echo yes),yes)
-        STATIC_LIBS += $(BPFTIME_LLVM_VM_STATIC)
-    endif
-    
-    ifeq ($(shell test -f $(BPFTIME_LLVM_BPF_VM_STATIC) && echo yes),yes)
-        STATIC_LIBS += $(BPFTIME_LLVM_BPF_VM_STATIC)
-    endif
-    
-    # Add spdlog if exists
-    ifeq ($(shell test -f $(BPFTIME_SPDLOG_STATIC) && echo yes),yes)
-        STATIC_LIBS += $(BPFTIME_SPDLOG_STATIC)
-    endif
-    
-    # Add frida-gum if exists
-    ifeq ($(shell test -f $(BPFTIME_FRIDA_GUM_STATIC) && echo yes),yes)
-        STATIC_LIBS += $(BPFTIME_FRIDA_GUM_STATIC)
-    endif
-    
-    # Detect LLVM version and libraries
-    # Try llvm-config-17 first (bpftime uses LLVM 17), then fallback to generic llvm-config
-    # Use shared library (-lLLVM-17) instead of all static libs to avoid Polly and other optional components
-    LLVM_CONFIG := $(shell which llvm-config-17 2>/dev/null || which llvm-config 2>/dev/null)
-    ifneq ($(LLVM_CONFIG),)
-        LLVM_VERSION := $(shell $(LLVM_CONFIG) --version 2>/dev/null | cut -d. -f1)
-        LLVM_LDFLAGS := $(shell $(LLVM_CONFIG) --ldflags 2>/dev/null)
-        # Use shared LLVM library (simpler, avoids missing Polly/ISL)
-        LLVM_LIBS := $(LLVM_LDFLAGS) -lLLVM-$(LLVM_VERSION)
-    else
-        # Fallback: try common LLVM library locations
-        LLVM_LIBS := $(shell test -f /usr/lib/llvm-17/lib/libLLVM-17.so && echo "-L/usr/lib/llvm-17/lib -lLLVM-17" || \
-                              test -f /usr/lib/x86_64-linux-gnu/libLLVM-17.so.1 && echo "-lLLVM-17" || \
-                              test -f /usr/lib/llvm-18/lib/libLLVM-18.so && echo "-L/usr/lib/llvm-18/lib -lLLVM-18" || \
-                              echo "-lLLVM")
-    endif
-    
-    # Final link command: shared lib + static libs + LLVM + system libs
-    # NOTE: Export once to avoid CGO duplication (CGO may still duplicate, so we add -Wl,--allow-multiple-definition)
-    # libgpudp.a contains embedded libbpf.a - use absolute path for CGO
-    export CGO_LDFLAGS := $(BPFTIME_LIB_DIRS) -lbpftime-agent $(STATIC_LIBS) \
-        $(shell pwd)/gpu-ebpf/kernel/libgpudp.a $(LLVM_LIBS) -Wl,--allow-multiple-definition -lstdc++ -ldl -lpthread -lm -lz -lcuda -lcudart
-else
-    # Fall back to just bpftime-agent (may contain nv_attach_impl symbols)
-    export CGO_LDFLAGS := $(BPFTIME_LIB_DIRS) -lbpftime-agent $(shell pwd)/gpu-ebpf/kernel/libgpudp.a -lstdc++ -ldl -lcuda -lcudart
-endif
-endif
-endif
+# CGO link flags for the loxilb-agent Go binary.
+# libgpudp.a (built by gpu-ebpf/kernel/) contains embedded libbpf.a and exposes
+# the C symbols consumed by pkg/gpumon via cgo. CUDA runtime libs are required
+# at link time because gpu-ebpf/kernel/gpu_libdp.c includes CUDA headers.
+export CGO_LDFLAGS := $(shell pwd)/gpu-ebpf/kernel/libgpudp.a -lelf -lz -lstdc++ -ldl -lpthread -lm -lcuda -lcudart
 
 subsys:
 	@echo "Setting up GPU eBPF dependencies..."
@@ -114,8 +21,7 @@ subsys:
 		echo "Initializing libbpf submodule..."; \
 		git submodule update --init --recursive gpu-ebpf/libbpf; \
 	fi
-	@echo "Using bpftime from: $(BPFTIME_DIR)"
-	cd gpu-ebpf && $(MAKE) ENABLE_GPU_DEVICE=$(ENABLE_GPU_DEVICE)
+	cd gpu-ebpf && $(MAKE)
 	@echo ""
 	@echo "✅ eBPF subsystem built:"
 	@if [ "$$(uname -s)" = "Darwin" ]; then \
@@ -203,14 +109,10 @@ docker-arm64:
 # Install dependencies
 deps:
 	@echo "Installing system dependencies for Ubuntu 22.04..."
-	@echo "Adding LLVM 17 repository..."
-	wget -O - https://apt.llvm.org/llvm-snapshot.gpg.key | sudo apt-key add - || true
-	sudo add-apt-repository -y "deb http://apt.llvm.org/jammy/ llvm-toolchain-jammy-17 main" || true
 	sudo apt update
 	sudo apt install -y \
-		clang-17 \
-		llvm-17 \
-		llvm-17-dev \
+		clang \
+		llvm \
 		libbpf-dev \
 		linux-headers-$(shell uname -r) \
 		libnvidia-ml-dev \
@@ -218,22 +120,13 @@ deps:
 		wget \
 		build-essential \
 		libelf-dev \
-		zlib1g-dev \
-		libzstd-dev \
-		libboost-all-dev \
-		binutils-dev \
-		libyaml-cpp-dev
+		zlib1g-dev
 	@echo "Installing bpftool from source (following loxilb pattern)..."
 	./scripts/install-bpftool.sh
 	@echo "Installing bpf2go (required for 'make generate-ebpf' / 'make build')..."
 	go install github.com/cilium/ebpf/cmd/bpf2go@latest
 	@echo ""
 	@echo "✅ All dependencies installed successfully!"
-	@echo ""
-	@echo "For GPU device monitoring (Phase 1 MVP):"
-	@echo "  1. Run: ./scripts/setup_bpftime.sh"
-	@echo "  2. Build: make -C gpu-ebpf ENABLE_GPU_DEVICE=1"
-	@echo "  3. Build agent: CGO_CFLAGS=\"-DENABLE_GPU_DEVICE\" make"
 
 # Generate API code from protobuf/swagger
 api-gen:
@@ -257,8 +150,7 @@ test-scenarios: test-workloads
 .PHONY: build clean test run docker subsys subsys-clean generate-ebpf test-ebpf test-nvml test-commonmon api-gen deps build-markers lint test-workloads test-basic test-scenarios check-phase1
 
 # Phase 1 closing gate: chains all 6 success-criterion checks for Dead Code Removal.
-# Pre-Wave-1 this target is EXPECTED to fail at step [1/6] (bpftime grep gate)
-# until Plans 02-07 land. Plan 08 invokes this as the phase-close verification.
+# Plan 08 invokes this as the phase-close verification.
 check-phase1:
 	@echo "==> Phase 1 Success Criterion gates"
 	@echo "[1/6] Grep term union (D-04/D-05/D-16)..."
@@ -266,9 +158,13 @@ check-phase1:
 	@echo "[2/6] Duplicate type audit (DEAD-06)..."
 	@bash tests/phase1/check_no_dup_types.sh
 	@echo "[3/6] Makefile zero-token check (success criterion #5)..."
-	@if grep -nE "bpftime|BPFTIME|ENABLE_GPU_DEVICE|LLVM_CONFIG|BPFTIME_DIR" Makefile >/dev/null 2>&1; then \
-		echo "FAIL: Makefile still contains bpftime/BPFTIME/ENABLE_GPU_DEVICE/LLVM_CONFIG/BPFTIME_DIR tokens" >&2; \
-		grep -nE "bpftime|BPFTIME|ENABLE_GPU_DEVICE|LLVM_CONFIG|BPFTIME_DIR" Makefile >&2; \
+	@# Only the build section of the Makefile is checked — the check-phase1 target
+	@# itself names the verification script and the grep pattern, so including it
+	@# would always self-match.
+	@BUILD_SECTION=$$(sed -n '/^check-phase1:$$/q;p' Makefile); \
+	if printf '%s\n' "$$BUILD_SECTION" | grep -nE "bpftime|BPFTIME|ENABLE_GPU_DEVICE|LLVM_CONFIG|BPFTIME_DIR" >/dev/null 2>&1; then \
+		echo "FAIL: Makefile build section still contains bpftime/BPFTIME/ENABLE_GPU_DEVICE/LLVM_CONFIG/BPFTIME_DIR tokens" >&2; \
+		printf '%s\n' "$$BUILD_SECTION" | grep -nE "bpftime|BPFTIME|ENABLE_GPU_DEVICE|LLVM_CONFIG|BPFTIME_DIR" >&2; \
 		exit 1; \
 	fi
 	@echo "[4/6] Go build clean (darwin cross-compile)..."
