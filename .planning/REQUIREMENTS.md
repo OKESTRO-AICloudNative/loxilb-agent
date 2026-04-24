@@ -24,7 +24,8 @@
 **: Silent JSON decode errors in gRPC handlers (grpc.go:307,328) logged and counted as Prometheus metrics
 - [ ] **BUG-03
 **: Network detection (main.go:222) uses interface enumeration as primary, DNS dial as fallback
-- [ ] **BUG-04**: Missing `!linux` stubs created for vllm_marker_monitor_wrapper.go and common_probe_monitor_wrapper.go with identical exported function/method signatures (VLLMMarkerMonitor needs Start/Stop/Close/GetMetrics stubs; CommonProbeMonitor needs Start/Stop/Close/GetMetrics/GetStats/UpdatePIDFilter stubs); fix broken build tag in common_probe_monitor_wrapper.go line 1 (`// go:build linux` has invalid space); new stubs must use `//go:build !linux` only (no legacy `// +build`). SCOPE: this BUG covers only the two wrapper files listed — STUB-01 in Phase 4 handles the audit+fill for any remaining Linux-only files.
+- [x] **BUG-04
+**: Missing `!linux` stubs created for vllm_marker_monitor_wrapper.go and common_probe_monitor_wrapper.go with identical exported function/method signatures (VLLMMarkerMonitor needs Start/Stop/Close/GetMetrics stubs; CommonProbeMonitor needs Start/Stop/Close/GetMetrics/GetStats/UpdatePIDFilter stubs); fix broken build tag in common_probe_monitor_wrapper.go line 1 (`// go:build linux` has invalid space); new stubs must use `//go:build !linux` only (no legacy `// +build`). SCOPE: this BUG covers only the two wrapper files listed — STUB-01 in Phase 4 handles the audit+fill for any remaining Linux-only files.
 - [ ] **BUG-05**: Double-lock risk in collectors.go processRTTUpdate fixed
 - [ ] **BUG-06**: Logging unified -- all log.Printf calls replaced with consistent logger
 
@@ -83,7 +84,8 @@
 
 ### Stub Pattern Consistency
 
-- [ ] **STUB-01**: Audit all Linux-only files (after BUG-04 fixes in Phase 2) and fill any remaining non-Linux stub gaps with matching signatures. SCOPE: BUG-04 handles the two wrapper files it lists; STUB-01 is the catch-all sweep for anything else.
+- [x] **STUB-01**: Audit all Linux-only files (after BUG-04 fixes in Phase 2) and fill any remaining non-Linux stub gaps with matching signatures. SCOPE: BUG-04
+ handles the two wrapper files it lists; STUB-01 is the catch-all sweep for anything else.
 - [ ] **STUB-02**: Build tags consistent -- all platform-specific files use `//go:build linux` / `//go:build !linux` syntax
 - [ ] **STUB-03**: No duplicate type definitions across linux/stub file pairs -- shared types in platform-independent files
 
