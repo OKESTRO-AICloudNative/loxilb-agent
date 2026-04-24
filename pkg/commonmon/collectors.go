@@ -506,8 +506,7 @@ func NewSchedCollector(metrics *CommonProbeMetrics) *SchedCollector {
 
 // ProcessEvent processes a scheduler event from the ring buffer
 func (c *SchedCollector) ProcessEvent(data []byte) error {
-	// TODO: Phase 3 - Parse scheduler event and update metrics
-	logrus.Debug("[SchedCollector] Processing event (placeholder)")
+	// Phase 7 MON-01: ProbeProvider interface stub — scheduler probe implemented in plugin architecture phase
 	return nil
 }
 
@@ -525,8 +524,7 @@ func NewMemoryCollector(metrics *CommonProbeMetrics) *MemoryCollector {
 
 // ProcessEvent processes a memory event from the ring buffer
 func (c *MemoryCollector) ProcessEvent(data []byte) error {
-	// TODO: Phase 4 - Parse memory event and update metrics
-	logrus.Debug("[MemoryCollector] Processing event (placeholder)")
+	// Phase 7 MON-02: ProbeProvider interface stub — memory-pressure probe implemented in plugin architecture phase
 	return nil
 }
 
@@ -544,7 +542,6 @@ func NewThermalCollector(metrics *CommonProbeMetrics) *ThermalCollector {
 
 // ProcessEvent processes a thermal event from the ring buffer
 func (c *ThermalCollector) ProcessEvent(data []byte) error {
-	// TODO: Phase 5 - Parse thermal event and update metrics
-	logrus.Debug("[ThermalCollector] Processing event (placeholder)")
+	// Phase 7 MON-03: ProbeProvider interface stub — thermal-pressure probe implemented in plugin architecture phase
 	return nil
 }

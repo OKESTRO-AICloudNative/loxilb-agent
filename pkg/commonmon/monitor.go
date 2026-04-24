@@ -415,7 +415,7 @@ func (m *CommonMonitor) Start() error {
 		}
 	}
 
-	// TODO: Load scheduler, memory, thermal probes when implemented
+	// Phase 7 MON-01/02/03: Load scheduler, memory, thermal probes when ProbeProvider plugins are implemented
 
 	// Configure PID filter if specified
 	if len(m.config.TracePIDs) > 0 {
@@ -656,7 +656,7 @@ func (m *CommonMonitor) updatePIDFilterMap() error {
 		return fmt.Errorf("PID filter map not loaded")
 	}
 
-	// TODO: Use bpf syscall to update map entries with PIDs
+	// Phase 2: BPF syscall to update map entries with PIDs — not yet implemented
 	// For now, log that it's not yet implemented
 	logrus.Warn("[CommonMon] PID filter map update not yet fully implemented")
 	return nil
@@ -757,7 +757,7 @@ func (m *CommonMonitor) updateStats() {
 		}
 	}
 
-	// TODO: Update scheduler, memory, thermal metrics
+	// Phase 7 MON-01/02/03: Update scheduler, memory, thermal metrics when ProbeProvider plugins are implemented
 	logrus.Debug("[CommonMon] Statistics updated from BPF maps")
 }
 
@@ -824,7 +824,7 @@ func (m *CommonMonitor) detachAllProbes() {
 		m.detachNetworkProbes()
 	}
 
-	// TODO: Detach scheduler, memory, thermal probes when implemented
+	// Phase 7 MON-01/02/03: Detach scheduler, memory, thermal probes when ProbeProvider plugins are implemented
 
 	m.metrics.safetyBreakerTriggered.WithLabelValues().Inc()
 	logrus.Error("[CommonMon] All common probes detached due to safety limits")
@@ -855,7 +855,7 @@ func (m *CommonMonitor) GetStats() *MonitorStats {
 		SafetyBreakerArmed: m.safetyBreaker != nil,
 	}
 
-	// TODO: Phase 2 - Add eBPF statistics from maps
+	// Phase 2: Add eBPF statistics from maps — not yet implemented
 	return stats
 }
 
@@ -894,7 +894,7 @@ func (m *CommonMonitor) UpdatePIDFilter(pids []uint32) error {
 
 	m.config.TracePIDs = pids
 
-	// TODO: Phase 2 - Update BPF map with new PID filter
+	// Phase 2: Update BPF map with new PID filter — not yet implemented
 	logrus.Infof("[CommonMon] Updated PID filter to %d PIDs", len(pids))
 
 	return nil
@@ -926,7 +926,7 @@ func (m *CommonMonitor) EnableProbeCategory(category string) error {
 		return fmt.Errorf("unknown probe category: %s", category)
 	}
 
-	// TODO: Phase 2 - Attach corresponding eBPF programs
+	// Phase 2: Attach corresponding eBPF programs — not yet implemented
 
 	return nil
 }
@@ -957,7 +957,7 @@ func (m *CommonMonitor) DisableProbeCategory(category string) error {
 		return fmt.Errorf("unknown probe category: %s", category)
 	}
 
-	// TODO: Phase 2 - Detach corresponding eBPF programs
+	// Phase 2: Detach corresponding eBPF programs — not yet implemented
 
 	return nil
 }
