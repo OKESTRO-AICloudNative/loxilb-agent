@@ -3,15 +3,15 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-stopped_at: Completed 02-01-PLAN.md (BUG-01 fix)
-last_updated: "2026-04-24T10:56:50.834Z"
+stopped_at: Completed 02-02-PLAN.md
+last_updated: "2026-04-24T11:08:14.820Z"
 last_activity: 2026-04-24
 progress:
   total_phases: 12
   completed_phases: 0
   total_plans: 15
-  completed_plans: 3
-  percent: 20
+  completed_plans: 4
+  percent: 27
 ---
 
 # Project State
@@ -26,11 +26,11 @@ See: .planning/PROJECT.md (updated 2026-03-29)
 ## Current Position
 
 Phase: 02 (critical-bug-fixes) — EXECUTING
-Plan: 3 of 7
+Plan: 4 of 7
 Status: Ready to execute
 Last activity: 2026-04-24
 
-Progress: [██░░░░░░░░] 20%
+Progress: [███░░░░░░░] 27%
 
 ## Performance Metrics
 
@@ -53,6 +53,7 @@ Progress: [██░░░░░░░░] 20%
 
 | Phase 02 P00 | 15min | 3 tasks | 4 files |
 | Phase 02 P01 | 5min | 2 tasks | 2 files |
+| Phase 02 P02 | 6min | 3 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -76,6 +77,7 @@ Recent decisions affecting current work:
 - [02-00]: Test scaffolds omit testify imports (plan explicit for Task 3; extended to Tasks 1/2) — avoids goimports stripping unused imports; Wave 1/2 plans add testify when adding real assertions
 - [02-01]: BUG-01 fixed — ebpf.PossibleCPU() returns (int, error) (not just int as stale interfaces snippet claimed); added fallback to n=1 on error for correctness
 - [02-01]: collectors_per_cpu_test.go requires //go:build linux tag — ParseTier1Stats/Tier1Stats live in linux-tagged bpf_reader.go
+- Double-registration resolution: Option a (isolated test registry) for BUG-02 grpc_decode_test.go — golden_test.go does not call NewPrometheusExporterReal, so ensureExporter(t) uses prometheus.NewRegistry() + direct package-var assignment to sidestep DefaultRegisterer entirely
 
 ### Pending Todos
 
@@ -101,8 +103,8 @@ Recent decisions affecting current work:
 
 ## Session Continuity
 
-Last session: 2026-04-24T10:56:50.828Z
-Stopped at: Completed 02-01-PLAN.md (BUG-01 fix)
+Last session: 2026-04-24T11:08:14.814Z
+Stopped at: Completed 02-02-PLAN.md
 Resume file: None
 
 **Planned Phase:** 02 (critical-bug-fixes) — 7 plans — 2026-04-24T10:27:54.169Z
