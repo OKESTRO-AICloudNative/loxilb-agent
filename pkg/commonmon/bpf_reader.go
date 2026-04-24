@@ -1,3 +1,5 @@
+//go:build linux
+
 /*
  * Copyright (c) 2024-2026 loxilb-io
  *
