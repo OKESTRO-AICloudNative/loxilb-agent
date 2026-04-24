@@ -54,6 +54,7 @@ Provides real-time GPU resource monitoring and intelligent endpoint health manag
 	// Add command-line flags
 	rootCmd.PersistentFlags().StringVarP(&opts.ConfigFile, "config", "c", "/etc/loxilb-agent/config.yaml", "Config file path")
 	rootCmd.PersistentFlags().StringVar(&opts.LogLevel, "log-level", "info", "Log level (debug, info, warn, error)")
+	rootCmd.PersistentFlags().StringVar(&opts.LogFormat, "log-format", "text", "Log handler format (text, json)")
 	rootCmd.PersistentFlags().StringVar(&opts.InstanceID, "instance-id", "", "Node instance identifier (auto-detected if not specified)")
 	rootCmd.PersistentFlags().StringSliceVar(&opts.GPUIDs, "gpu-ids", []string{"all"}, "GPU IDs to monitor (comma-separated or 'all')")
 	rootCmd.PersistentFlags().DurationVar(&opts.MetricsInterval, "metrics-interval", 5*time.Second, "Metrics collection interval")
@@ -123,13 +124,21 @@ func runAgent(opts *options.Options, cmd *cobra.Command) error {
 		return fmt.Errorf("failed to load config: %v", err)
 	}
 
-	// Bootstrap slog default handler so detectInstanceID's BUG-03 slog.Warn
-	// (and any other slog call before BUG-06 formalizes this) has a live sink.
-	// TextHandler on stderr at Info level is the Phase 2 default; Phase 3/5
-	// may replace with config-driven selection (LogFormat / LogLevel).
-	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
-		Level: slog.LevelInfo,
-	})))
+	// Install slog default handler from config (BUG-06 D-03 + D-05).
+	// Level: parsed from opts.LogLevel ("debug"/"info"/"warn"/"error").
+	// Format: opts.LogFormat ("text" default, "json" for structured ops output).
+	// Single install site per D-05; must run BEFORE detectInstanceID so BUG-03's
+	// slog.Warn has a live sink.
+	slogLevel := parseSlogLevel(opts.LogLevel)
+	handlerOpts := &slog.HandlerOptions{Level: slogLevel}
+	var slogHandler slog.Handler
+	switch strings.ToLower(opts.LogFormat) {
+	case "json":
+		slogHandler = slog.NewJSONHandler(os.Stderr, handlerOpts)
+	default:
+		slogHandler = slog.NewTextHandler(os.Stderr, handlerOpts)
+	}
+	slog.SetDefault(slog.New(slogHandler))
 
 	// Auto-detect instance ID if not specified
 	if opts.InstanceID == "" {
@@ -200,6 +209,21 @@ func runAgent(opts *options.Options, cmd *cobra.Command) error {
 
 	logrus.Info("GPU agent stopped")
 	return nil
+}
+
+// parseSlogLevel maps the opts.LogLevel string to a slog.Level. Unrecognized
+// values fall back to Info so startup never panics on a typo in config.
+func parseSlogLevel(s string) slog.Level {
+	switch strings.ToLower(s) {
+	case "debug":
+		return slog.LevelDebug
+	case "warn", "warning":
+		return slog.LevelWarn
+	case "error":
+		return slog.LevelError
+	default:
+		return slog.LevelInfo
+	}
 }
 
 // detectInstanceID attempts to determine a unique instance identifier for this node

@@ -19,6 +19,7 @@ package options
 import (
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -27,8 +28,12 @@ import (
 // Options holds all configuration for the GPU agent
 type Options struct {
 	// CLI options
-	ConfigFile      string        `yaml:"-"`
-	LogLevel        string        `yaml:"log_level"`
+	ConfigFile string `yaml:"-"`
+	LogLevel   string `yaml:"log_level"`
+	// LogFormat selects the slog handler for stderr output.
+	// Values: "text" (default, human-readable) or "json" (structured, ops).
+	// Added Phase 2 BUG-06 D-03; Phase 3 DEP-02 will reuse for logrus→slog migration.
+	LogFormat       string        `yaml:"log_format"`
 	InstanceID      string        `yaml:"instance_id"` // Node instance identifier (hostname or IP)
 	GPUIDs          []string      `yaml:"gpu_ids"`
 	MetricsInterval time.Duration `yaml:"metrics_interval"`
@@ -109,6 +114,7 @@ type LoxilbConfig struct {
 func DefaultOptions() *Options {
 	return &Options{
 		LogLevel:        "info",
+		LogFormat:       "text", // D-03 default — human-readable TextHandler
 		GPUIDs:          []string{"all"},
 		MetricsInterval: 5 * time.Second,
 		PrometheusAddr:  ":9090",
@@ -173,6 +179,7 @@ func (o *Options) LoadConfigWithOverrides(cliOverrides map[string]bool) error {
 	// Save command-line flags before any modifications
 	cmdLineCUDALibPaths := o.CUDALibPaths
 	cmdLineLogLevel := o.LogLevel
+	cmdLineLogFormat := o.LogFormat
 	cmdLineInstanceID := o.InstanceID
 	cmdLineGPUIDs := o.GPUIDs
 	cmdLineMetricsInterval := o.MetricsInterval
@@ -211,6 +218,9 @@ func (o *Options) LoadConfigWithOverrides(cliOverrides map[string]bool) error {
 	}
 	if wasSet("log-level") {
 		o.LogLevel = cmdLineLogLevel
+	}
+	if wasSet("log-format") {
+		o.LogFormat = cmdLineLogFormat
 	}
 	if wasSet("instance-id") {
 		o.InstanceID = cmdLineInstanceID
@@ -288,6 +298,9 @@ func (o *Options) LoadConfigWithOverrides(cliOverrides map[string]bool) error {
 			}
 			if wasSet("log-level") {
 				o.LogLevel = cmdLineLogLevel
+			}
+			if wasSet("log-format") {
+				o.LogFormat = cmdLineLogFormat
 			}
 			if wasSet("instance-id") {
 				o.InstanceID = cmdLineInstanceID
@@ -412,6 +425,18 @@ func (o *Options) Validate() error {
 	}
 	if !validTraceLevels[o.TraceLevel] {
 		return fmt.Errorf("trace_level must be one of: error, warn, info, debug")
+	}
+
+	// Validate log_format (D-03 enum gate). Empty string is tolerated and
+	// normalized to the default "text" to keep legacy configs booting.
+	if o.LogFormat == "" {
+		o.LogFormat = "text"
+	}
+	switch strings.ToLower(o.LogFormat) {
+	case "text", "json":
+		// valid
+	default:
+		return fmt.Errorf("invalid log_format %q: must be \"text\" or \"json\"", o.LogFormat)
 	}
 
 	// Validate probe categories
