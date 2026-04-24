@@ -20,22 +20,96 @@
 package gpumon
 
 import (
+	"bytes"
+	"io"
+	"strings"
 	"testing"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
+	"github.com/stretchr/testify/require"
 )
 
-// TestHandleHealthDecodeError is the Wave 0 scaffold for BUG-02 (silent JSON
-// decode errors in pkg/gpumon/grpc.go HandleHealth at line ~307). The body is
-// t.Skip until the Wave 1 BUG-02 plan adds the decode-error counter and wires
-// the assertion. Build tag mirrors golden_test.go because JSONHandler
-// construction pulls in grpcServerImpl (linux-transitive).
-func TestHandleHealthDecodeError(t *testing.T) {
-	t.Skip("Wave 1 BUG-02 plan wires decode-error counter assertion via prometheus testutil")
+// fakeResponseWriter is a minimal test stand-in for the grpc.go ResponseWriter
+// interface (Header/Write/WriteHeader). It captures body + status for later
+// assertion if tests ever need to inspect the response shape.
+type fakeResponseWriter struct {
+	header map[string][]string
+	body   bytes.Buffer
+	status int
 }
 
-// TestHandleCapacityDecodeError is the Wave 0 scaffold for BUG-02 (silent JSON
-// decode errors in pkg/gpumon/grpc.go HandleCapacity at line ~328). The body is
-// t.Skip until the Wave 1 BUG-02 plan adds the decode-error counter and wires
-// the assertion.
+func (f *fakeResponseWriter) Header() map[string][]string {
+	if f.header == nil {
+		f.header = make(map[string][]string)
+	}
+	return f.header
+}
+
+func (f *fakeResponseWriter) Write(b []byte) (int, error) { return f.body.Write(b) }
+func (f *fakeResponseWriter) WriteHeader(s int)           { f.status = s }
+
+// ensureExporter guarantees the package-level apiDecodeErrors CounterVec (see
+// prometheus.go) is assigned before the handler runs. We use an isolated
+// prometheus.NewRegistry() + a freshly-built CounterVec with the production
+// shape, then assign the package-level singleton directly. This sidesteps
+// NewPrometheusExporterReal entirely — that constructor uses
+// prometheus.DefaultRegisterer, which would panic on second registration if
+// any other test (now or later) also wired through the real exporter path.
+//
+// double-registration resolution: Option a — isolated test registry. Chosen
+// after inspecting golden_test.go: that file constructs grpcServerImpl
+// directly and never calls NewPrometheusExporterReal, so nothing else in the
+// package touches DefaultRegisterer today. Option (a) is strictly additive and
+// cannot break existing tests even if future tests introduce their own
+// exporter constructions.
+func ensureExporter(t *testing.T) {
+	t.Helper()
+	if apiDecodeErrors != nil {
+		return
+	}
+	reg := prometheus.NewRegistry()
+	cv := prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: "loxilb_agent",
+			Name:      "api_decode_errors_total",
+			Help:      "API request decode errors by endpoint and error type",
+		},
+		[]string{"endpoint", "error_type"},
+	)
+	reg.MustRegister(cv)
+	apiDecodeErrors = cv
+}
+
+// TestHandleHealthDecodeError (BUG-02) — asserts apiDecodeErrors increments
+// on malformed JSON to HandleHealth. Double-registration resolution: Option (a)
+// (isolated test registry; see ensureExporter docstring).
+func TestHandleHealthDecodeError(t *testing.T) {
+	ensureExporter(t)
+	handler := NewJSONHandler(newGRPCServerForTesting(t))
+
+	req := Request{Body: io.NopCloser(strings.NewReader("{not json"))}
+	w := &fakeResponseWriter{}
+
+	before := testutil.ToFloat64(apiDecodeErrors.WithLabelValues("health", "decode"))
+	handler.HandleHealth(w, req)
+	after := testutil.ToFloat64(apiDecodeErrors.WithLabelValues("health", "decode"))
+
+	require.Equal(t, before+1, after, "apiDecodeErrors{health,decode} must increment by 1 on malformed JSON")
+}
+
+// TestHandleCapacityDecodeError (BUG-02) — analog of TestHandleHealthDecodeError
+// for HandleCapacity. Double-registration resolution: Option (a).
 func TestHandleCapacityDecodeError(t *testing.T) {
-	t.Skip("Wave 1 BUG-02 plan wires decode-error counter assertion via prometheus testutil")
+	ensureExporter(t)
+	handler := NewJSONHandler(newGRPCServerForTesting(t))
+
+	req := Request{Body: io.NopCloser(strings.NewReader("{not json"))}
+	w := &fakeResponseWriter{}
+
+	before := testutil.ToFloat64(apiDecodeErrors.WithLabelValues("capacity", "decode"))
+	handler.HandleCapacity(w, req)
+	after := testutil.ToFloat64(apiDecodeErrors.WithLabelValues("capacity", "decode"))
+
+	require.Equal(t, before+1, after, "apiDecodeErrors{capacity,decode} must increment by 1 on malformed JSON")
 }
