@@ -29,11 +29,6 @@ USER_TARGETS_LIB := libgpudp.a
 # Source files
 LIB_SRC = gpu_libdp.c
 
-# DEPRECATED: Old direct-integration approach (now removed)
-# - gpu_device_loader.c: Moved to standalone gpu_device_monitor
-# - bpftime_cuda_wrapper.cpp: Not needed (no direct linking)
-# See: dev-docs/BPFTIME_ARCHITECTURE.md for new architecture
-
 # Object files
 BPF_OBJ = $(BPF_SRC:.c=.o)
 LIB_OBJ = $(LIB_SRC:.c=.o)
@@ -54,9 +49,6 @@ CLANG_BPF_SYS_INCLUDES = $(shell $(CLANG) -v -E - </dev/null 2>&1 \
 CFLAGS = $(INCLUDES) -Wall -g -O2
 LDFLAGS = -L$(LIBBPF_DIR)
 LIBS = -lelf -lz
-
-# Note: ENABLE_GPU_DEVICE flag removed
-# GPU device monitoring now uses standalone gpu_device_monitor program
 
 BPF_CFLAGS = -target bpf \
 	-D__BPF_TRACING__ \

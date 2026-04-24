@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: (GPL-2.0 OR BSD-2-Clause)
 #
 # GPU Device-Side eBPF Programs Makefile
-# Compiles GPU kernel instrumentation programs for bpftime
+# Compiles kernel-space eBPF programs for GPU/network/vLLM instrumentation
 #
 
 # Compiler toolchain

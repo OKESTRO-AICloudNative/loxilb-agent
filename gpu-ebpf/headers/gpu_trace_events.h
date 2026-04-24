@@ -203,15 +203,9 @@ struct gpu_trace_event {
 };
 
 /* Ring buffer size */
-/*
- * Ring buffer size - reduced for bpftime compatibility.
- * bpftime has limited shared memory by default (BPFTIME_SHM_MEMORY_MB).
- * For production kernel eBPF, increase to 16MB.
- */
-#define GPU_TRACE_RINGBUF_SIZE (256 * 1024) /* 256KB for bpftime, increase for kernel */
+#define GPU_TRACE_RINGBUF_SIZE (256 * 1024) /* 256KB */
 
 /* Map sizes */
-/* Map sizes - reduced for bpftime compatibility */
 #define GPU_TRACE_MAX_ALLOCS       1024  /* Was 10240 */
 #define GPU_TRACE_MAX_PENDING      512   /* Was 4096 */
 #define GPU_TRACE_MAX_CORRELATIONS 256   /* Was 1024 */

@@ -7,7 +7,7 @@
  * This eBPF program attaches uprobes to libvllm_markers.so marker functions
  * to capture vLLM inference lifecycle events from CPU-side.
  *
- * Complementary to vllm_phase_detector.bpf.c which runs on GPU via bpftime.
+ * Kernel-side uprobe attached to vLLM marker library calls for prefill/decode tracking.
  * This program runs on CPU and captures:
  *   - Schedule start/end with v1.1.0 corrected signatures
  *   - Prefill/decode phase transitions
