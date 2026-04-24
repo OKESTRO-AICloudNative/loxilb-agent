@@ -19,9 +19,11 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -121,6 +123,14 @@ func runAgent(opts *options.Options, cmd *cobra.Command) error {
 		return fmt.Errorf("failed to load config: %v", err)
 	}
 
+	// Bootstrap slog default handler so detectInstanceID's BUG-03 slog.Warn
+	// (and any other slog call before BUG-06 formalizes this) has a live sink.
+	// TextHandler on stderr at Info level is the Phase 2 default; Phase 3/5
+	// may replace with config-driven selection (LogFormat / LogLevel).
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
+		Level: slog.LevelInfo,
+	})))
+
 	// Auto-detect instance ID if not specified
 	if opts.InstanceID == "" {
 		opts.InstanceID = detectInstanceID()
@@ -193,16 +203,11 @@ func runAgent(opts *options.Options, cmd *cobra.Command) error {
 }
 
 // detectInstanceID attempts to determine a unique instance identifier for this node
-// Priority: External IP > Internal IP > Hostname
+// Priority: detectLocalIP (iface enumeration then DNS-dial fallback) > Hostname > "localhost"
 func detectInstanceID() string {
-	// Try to get external IP first (for cloud environments)
-	if externalIP := getExternalIP(); externalIP != "" {
-		return externalIP
-	}
-
-	// Try to get primary internal IP
-	if internalIP := getInternalIP(); internalIP != "" {
-		return internalIP
+	ip, _ := detectLocalIP(net.Interfaces, ifaceAddrs, dialUDPGoogle)
+	if ip != nil {
+		return ip.String()
 	}
 
 	// Fallback to hostname
@@ -214,33 +219,75 @@ func detectInstanceID() string {
 	return "localhost"
 }
 
-// getExternalIP attempts to get the primary outbound IP address
-func getExternalIP() string {
-	// Connect to a public IP to determine outbound interface
-	// This doesn't actually send data, just resolves the routing
-	conn, err := net.Dial("udp", "8.8.8.8:80")
-	if err != nil {
-		return ""
-	}
-	defer conn.Close()
+// ifaceLister abstracts net.Interfaces so tests can inject fake interfaces.
+type ifaceLister func() ([]net.Interface, error)
 
-	localAddr := conn.LocalAddr().(*net.UDPAddr)
-	return localAddr.IP.String()
-}
+// addrsLister abstracts net.Interface.Addrs() (a method, not a field) so
+// tests can pair each synthetic net.Interface with a deterministic address
+// list without touching the kernel networking stack.
+type addrsLister func(iface net.Interface) ([]net.Addr, error)
 
-// getInternalIP gets the first non-loopback IP address
-func getInternalIP() string {
-	addrs, err := net.InterfaceAddrs()
-	if err != nil {
-		return ""
-	}
+// udpDialer abstracts the "dial a UDP address, observe local IP" trick so
+// tests can inject a deterministic response (and avoid hitting 8.8.8.8 in CI).
+type udpDialer func() (net.IP, error)
 
-	for _, addr := range addrs {
-		if ipnet, ok := addr.(*net.IPNet); ok && !ipnet.IP.IsLoopback() {
-			if ipnet.IP.To4() != nil {
-				return ipnet.IP.String()
+// detectLocalIP returns the local IPv4 using two best-effort strategies.
+// Strategy 1 (air-gap-safe): enumerate non-loopback, up, non-bridge interfaces
+// and return the first IPv4 address found (D-06). Iteration order is the
+// kernel's net.Interfaces() order — deterministic per boot (D-07).
+// Strategy 2 (fallback): dial a UDP socket to a public DNS and read the
+// local address the kernel chose.
+// Both fail: emit slog.Warn and return (nil, nil) — agent still boots (D-08).
+// Parameter injection per D-09 keeps tests hermetic; addrsOf is separated
+// from lister because net.Interface.Addrs() is a method on the struct and
+// cannot be pre-populated in a test fixture.
+func detectLocalIP(lister ifaceLister, addrsOf addrsLister, dialer udpDialer) (net.IP, error) {
+	if ifaces, err := lister(); err == nil {
+		for _, iface := range ifaces {
+			if iface.Flags&net.FlagLoopback != 0 {
+				continue
+			}
+			if iface.Flags&net.FlagUp == 0 {
+				continue
+			}
+			// Skip bridge-like names by prefix (D-06 seed list). Operators
+			// who need a specific interface can override in Phase 5 CONF-02.
+			if strings.HasPrefix(iface.Name, "docker") ||
+				strings.HasPrefix(iface.Name, "veth") ||
+				strings.HasPrefix(iface.Name, "br-") {
+				continue
+			}
+			addrs, _ := addrsOf(iface)
+			for _, a := range addrs {
+				if ipnet, ok := a.(*net.IPNet); ok &&
+					!ipnet.IP.IsLoopback() &&
+					ipnet.IP.To4() != nil {
+					return ipnet.IP, nil
+				}
 			}
 		}
 	}
-	return ""
+	if ip, err := dialer(); err == nil && ip != nil {
+		return ip, nil
+	}
+	slog.Warn("local IP unresolved — some metrics and endpoint-reporting will be unlabeled")
+	return nil, nil
+}
+
+// ifaceAddrs is the production addrsLister — thin wrapper over the
+// net.Interface.Addrs() method so detectLocalIP can accept it as a value.
+func ifaceAddrs(iface net.Interface) ([]net.Addr, error) {
+	return iface.Addrs()
+}
+
+// dialUDPGoogle is the production udpDialer — dials Google DNS and reads
+// the local address the kernel chose. Used when interface enumeration yields
+// nothing. No data is sent; the UDP socket is closed immediately.
+func dialUDPGoogle() (net.IP, error) {
+	conn, err := net.Dial("udp", "8.8.8.8:80")
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	return conn.LocalAddr().(*net.UDPAddr).IP, nil
 }
