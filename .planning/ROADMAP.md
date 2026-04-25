@@ -14,7 +14,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 
 - [x] **Phase 1: Dead Code Removal** - Purge all bpftime code, scripts, and Makefile logic to establish a clean baseline
 - [x] **Phase 2: Critical Bug Fixes** - Fix correctness bugs that produce wrong metrics and wrong routing decisions
-- [ ] **Phase 2.0.5: Phase 1 Build-Gate Closure** - INSERTED: Resolve Linux-only build errors leaked from Phase 1's dead-code removal so `GOOS=linux go build ./...` exits 0
+- [x] **Phase 2.0.5: Phase 1 Build-Gate Closure** - INSERTED: Resolve Linux-only build errors leaked from Phase 1's dead-code removal so `GOOS=linux go build ./...` exits 0
 - [ ] **Phase 2.1: Kernel Metrics Recovery** - INSERTED: Re-implement 4 bpftime-only Prometheus metrics via kernel eBPF uprobes
 - [ ] **Phase 3: Dependency Modernization** - Replace CGO NVML with go-nvml, logrus with slog, add errgroup for lifecycle
 - [ ] **Phase 4: Build System & Stub Consistency** - Simplify Makefile/Dockerfile and normalize platform stub patterns
@@ -83,7 +83,7 @@ Plans:
 **Plans**: 2 plans
 Plans:
 - [x] 02.0.5-01-PLAN.md — Build-gate closure: add `#cgo CFLAGS:` to commonmon/monitor.go + gpumon/vllm_hello_monitor.go, add `pkg/commonmon/cgo_cflags_test.go` linux compile-only test, verify all 3 gates green, single atomic commit (D-01..D-10)
-- [ ] 02.0.5-02-PLAN.md — Policy record: add D-07 build-discipline bullet to PROJECT.md §Constraints; separate doc commit AFTER Plan 01 (D-07/D-08/D-11)
+- [x] 02.0.5-02-PLAN.md — Policy record: add D-07 build-discipline bullet to PROJECT.md §Constraints; separate doc commit AFTER Plan 01 (D-07/D-08/D-11)
 
 ### Phase 2.1: Kernel Metrics Recovery (INSERTED)
 **Goal**: The 4 Prometheus metrics lost during bpftime removal are re-implemented via the kernel eBPF uprobe path, restoring full metrics parity
