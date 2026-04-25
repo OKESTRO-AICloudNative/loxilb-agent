@@ -2,16 +2,16 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-status: planning
+status: executing
 stopped_at: Phase 2.1 context gathered
-last_updated: "2026-04-24T21:14:45.260Z"
-last_activity: 2026-04-24
+last_updated: "2026-04-25T05:26:23.275Z"
+last_activity: 2026-04-25 -- Phase 02.1 execution started
 progress:
   total_phases: 12
   completed_phases: 1
-  total_plans: 15
+  total_plans: 20
   completed_plans: 8
-  percent: 53
+  percent: 40
 ---
 
 # Project State
@@ -21,14 +21,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-29)
 
 **Core value:** Reliably collect GPU metrics, correlate with inference stages, and expose actionable health data to loxilb -- with clean architecture extensible to NPU/IPU hardware.
-**Current focus:** Phase 02 — critical-bug-fixes
+**Current focus:** Phase 02.1 — Kernel Metrics Recovery (INSERTED)
 
 ## Current Position
 
-Phase: 2.1
-Plan: Not started
-Status: Ready to plan
-Last activity: 2026-04-24
+Phase: 02.1 (Kernel Metrics Recovery (INSERTED)) — EXECUTING
+Plan: 1 of 5
+Status: Executing Phase 02.1
+Last activity: 2026-04-25 -- Phase 02.1 execution started
 
 Progress: [█████░░░░░] 53%
 
