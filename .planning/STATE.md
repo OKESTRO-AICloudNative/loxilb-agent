@@ -3,11 +3,11 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-stopped_at: Completed 02.1-01-PLAN.md
-last_updated: "2026-04-25T05:32:01.438Z"
+stopped_at: Phase 02.0.5 context gathered
+last_updated: "2026-04-25T12:44:33.432Z"
 last_activity: 2026-04-25
 progress:
-  total_phases: 12
+  total_phases: 13
   completed_phases: 1
   total_plans: 20
   completed_plans: 9
@@ -93,6 +93,10 @@ Recent decisions affecting current work:
 - [02.1-01]: Wave 0 t.Skip scaffold pattern extended from Phase 2 02-00 to Phase 2.1 — 10 named tests across 3 files (kernel_metrics_test.go, topk_lru_test.go, kernel_symbolizer_test.go) with stdlib-only imports; testify/prometheus/debug-elf/demangle deferred to Plans 03/04 that un-gate with real assertions
 - [02.1-01]: Skip-reason text encodes the un-gating plan (e.g., 'un-gated by Plan 03 (kernel_topk_lru.go)') so Plans 02-04 can grep targets without re-reading 02.1-VALIDATION.md
 
+### Roadmap Evolution
+
+- 2026-04-25: Phase 2.0.5 (Phase 1 Build-Gate Closure) inserted between Phase 2 and Phase 2.1 (URGENT). Phase 02.1 had been paused on a Linux build-gate triage; investigation surfaced 6 dangling Phase-1 references (commonmon types, VLLMHelloMonitor, CalculateHealthScore) plus a missing libbpf CFLAGS in pkg/commonmon. Decimal-of-decimal numbering chosen because the cleanup must run BEFORE 02.1 resumes; standard /gsd-insert-phase auto-numbers to 02.2 (numerically AFTER 02.1, which would invert execution order), so the phase was created via manual roadmap edit instead.
+
 ### Pending Todos
 
 - [ ] Capture gRPC API golden fixtures (TEST-00) before Phase 1 code deletion begins
@@ -117,8 +121,8 @@ Recent decisions affecting current work:
 
 ## Session Continuity
 
-Last session: 2026-04-25T05:32:01.432Z
-Stopped at: Completed 02.1-01-PLAN.md
-Resume file: None
+Last session: --stopped-at
+Stopped at: Phase 02.0.5 context gathered
+Resume file: --resume-file
 
 **Planned Phase:** 02 (critical-bug-fixes) — 7 plans — 2026-04-24T10:27:54.169Z
