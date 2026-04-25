@@ -70,6 +70,7 @@ The agent must reliably collect GPU metrics (via eBPF + NVML), correlate them wi
 - **Backward compatibility**: gRPC API contract with loxilb must not break
 - **Platform**: Linux production, macOS development stubs
 - **Dependencies**: Keep current major dependencies (cilium/ebpf, prometheus, grpc, mcp-go, cobra)
+- **Build discipline (D-07; phase 02.0.5)**: Every plan whose `<verify>` block touches `pkg/commonmon/`, `pkg/gpumon/`, `pkg/aimon/`, or any cgo file (any `.go` file with a `/* #cgo` preamble) MUST run `./scripts/remote-gate.sh "make build"` as a binding gate on the Linux testbed before commit. The Darwin local fast-loop (`make build && GOOS=darwin go vet ./...`) is NECESSARY but NOT SUFFICIENT — Phase 1 closed with all darwin gates green and silently broke the Linux build. Until Phase 11 CICD-07 enforces this in GitHub Actions, the policy lives here as a plan-execute discipline gate.
 
 ## Key Decisions
 
@@ -83,5 +84,5 @@ The agent must reliably collect GPU metrics (via eBPF + NVML), correlate them wi
 | K8s + standalone deployment | Need both for different customer environments | — Pending |
 
 ---
-*Last updated: 2026-04-20 — Step 0 review: CGO-NVML wording fixed; scheduler/memory/thermal probes moved from out-of-scope to in-scope (MON-01/02/03); workload auto-discovery added (K8S-08); SEC-01 gRPC TLS, CONF-06 SIGHUP, K8S-07 CAP_BPF, PKG-08 release hosting, SUPPORT-01 platform matrix added to Active list; OpenTelemetry and Mutating Webhook explicitly listed in Out of Scope.*
+*Last updated: 2026-04-20 — Step 0 review: CGO-NVML wording fixed; scheduler/memory/thermal probes moved from out-of-scope to in-scope (MON-01/02/03); workload auto-discovery added (K8S-08); SEC-01 gRPC TLS, CONF-06 SIGHUP, K8S-07 CAP_BPF, PKG-08 release hosting, SUPPORT-01 platform matrix added to Active list; OpenTelemetry and Mutating Webhook explicitly listed in Out of Scope. 2026-04-25 — Phase 02.0.5 D-07 build-discipline gate added under §Constraints.*
 *Previous: 2026-03-29 after initialization*
