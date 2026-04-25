@@ -75,17 +75,19 @@ type CUDAProcessStats struct {
 
 // GPUKernelMetric represents GPU kernel execution metrics.
 //
-// Phase 1 (DEAD-01) removed the previous data source that populated this
-// struct. The type is preserved as the contract for the four
-// loxilb_agent_kernel_* Prometheus metrics and Phase 2.1 (METRICS-01) will
-// wire a replacement source.
+// Populated by Phase 2.1 (METRICS-01a/b/c) from the kernel_agg BPF hash map,
+// aggregated per (pid, func_ptr) and resolved to demangled kernel names via
+// the kernel_symbolizer (D-06). Values are CPU-side approximations: exec time
+// is cudaLaunchKernel -> next stream-sync delta (D-02), not on-device kernel
+// execution time (see CUPTI backlog: METRICS-02).
 type GPUKernelMetric struct {
 	PID             uint32    `json:"pid"`                // Process ID
 	DeviceID        uint32    `json:"device_id"`          // GPU device ID
-	TotalExecTimeNs uint64    `json:"total_exec_time_ns"` // Total execution time (nanoseconds)
-	CallCount       uint64    `json:"call_count"`         // Number of kernel calls
-	KernelName      string    `json:"kernel_name"`        // Kernel name
+	TotalExecTimeNs uint64    `json:"total_exec_time_ns"` // Sum of observed launch->sync deltas (ns)
+	CallCount       uint64    `json:"call_count"`         // Number of observed paired launches
+	KernelName      string    `json:"kernel_name"`        // Demangled symbol; "other" if beyond top-K; "kernel_0x<ptr>" on symbolizer miss
 	LastUpdated     time.Time `json:"last_updated"`       // Last time this metric was updated
+	LastExitTimeNs  uint64    `json:"last_exit_time_ns"`  // METRICS-01c: ns-since-boot when most recent paired sync closed a pending launch for this (pid, kernel)
 }
 
 // GPUEventType represents types of GPU events.
@@ -150,6 +152,11 @@ type EBPFMonitorConfig struct {
 	EnableCUDAUprobe  bool   // Enable CUDA Runtime API monitoring via kernel uprobes
 	CUDAUprobeBPFPath string // Path to cuda_runtime_trace.bpf.o
 	CUDAUprobeMode    string // "auto" or "kernel-only" - default "auto"
+
+	// Phase 2.1 METRICS-01 tunables (env-var override only per D-15; full
+	// config lifecycle owned by Phase 5 CONF).
+	KernelNameTopK int           // D-12: max distinct (pid, kernel_name) emitted per PID; env LOXILB_AGENT_KERNEL_TOPK. Default 128.
+	PendingTTL     time.Duration // D-04: pending_launches drain TTL; env LOXILB_AGENT_KERNEL_PENDING_TTL. Default 30s.
 }
 
 // DefaultEBPFConfig returns default eBPF configuration
@@ -171,6 +178,9 @@ func DefaultEBPFConfig() *EBPFMonitorConfig {
 		EnableCUDAUprobe:  true,
 		CUDAUprobeBPFPath: "gpu-ebpf/programs/.output/cuda_runtime_trace.bpf.o",
 		CUDAUprobeMode:    "auto", // auto, kernel-only
+		// Phase 2.1 defaults
+		KernelNameTopK: 128,
+		PendingTTL:     30 * time.Second,
 	}
 }
 

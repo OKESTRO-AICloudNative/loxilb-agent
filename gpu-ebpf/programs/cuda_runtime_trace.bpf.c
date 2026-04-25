@@ -152,6 +152,52 @@ struct {
     __type(value, u8);
 } tracked_pids SEC(".maps");
 
+/* Phase 2.1 METRICS-01a: pending-launch queue for launch->sync pairing (D-03).
+ * Key: (pid, tid, stream) -- tid-in-key disambiguates per-thread default stream
+ * aliasing to 0 (RESEARCH.md Pitfall 3). Value: (func_ptr, ts_start).
+ * max_entries = 4096 sized for ~32 vLLM workers * 128 in-flight launches. */
+struct pending_launch_key {
+    u32 pid;
+    u32 tid;
+    u64 stream;    /* 0 = default / per-thread default */
+};
+
+struct pending_launch_val {
+    u64 func_ptr;
+    u64 ts_start;
+};
+
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __uint(max_entries, 4096);
+    __type(key, struct pending_launch_key);
+    __type(value, struct pending_launch_val);
+} pending_launches SEC(".maps");
+
+/* Phase 2.1 METRICS-01a/b/c: kernel-level aggregate (D-05).
+ * Key: (pid, func_ptr) -- userspace resolves func_ptr to demangled symbol at
+ * scrape time via kernel_symbolizer (RESEARCH.md Open Question #1, landed in
+ * Plan 03). Shared HASH (not per-CPU) because sync uprobes are low rate.
+ * Value: {launch_count, total_exec_time_ns, last_exit_time_ns}. */
+struct kernel_agg_key {
+    u32 pid;
+    u32 _pad;      /* align func_ptr to 8 */
+    u64 func_ptr;
+};
+
+struct kernel_agg_val {
+    u64 launch_count;
+    u64 total_exec_time_ns;
+    u64 last_exit_time_ns;
+};
+
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __uint(max_entries, 4096);
+    __type(key, struct kernel_agg_key);
+    __type(value, struct kernel_agg_val);
+} kernel_agg SEC(".maps");
+
 /* Statistics counters (per-CPU for performance) */
 struct trace_stats {
     u64 events_total;
@@ -893,6 +939,18 @@ int trace_cuda_launch_kernel_entry(struct pt_regs *ctx)
 
     bpf_map_update_elem(&correlation_map, &correlation_id, &info, BPF_ANY);
 
+    /* Phase 2.1 METRICS-01a: push to pending_launches for sync-side pairing.
+     * Key uses (pid, tid, stream=0) because CUDA stream cannot be read from
+     * this canonical wrapper (it's variant-specific: PARM6 for ptsz variants,
+     * inside cudaKernelNodeParams struct for ExC variants). Keying on stream=0
+     * here accepts one limitation: concurrent streams from the same thread
+     * collide on the pending slot; the earlier launch's latency is lost and
+     * surfaced via D-04 TTL drop. Per-variant stream extraction is a Phase 6
+     * refinement (D-15 scope boundary). */
+    struct pending_launch_key plk = { .pid = pid, .tid = tid, .stream = 0 };
+    struct pending_launch_val plv = { .func_ptr = func_ptr, .ts_start = timestamp_ns };
+    bpf_map_update_elem(&pending_launches, &plk, &plv, BPF_ANY);
+
     /* Emit launch event */
     struct gpu_trace_event *evt = bpf_ringbuf_reserve(&events, sizeof(*evt), 0);
     if (evt) {
@@ -1054,6 +1112,41 @@ int trace_cuda_set_device(struct pt_regs *ctx)
  * Synchronization: cudaDeviceSynchronize / cudaStreamSynchronize
  * ============================================================ */
 
+/* Phase 2.1 METRICS-01a/b/c: shared pair+aggregate helper called from each
+ * sync entry uprobe. Looks up pending_launches by (pid, tid, stream), computes
+ * delta, updates kernel_agg in place (creates on first observation).
+ * Note: bpf_map_lookup_elem returns a pointer into the map; subsequent writes
+ * use __sync_fetch_and_add for counters and plain assignment for last_exit_ns
+ * (RESEARCH.md Pattern 1 last example). */
+static __always_inline void cuda_pair_sync_to_launch(u32 pid, u32 tid, u64 stream)
+{
+    struct pending_launch_key plk = { .pid = pid, .tid = tid, .stream = stream };
+    struct pending_launch_val *plv = bpf_map_lookup_elem(&pending_launches, &plk);
+    if (!plv)
+        return;
+
+    u64 now = bpf_ktime_get_ns();
+    u64 delta = (now >= plv->ts_start) ? (now - plv->ts_start) : 0;
+    u64 func_ptr = plv->func_ptr;
+
+    struct kernel_agg_key ak = { .pid = pid, ._pad = 0, .func_ptr = func_ptr };
+    struct kernel_agg_val *av = bpf_map_lookup_elem(&kernel_agg, &ak);
+    if (av) {
+        __sync_fetch_and_add(&av->launch_count, 1);
+        __sync_fetch_and_add(&av->total_exec_time_ns, delta);
+        av->last_exit_time_ns = now;
+    } else {
+        struct kernel_agg_val new_av = {
+            .launch_count = 1,
+            .total_exec_time_ns = delta,
+            .last_exit_time_ns = now,
+        };
+        bpf_map_update_elem(&kernel_agg, &ak, &new_av, BPF_NOEXIST);
+    }
+
+    bpf_map_delete_elem(&pending_launches, &plk);
+}
+
 /*
  * cudaError_t cudaDeviceSynchronize(void)
  */
@@ -1072,6 +1165,8 @@ int trace_cuda_device_sync_entry(struct pt_regs *ctx)
     sctx.tid = tid;
 
     bpf_map_update_elem(&sync_pending, &pid_tgid, &sctx, BPF_ANY);
+    /* Phase 2.1 METRICS-01a: pair against pending_launches (stream=0 for device-wide sync) */
+    cuda_pair_sync_to_launch(pid, tid, 0);
     return 0;
 }
 
@@ -1135,6 +1230,8 @@ int trace_cuda_stream_sync_entry(struct pt_regs *ctx)
     sctx.tid = tid;
 
     bpf_map_update_elem(&sync_pending, &pid_tgid, &sctx, BPF_ANY);
+    /* Phase 2.1 METRICS-01a: pair against pending_launches and aggregate */
+    cuda_pair_sync_to_launch(pid, tid, (u64)PT_REGS_PARM1(ctx));
     return 0;
 }
 
@@ -1190,6 +1287,8 @@ int trace_cuda_event_sync_entry(struct pt_regs *ctx)
     sctx.tid = tid;
 
     bpf_map_update_elem(&sync_pending, &pid_tgid, &sctx, BPF_ANY);
+    /* Phase 2.1 METRICS-01a: best-effort pairing for event sync (stream=0) */
+    cuda_pair_sync_to_launch(pid, tid, 0);
     return 0;
 }
 
