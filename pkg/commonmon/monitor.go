@@ -19,6 +19,8 @@
 package commonmon
 
 /*
+// Pin libbpf headers to the in-tree submodule build artifact (D-03; phase 02.0.5).
+#cgo CFLAGS: -I${SRCDIR}/../../gpu-ebpf/libbpf/src/build/usr/include
 #cgo LDFLAGS: ${SRCDIR}/../../gpu-ebpf/kernel/libgpudp.a -lelf -lz
 
 #include <stdlib.h>
