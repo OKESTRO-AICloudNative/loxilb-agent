@@ -14,6 +14,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 
 - [x] **Phase 1: Dead Code Removal** - Purge all bpftime code, scripts, and Makefile logic to establish a clean baseline
 - [x] **Phase 2: Critical Bug Fixes** - Fix correctness bugs that produce wrong metrics and wrong routing decisions
+- [ ] **Phase 2.0.5: Phase 1 Build-Gate Closure** - INSERTED: Resolve Linux-only build errors leaked from Phase 1's dead-code removal so `GOOS=linux go build ./...` exits 0
 - [ ] **Phase 2.1: Kernel Metrics Recovery** - INSERTED: Re-implement 4 bpftime-only Prometheus metrics via kernel eBPF uprobes
 - [ ] **Phase 3: Dependency Modernization** - Replace CGO NVML with go-nvml, logrus with slog, add errgroup for lifecycle
 - [ ] **Phase 4: Build System & Stub Consistency** - Simplify Makefile/Dockerfile and normalize platform stub patterns
@@ -68,6 +69,21 @@ Plans:
 - [x] 02-04-PLAN.md — BUG-03 detectLocalIP iface-first + DNS fallback + air-gap warn; bootstrap slog.SetDefault
 - [x] 02-05-PLAN.md — BUG-05 tech-lead decision: D-22 nil-fix (default) or D-21 rttHistogramTable refactor
 - [x] 02-06-PLAN.md — BUG-06 140 log.Printf → slog across 10 files in 3 commits + Options.LogFormat
+
+### Phase 2.0.5: Phase 1 Build-Gate Closure (INSERTED)
+**Goal**: `GOOS=linux go build ./...` exits 0 on the testbed — close the Linux-side build-gate gap left by Phase 1's dead-code removal, which was only verified against the Darwin gate
+**Depends on**: Phase 2
+**Requirements**: (none — phase has no REQ-IDs of its own; gated entirely by ROADMAP §Phase 2.0.5 Success Criteria 1-5 per CONTEXT.md D-01)
+**Success Criteria** (what must be TRUE):
+  1. `./scripts/remote-gate.sh "go build ./..."` exits 0 on the Linux testbed (no compile errors anywhere in the module)
+  2. `pkg/commonmon/monitor.go` cgo block resolves `<bpf/bpf.h>` — libbpf headers are on CFLAGS
+  3. The 6 dangling Phase-1 references in `pkg/gpumon` are resolved (removed, stubbed, or re-implemented): `commonmon.CommonMonitor`, `commonmon.CommonMonitorConfig`, `commonmon.NewCommonMonitor`, `VLLMHelloMonitor`, `CalculateHealthScore` (×2 sites)
+  4. `make build && GOOS=darwin go vet ./...` continues to exit 0 on Darwin (no regression of the local fast-loop)
+  5. Phase-close commit re-runs `./scripts/remote-gate.sh "make build"` as the binding gate — Linux build is the authoritative success signal from this phase forward
+**Plans**: 2 plans
+Plans:
+- [x] 02.0.5-01-PLAN.md — Build-gate closure: add `#cgo CFLAGS:` to commonmon/monitor.go + gpumon/vllm_hello_monitor.go, add `pkg/commonmon/cgo_cflags_test.go` linux compile-only test, verify all 3 gates green, single atomic commit (D-01..D-10)
+- [ ] 02.0.5-02-PLAN.md — Policy record: add D-07 build-discipline bullet to PROJECT.md §Constraints; separate doc commit AFTER Plan 01 (D-07/D-08/D-11)
 
 ### Phase 2.1: Kernel Metrics Recovery (INSERTED)
 **Goal**: The 4 Prometheus metrics lost during bpftime removal are re-implemented via the kernel eBPF uprobe path, restoring full metrics parity
@@ -204,13 +220,14 @@ Plans:
 ## Progress
 
 **Execution Order:**
-Phases execute in numeric order: 1 -> 2 -> 2.1 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8 -> 9 -> 10 -> 11
+Phases execute in numeric order: 1 -> 2 -> 2.0.5 -> 2.1 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8 -> 9 -> 10 -> 11
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Dead Code Removal | 8/8 | Complete | 2026-04-24 |
 | 2. Critical Bug Fixes | 6/7 | In Progress | - |
-| 2.1. Kernel Metrics Recovery | 0/TBD | Not started | - |
+| 2.0.5. Phase 1 Build-Gate Closure | 0/2 | Not started | - |
+| 2.1. Kernel Metrics Recovery | 0/TBD | Not started (PAUSED) | - |
 | 3. Dependency Modernization | 0/TBD | Not started | - |
 | 4. Build System & Stub Consistency | 0/TBD | Not started | - |
 | 5. Dynamic Configuration | 0/TBD | Not started | - |

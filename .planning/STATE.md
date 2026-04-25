@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-stopped_at: Phase 02.0.5 context gathered
-last_updated: "2026-04-25T12:44:33.432Z"
-last_activity: 2026-04-25
+stopped_at: Completed 02.0.5-01-PLAN.md (build commit 666f3c0); Plan 02 PROJECT.md doc edit pending
+last_updated: "2026-04-25T23:20:32.987Z"
+last_activity: 2026-04-25 -- Phase --phase execution started
 progress:
   total_phases: 13
   completed_phases: 1
-  total_plans: 20
-  completed_plans: 9
+  total_plans: 22
+  completed_plans: 10
   percent: 45
 ---
 
@@ -21,14 +21,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-29)
 
 **Core value:** Reliably collect GPU metrics, correlate with inference stages, and expose actionable health data to loxilb -- with clean architecture extensible to NPU/IPU hardware.
-**Current focus:** Phase 02.1 — Kernel Metrics Recovery (INSERTED)
+**Current focus:** Phase 02.0.5 — Phase 1 Build-Gate Closure
 
 ## Current Position
 
-Phase: 02.1 (Kernel Metrics Recovery (INSERTED)) — EXECUTING
-Plan: 2 of 5
-Status: Ready to execute
-Last activity: 2026-04-25
+Phase: 02.0.5 (phase1-build-gate-closure-inserted) — EXECUTING
+Plan: 1 of 2 — Plan 01 COMPLETE (build commit 666f3c0); Plan 02 (PROJECT.md doc edit per D-07/D-11) pending
+Status: Executing Phase 02.0.5
+Last activity: 2026-04-26 — 02.0.5-01-PLAN.md complete (cgo CFLAGS pin landed, all 3 build gates green)
 
 Progress: [█████░░░░░] 45%
 
@@ -59,6 +59,7 @@ Progress: [█████░░░░░] 45%
 | Phase 02 P05 | 3min | 2 tasks | 0 files |
 | Phase 02 P06 | 12min | 4 tasks tasks | 10 files files |
 | Phase 02.1 P01 | 3min | 3 tasks | 3 files |
+| Phase 02.0.5 P01 | 30min | 4 tasks tasks | 3 files files |
 
 ## Accumulated Context
 
@@ -92,6 +93,7 @@ Recent decisions affecting current work:
 - [02-06]: Options.LogFormat field added with validated text|json enum (default text) + CLI flag --log-format; main.go slog.SetDefault replaced with config-driven handler switch; parseSlogLevel helper maps LogLevel string to slog.Level; single install site preserved (D-05 compliance)
 - [02.1-01]: Wave 0 t.Skip scaffold pattern extended from Phase 2 02-00 to Phase 2.1 — 10 named tests across 3 files (kernel_metrics_test.go, topk_lru_test.go, kernel_symbolizer_test.go) with stdlib-only imports; testify/prometheus/debug-elf/demangle deferred to Plans 03/04 that un-gate with real assertions
 - [02.1-01]: Skip-reason text encodes the un-gating plan (e.g., 'un-gated by Plan 03 (kernel_topk_lru.go)') so Plans 02-04 can grep targets without re-reading 02.1-VALIDATION.md
+- [02.0.5-01]: Cgo CFLAGS pin landed via D-03 verbatim — single atomic commit 666f3c0; testbed nvml.h precondition gap (libnvidia-ml-dev missing) recovered as D-04-class operator action, NOT scope expansion
 
 ### Roadmap Evolution
 
@@ -121,8 +123,8 @@ Recent decisions affecting current work:
 
 ## Session Continuity
 
-Last session: --stopped-at
-Stopped at: Phase 02.0.5 context gathered
-Resume file: --resume-file
+Last session: 2026-04-25T23:20:32.978Z
+Stopped at: Completed 02.0.5-01-PLAN.md (build commit 666f3c0); Plan 02 PROJECT.md doc edit pending
+Resume file: None
 
-**Planned Phase:** 02 (critical-bug-fixes) — 7 plans — 2026-04-24T10:27:54.169Z
+**Planned Phase:** 02.0.5 (phase1-build-gate-closure-inserted) — 2 plans — 2026-04-25T13:14:24.316Z
