@@ -2,16 +2,16 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-status: executing
+status: ready_to_plan
 stopped_at: Completed 02.0.5-02-PLAN.md (PROJECT.md D-07 doc edit landed); Phase 02.0.5 functionally complete
 last_updated: "2026-04-25T23:25:34.167Z"
 last_activity: 2026-04-25
 progress:
   total_phases: 13
-  completed_phases: 1
+  completed_phases: 2
   total_plans: 22
   completed_plans: 10
-  percent: 45
+  percent: 15
 ---
 
 # Project State
@@ -25,9 +25,9 @@ See: .planning/PROJECT.md (updated 2026-03-29)
 
 ## Current Position
 
-Phase: 02.0.5 (phase1-build-gate-closure-inserted) — EXECUTING
-Plan: 2 of 2 — Plan 01 COMPLETE (build commit 666f3c0); Plan 02 (PROJECT.md doc edit per D-07/D-11) pending
-Status: Ready to execute
+Phase: 02.1
+Plan: Not started
+Status: Ready to plan
 Last activity: 2026-04-25
 
 Progress: [█████░░░░░] 45%
@@ -36,7 +36,7 @@ Progress: [█████░░░░░] 45%
 
 **Velocity:**
 
-- Total plans completed: 8
+- Total plans completed: 10
 - Average duration: -
 - Total execution time: 0 hours
 
@@ -46,6 +46,7 @@ Progress: [█████░░░░░] 45%
 |-------|-------|-------|----------|
 | 01 | 1 | - | - |
 | 02 | 7 | - | - |
+| 02.0.5 | 2 | - | - |
 
 **Recent Trend:**
 
