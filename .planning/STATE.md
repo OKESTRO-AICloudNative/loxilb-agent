@@ -3,15 +3,15 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-stopped_at: Phase 2.1 context gathered
-last_updated: "2026-04-25T05:26:23.275Z"
-last_activity: 2026-04-25 -- Phase 02.1 execution started
+stopped_at: Completed 02.1-01-PLAN.md
+last_updated: "2026-04-25T05:32:01.438Z"
+last_activity: 2026-04-25
 progress:
   total_phases: 12
   completed_phases: 1
   total_plans: 20
-  completed_plans: 8
-  percent: 40
+  completed_plans: 9
+  percent: 45
 ---
 
 # Project State
@@ -26,11 +26,11 @@ See: .planning/PROJECT.md (updated 2026-03-29)
 ## Current Position
 
 Phase: 02.1 (Kernel Metrics Recovery (INSERTED)) — EXECUTING
-Plan: 1 of 5
-Status: Executing Phase 02.1
-Last activity: 2026-04-25 -- Phase 02.1 execution started
+Plan: 2 of 5
+Status: Ready to execute
+Last activity: 2026-04-25
 
-Progress: [█████░░░░░] 53%
+Progress: [█████░░░░░] 45%
 
 ## Performance Metrics
 
@@ -58,6 +58,7 @@ Progress: [█████░░░░░] 53%
 | Phase 02 P02-04 | 30min | 2 tasks | 2 files |
 | Phase 02 P05 | 3min | 2 tasks | 0 files |
 | Phase 02 P06 | 12min | 4 tasks tasks | 10 files files |
+| Phase 02.1 P01 | 3min | 3 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -89,6 +90,8 @@ Recent decisions affecting current work:
 - [02-05]: D-22 audit commit uses --allow-empty so git diff --stat HEAD~1 HEAD -- pkg/commonmon/ is empty; pattern established for future nil-fix closures -- docs(phase-plan): close BUG-XX as non-issue after audit with detailed evidence block citing source line numbers and grep invariants
 - [02-06]: 140 raw log.Printf sites across 9 files migrated to log/slog via D-04 keyword heuristic + RESEARCH-expanded emoji/bracket overrides; per-event trace lines downgraded to slog.Debug so Info output stays readable under load; tasks 2a + 2b produced a single atomic Commit B covering all 7 pkg/gpumon files (D-25 per-package discipline preserved)
 - [02-06]: Options.LogFormat field added with validated text|json enum (default text) + CLI flag --log-format; main.go slog.SetDefault replaced with config-driven handler switch; parseSlogLevel helper maps LogLevel string to slog.Level; single install site preserved (D-05 compliance)
+- [02.1-01]: Wave 0 t.Skip scaffold pattern extended from Phase 2 02-00 to Phase 2.1 — 10 named tests across 3 files (kernel_metrics_test.go, topk_lru_test.go, kernel_symbolizer_test.go) with stdlib-only imports; testify/prometheus/debug-elf/demangle deferred to Plans 03/04 that un-gate with real assertions
+- [02.1-01]: Skip-reason text encodes the un-gating plan (e.g., 'un-gated by Plan 03 (kernel_topk_lru.go)') so Plans 02-04 can grep targets without re-reading 02.1-VALIDATION.md
 
 ### Pending Todos
 
@@ -114,8 +117,8 @@ Recent decisions affecting current work:
 
 ## Session Continuity
 
-Last session: --stopped-at
-Stopped at: Phase 2.1 context gathered
-Resume file: --resume-file
+Last session: 2026-04-25T05:32:01.432Z
+Stopped at: Completed 02.1-01-PLAN.md
+Resume file: None
 
 **Planned Phase:** 02 (critical-bug-fixes) — 7 plans — 2026-04-24T10:27:54.169Z
