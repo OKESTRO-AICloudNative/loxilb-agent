@@ -79,7 +79,13 @@ Plans:
   3. `loxilb_agent_kernel_thread_exit_time` gauge records per-thread exit timestamps from uprobe events
   4. `loxilb_agent_gpu_device_monitoring_enabled` gauge reflects actual eBPF program load status
   5. All 4 metrics appear in Prometheus scrape output at `:9090/metrics` with correct labels
-**Plans**: TBD
+**Plans**: 5 plans
+Plans:
+- [ ] 02.1-01-PLAN.md — Wave 0 test scaffolds: 3 _test.go files with t.Skip-gated tests for METRICS-01a/b/c/d + TTL drop + LRU + symbolizer
+- [ ] 02.1-02-PLAN.md — BPF kernel_agg + pending_launches maps + sync-uprobe pairing + bpf2go regen + types.go config additions (commit 1+2)
+- [ ] 02.1-03-PLAN.md — Userspace kernel_symbolizer + kernel_topk_lru + go.mod deps + un-gate symbolizer/LRU tests (commit 3 + portion of commit 8)
+- [ ] 02.1-04-PLAN.md — GetKernelMetrics + IsDeviceMonitoringEnabled + Prometheus label schema swap + un-gate METRICS-01 fake-feeder tests (commits 4-6 + portion of commit 8)
+- [ ] 02.1-05-PLAN.md — Docs alignment: ROADMAP + REQUIREMENTS METRICS-01 wording (commit 7, D-16)
 
 ### Phase 3: Dependency Modernization
 **Goal**: The agent builds without compile-time GPU headers and uses modern Go standard library patterns
