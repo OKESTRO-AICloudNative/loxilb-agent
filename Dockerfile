@@ -51,7 +51,7 @@ WORKDIR /build/ai-framework-markers/vllm
 RUN make || echo "Marker build failed - continuing without markers..."
 
 # Stage 3: Build Go binary
-FROM golang:1.21 AS go-builder
+FROM golang:1.24.13 AS go-builder
 
 # Install C build dependencies
 RUN apt-get update && apt-get install -y \

@@ -40,6 +40,10 @@ subsys:
 # Generate eBPF Go bindings using bpf2go
 # Output: pkg/gpumon/cudaTrace_bpfel.go — NOT committed to git; must exist before go build.
 # Re-run whenever gpu-ebpf/programs/cuda_runtime_trace.bpf.c changes.
+#
+# BPF2GO_CC: bpf2go invokes the C compiler to lower .bpf.c → .o. Ubuntu 22.04
+# ships only clang-14 (no plain "clang"), so mirror the auto-detect already
+# used in gpu-ebpf/common/common.mk and pin the env var bpf2go honours.
 .PHONY: generate-ebpf
 generate-ebpf: subsys
 	@echo "Generating eBPF Go bindings with bpf2go..."
@@ -47,7 +51,9 @@ generate-ebpf: subsys
 		echo "bpf2go not found — installing via go install..."; \
 		go install github.com/cilium/ebpf/cmd/bpf2go@latest; \
 	fi
-	cd pkg/gpumon && go generate ./cuda_uprobe.go
+	@BPF2GO_CC=$$(command -v clang >/dev/null 2>&1 && echo clang || (test -x /usr/bin/clang-14 && echo clang-14) || echo clang); \
+		echo "Using BPF2GO_CC=$$BPF2GO_CC"; \
+		cd pkg/gpumon && BPF2GO_CC=$$BPF2GO_CC go generate ./cuda_uprobe.go
 
 subsys-clean:
 	cd gpu-ebpf && $(MAKE) clean
