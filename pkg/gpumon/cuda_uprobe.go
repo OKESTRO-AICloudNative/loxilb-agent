@@ -50,6 +50,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -179,6 +180,15 @@ func findProgramByName(progs *cudaTracePrograms, name string) *ebpf.Program {
 	return nil
 }
 
+// attachCounters tracks per-variant uprobe attach success for D-07
+// (METRICS-01d). Using atomic.Int32 so the accessor path
+// (IsDeviceMonitoringHealthy) doesn't need to take m.mu, which is held
+// during ring-buffer drain.
+type attachCounters struct {
+	launchVariants atomic.Int32 // any cudaLaunchKernel* or cudaGraphLaunch* success
+	syncVariants   atomic.Int32 // any cuda*Synchronize success
+}
+
 // CUDAUprobeMonitor monitors CUDA Runtime API using kernel uprobes
 // This provides direct ring buffer access without shared memory
 type CUDAUprobeMonitor struct {
@@ -218,6 +228,13 @@ type CUDAUprobeMonitor struct {
 	symbolizer *kernelSymbolizer
 	topK       *kernelTopK
 	pendingTTL time.Duration
+
+	// Phase 2.1 (METRICS-01d): per-variant attach counters used by
+	// IsDeviceMonitoringHealthy to report honest state to Prometheus.
+	// Variants increment independently so a library missing (e.g.) the
+	// legacy cudaLaunchKernel symbol still reports "healthy" as long as
+	// ptsz variants and ≥1 sync variant attached successfully.
+	attached attachCounters
 }
 
 // CUDAUprobeConfig configuration for uprobe monitor
@@ -260,11 +277,11 @@ var cudaFunctions = []struct {
 	{"cudaMemsetAsync", true},
 	{"cudaMemGetInfo", true},
 	// Kernel launch
-	// NOTE: the legacy `cudaLaunchKernel` symbol uprobe is disabled by default.
-	// It is retained as a tunable opt-in via ENABLE_CUDA_LAUNCH_KERNEL_UPROBE=1
-	// pending re-evaluation in a later phase. Modern launch variants below
-	// (used by PyTorch/vLLM in CUDA 11.2+) are always attached.
-	// {"cudaLaunchKernel", true},  // disabled by default; toggle via env var
+	// Phase 2.1 D-07: legacy cudaLaunchKernel re-enabled unconditionally.
+	// The env-var gate was defensive; per-variant attach counters
+	// (attachCounters above) now track attachment success per symbol so a
+	// missing legacy symbol simply doesn't increment launchVariants.
+	{"cudaLaunchKernel", true},
 	//
 	// Modern CUDA kernel launch variants (CUDA 11.2+).
 	// PyTorch/vLLM primarily use these instead of the legacy cudaLaunchKernel.
@@ -315,13 +332,8 @@ func NewCUDAUprobeMonitor(config *CUDAUprobeConfig) (*CUDAUprobeMonitor, error) 
 		"bpf_path":    config.BPFObjectPath,
 	}).Info("[CUDA-UPROBE] Initializing uprobe monitor")
 
-	// Check if the legacy cudaLaunchKernel uprobe should be enabled (disabled by default).
-	enableLaunchKernelUprobe := os.Getenv("ENABLE_CUDA_LAUNCH_KERNEL_UPROBE") == "1"
-	if enableLaunchKernelUprobe {
-		logrus.Warn("[CUDA-UPROBE] legacy cudaLaunchKernel uprobe enabled via env override")
-	} else {
-		logrus.Info("[CUDA-UPROBE] legacy cudaLaunchKernel uprobe disabled (default)")
-	}
+	slog.Info("legacy cudaLaunchKernel uprobe enabled (D-07)",
+		"note", "per-variant attach counter reports honest state if symbol is missing")
 
 	// Discover ALL CUDA runtime libraries (system + PyTorch + TensorFlow + etc.)
 	allCudartPaths := discoverAllCUDARuntimeLibraries(realPath, config.AdditionalLibPaths)
@@ -509,6 +521,13 @@ func (m *CUDAUprobeMonitor) attachUprobes() error {
 				}
 				m.links = append(m.links, l)
 				attachedForLib++
+				// Phase 2.1 D-07: per-variant attach counter
+				switch {
+				case strings.Contains(fn.name, "LaunchKernel") || strings.Contains(fn.name, "GraphLaunch"):
+					m.attached.launchVariants.Add(1)
+				case strings.Contains(fn.name, "Synchronize"):
+					m.attached.syncVariants.Add(1)
+				}
 				logrus.WithFields(logrus.Fields{
 					"function": fn.name,
 					"library":  cudartPath,
@@ -532,6 +551,13 @@ func (m *CUDAUprobeMonitor) attachUprobes() error {
 					}
 					m.links = append(m.links, l)
 					attachedForLib++
+					// Phase 2.1 D-07: per-variant attach counter — same logic as entry probe.
+					switch {
+					case strings.Contains(fn.name, "LaunchKernel") || strings.Contains(fn.name, "GraphLaunch"):
+						m.attached.launchVariants.Add(1)
+					case strings.Contains(fn.name, "Synchronize"):
+						m.attached.syncVariants.Add(1)
+					}
 					logrus.WithFields(logrus.Fields{
 						"function": fn.name,
 						"library":  cudartPath,
@@ -877,6 +903,21 @@ func (m *CUDAUprobeMonitor) GetEventCount() uint64 {
 // IsInitialized returns whether the monitor is fully initialized
 func (m *CUDAUprobeMonitor) IsInitialized() bool {
 	return m.initialized
+}
+
+// IsDeviceMonitoringHealthy reports whether the monitor has (a) finished
+// initialization AND (b) attached at least one launch-variant uprobe AND
+// (c) attached at least one sync-variant uprobe. Feeds METRICS-01d via
+// ebpfMonitorImpl.IsDeviceMonitoringEnabled (gpuebpf_linux.go).
+//
+// Using per-variant counters rather than a monolithic "attached" bool
+// catches the common failure mode where the BPF object loads and some
+// probes attach but key launch or sync uprobes were missing from the
+// target libcudart (e.g., CUDA version mismatch or stripped binary).
+func (m *CUDAUprobeMonitor) IsDeviceMonitoringHealthy() bool {
+	return m.initialized &&
+		m.attached.launchVariants.Load() > 0 &&
+		m.attached.syncVariants.Load() > 0
 }
 
 // Stop halts the monitor

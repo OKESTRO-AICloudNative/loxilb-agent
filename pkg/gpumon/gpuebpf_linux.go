@@ -230,15 +230,17 @@ func (e *ebpfMonitorImpl) GetProcessStats() map[uint32]*ProcessMetrics {
 	return result
 }
 
-// IsDeviceMonitoringEnabled returns whether GPU device-internal monitoring is active.
-//
-// The previous device monitor was removed in Phase 1 (DEAD-01). The four
-// kernel-execution Prometheus metrics (loxilb_agent_kernel_*) registered by
-// prometheus.go remain as scaffolding so external scrapers do not break, but
-// they will emit zero/no samples until Phase 2.1 wires a replacement source.
-// This method therefore always returns false.
+// IsDeviceMonitoringEnabled returns whether the CUDA uprobe monitor has
+// attached probes capable of populating kernel_execution_time_seconds,
+// kernel_thread_execution_count, and kernel_thread_exit_time_ns. Phase 2.1
+// D-07 honest state: returns true iff >=1 launch-variant AND >=1 sync-variant
+// uprobe attached successfully. Replaces Phase 1 hardcoded false stub.
 func (e *ebpfMonitorImpl) IsDeviceMonitoringEnabled() bool {
-	return false
+	mon := e.cudaUprobeMonitor
+	if mon == nil {
+		return false
+	}
+	return mon.IsDeviceMonitoringHealthy()
 }
 
 // GetKernelMetrics iterates the kernel_agg BPF map and produces a
