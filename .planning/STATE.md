@@ -3,15 +3,15 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-stopped_at: Completed 02.1-04-PLAN.md (METRICS-01a/b/c/d wired + IsDeviceMonitoringEnabled honest + 5 tests un-gated)
-last_updated: "2026-04-26T00:23:53.473Z"
+stopped_at: Completed 02.1-05-PLAN.md (docs alignment — Phase 2.1 closed)
+last_updated: "2026-04-26T00:30:56.303Z"
 last_activity: 2026-04-26
 progress:
   total_phases: 13
-  completed_phases: 2
+  completed_phases: 3
   total_plans: 22
-  completed_plans: 14
-  percent: 64
+  completed_plans: 15
+  percent: 68
 ---
 
 # Project State
@@ -26,11 +26,11 @@ See: .planning/PROJECT.md (updated 2026-03-29)
 ## Current Position
 
 Phase: 02.1 (kernel-metrics-recovery-inserted) — EXECUTING
-Plan: 4 of 5
+Plan: 5 of 5
 Status: Ready to execute
 Last activity: 2026-04-26
 
-Progress: [██████░░░░] 64%
+Progress: [███████░░░] 68%
 
 ## Performance Metrics
 
@@ -65,6 +65,7 @@ Progress: [██████░░░░] 64%
 | Phase 02.1 P02 | 5min | 2 tasks | 2 files |
 | Phase 02.1 P03 | 6min | 4 tasks | 4 files |
 | Phase 02.1 P04 | 70min | 4 tasks tasks | 5 files files |
+| Phase 02.1 P02.1-05 | 3m | 2 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -106,6 +107,8 @@ Recent decisions affecting current work:
 - [02.1-03] kernelSymbolizer (per-PID func_ptr -> demangled name; intrusive container/list LRU bound at 4*K=512 per Pitfall 7; demangle.Filter from ianlancetaylor/demangle pseudoversion v0.0.0-20251118225945-96ee0021ea0f) + kernelTopK (per-PID K-slot top-K via hashicorp/golang-lru/v2 v2.0.7 with 'full AND new -> other' semantics for D-12) landed in atomic commit 55e46ff; 5 Plan 01 scaffold tests un-gated in commit f988e89 with PASS x6 on remote linux (incl. TestPlaceholderName bonus + 4 subtests of TestKernelTopKEvictsToOther)
 - [02.1-04] METRICS-01a/b/c/d wired end-to-end: cudaTraceMaps.KernelAgg iteration via cilium/ebpf MapIterator + symbolizer/topK classification + Prometheus {pid, kernel_name} schema; drainPendingLaunches uses two-phase TTL drain with monotonicNowNs (CLOCK_MONOTONIC) alignment; per-variant atomic.Int32 attach counters drive honest IsDeviceMonitoringEnabled
 - [02.1-04] packagePrometheusExporter introduced as new package-level singleton (mirrors apiDecodeErrors pattern) so drainPendingLaunches can RecordError("cuda_exec_time") on TTL drops without DI plumbing through ebpfMonitorImpl; legacy cudaLaunchKernel uprobe re-enabled unconditionally per D-07 (per-variant counters made the env-var gate moot); Rule-1 cleanup of stale data-source-pending sentinel in monitor.go committed separately as f253a38
+- [02.1-05] Phase 2.1 D-16 docs alignment landed in single atomic commit (0e01095) — ROADMAP.md §Phase 2.1 success criteria 1-4 + REQUIREMENTS.md §METRICS-01a/b/c/d wording rewritten to reference shipped names (kernel_execution_time_seconds / kernel_thread_execution_count / kernel_thread_exit_time_ns / device_monitoring_enabled), {pid, kernel_name} label schema, and CPU-side approximation framing; criterion 5 preserved verbatim
+- [02.1-05] Plan-05 docs-alignment slot pattern established: when source-code changes the metric/API surface that ROADMAP.md / REQUIREMENTS.md describes, schedule a single atomic docs commit at phase end as the final wave (mirrors Phase 1 D-17/D-19, applied here as Phase 2.1 D-16)
 
 ### Roadmap Evolution
 
@@ -135,8 +138,8 @@ Recent decisions affecting current work:
 
 ## Session Continuity
 
-Last session: 2026-04-26T00:23:53.466Z
-Stopped at: Completed 02.1-04-PLAN.md (METRICS-01a/b/c/d wired + IsDeviceMonitoringEnabled honest + 5 tests un-gated)
+Last session: 2026-04-26T00:30:56.297Z
+Stopped at: Completed 02.1-05-PLAN.md (docs alignment — Phase 2.1 closed)
 Resume file: None
 
 **Planned Phase:** 02.0.5 (phase1-build-gate-closure-inserted) — 2 plans — 2026-04-25T13:14:24.316Z

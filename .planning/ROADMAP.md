@@ -15,7 +15,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 1: Dead Code Removal** - Purge all bpftime code, scripts, and Makefile logic to establish a clean baseline
 - [x] **Phase 2: Critical Bug Fixes** - Fix correctness bugs that produce wrong metrics and wrong routing decisions
 - [x] **Phase 2.0.5: Phase 1 Build-Gate Closure** - INSERTED: Resolve Linux-only build errors leaked from Phase 1's dead-code removal so `GOOS=linux go build ./...` exits 0
-- [ ] **Phase 2.1: Kernel Metrics Recovery** - INSERTED: Re-implement 4 bpftime-only Prometheus metrics via kernel eBPF uprobes
+- [x] **Phase 2.1: Kernel Metrics Recovery** - INSERTED: Re-implement 4 bpftime-only Prometheus metrics via kernel eBPF uprobes
 - [ ] **Phase 3: Dependency Modernization** - Replace CGO NVML with go-nvml, logrus with slog, add errgroup for lifecycle
 - [ ] **Phase 4: Build System & Stub Consistency** - Simplify Makefile/Dockerfile and normalize platform stub patterns
 - [ ] **Phase 5: Dynamic Configuration** - Move all hardcoded paths and constants to validated configuration
@@ -98,10 +98,10 @@ Plans:
 **Plans**: 5 plans
 Plans:
 - [x] 02.1-01-PLAN.md — Wave 0 test scaffolds: 3 _test.go files with t.Skip-gated tests for METRICS-01a/b/c/d + TTL drop + LRU + symbolizer
-- [ ] 02.1-02-PLAN.md — BPF kernel_agg + pending_launches maps + sync-uprobe pairing + bpf2go regen + types.go config additions (commit 1+2)
-- [ ] 02.1-03-PLAN.md — Userspace kernel_symbolizer + kernel_topk_lru + go.mod deps + un-gate symbolizer/LRU tests (commit 3 + portion of commit 8)
-- [ ] 02.1-04-PLAN.md — GetKernelMetrics + IsDeviceMonitoringEnabled + Prometheus label schema swap + un-gate METRICS-01 fake-feeder tests (commits 4-6 + portion of commit 8)
-- [ ] 02.1-05-PLAN.md — Docs alignment: ROADMAP + REQUIREMENTS METRICS-01 wording (commit 7, D-16)
+- [x] 02.1-02-PLAN.md — BPF kernel_agg + pending_launches maps + sync-uprobe pairing + bpf2go regen + types.go config additions (commit 1+2)
+- [x] 02.1-03-PLAN.md — Userspace kernel_symbolizer + kernel_topk_lru + go.mod deps + un-gate symbolizer/LRU tests (commit 3 + portion of commit 8)
+- [x] 02.1-04-PLAN.md — GetKernelMetrics + IsDeviceMonitoringEnabled + Prometheus label schema swap + un-gate METRICS-01 fake-feeder tests (commits 4-6 + portion of commit 8)
+- [x] 02.1-05-PLAN.md — Docs alignment: ROADMAP + REQUIREMENTS METRICS-01 wording (commit 7, D-16)
 
 ### Phase 3: Dependency Modernization
 **Goal**: The agent builds without compile-time GPU headers and uses modern Go standard library patterns
@@ -227,7 +227,7 @@ Phases execute in numeric order: 1 -> 2 -> 2.0.5 -> 2.1 -> 3 -> 4 -> 5 -> 6 -> 7
 | 1. Dead Code Removal | 8/8 | Complete | 2026-04-24 |
 | 2. Critical Bug Fixes | 6/7 | In Progress | - |
 | 2.0.5. Phase 1 Build-Gate Closure | 0/2 | Not started | - |
-| 2.1. Kernel Metrics Recovery | 0/TBD | Not started (PAUSED) | - |
+| 2.1. Kernel Metrics Recovery | 5/5 | Complete | 2026-04-26 |
 | 3. Dependency Modernization | 0/TBD | Not started | - |
 | 4. Build System & Stub Consistency | 0/TBD | Not started | - |
 | 5. Dynamic Configuration | 0/TBD | Not started | - |

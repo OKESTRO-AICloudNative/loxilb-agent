@@ -199,10 +199,10 @@
 | BUG-04 | Phase 2: Critical Bug Fixes | Pending |
 | BUG-05 | Phase 2: Critical Bug Fixes | Complete |
 | BUG-06 | Phase 2: Critical Bug Fixes | Pending |
-| METRICS-01a | Phase 2.1: Kernel Metrics Recovery | Pending |
-| METRICS-01b | Phase 2.1: Kernel Metrics Recovery | Pending |
-| METRICS-01c | Phase 2.1: Kernel Metrics Recovery | Pending |
-| METRICS-01d | Phase 2.1: Kernel Metrics Recovery | Pending |
+| METRICS-01a | Phase 2.1: Kernel Metrics Recovery | Complete |
+| METRICS-01b | Phase 2.1: Kernel Metrics Recovery | Complete |
+| METRICS-01c | Phase 2.1: Kernel Metrics Recovery | Complete |
+| METRICS-01d | Phase 2.1: Kernel Metrics Recovery | Complete |
 | DEP-01 | Phase 3: Dependency Modernization | Pending |
 | DEP-02 | Phase 3: Dependency Modernization | Pending |
 | DEP-03 | Phase 3: Dependency Modernization | Pending |
