@@ -86,14 +86,14 @@ Plans:
 - [x] 02.0.5-02-PLAN.md — Policy record: add D-07 build-discipline bullet to PROJECT.md §Constraints; separate doc commit AFTER Plan 01 (D-07/D-08/D-11)
 
 ### Phase 2.1: Kernel Metrics Recovery (INSERTED)
-**Goal**: The 4 Prometheus metrics lost during bpftime removal are re-implemented via the kernel eBPF uprobe path, restoring full metrics parity
+**Goal**: The 4 Prometheus metrics lost during bpftime removal are re-implemented via the kernel eBPF uprobe path. They ship as honest CPU-side approximations (`/metrics` Help text documents the approximation model — see CONTEXT.md D-01); fidelity refinements via CUPTI are tracked under METRICS-02 backlog.
 **Depends on**: Phase 2
 **Requirements**: METRICS-01a, METRICS-01b, METRICS-01c, METRICS-01d
 **Success Criteria** (what must be TRUE):
-  1. `loxilb_agent_kernel_execution_time` histogram is populated via kernel eBPF uprobes (not bpftime shared memory)
-  2. `loxilb_agent_kernel_thread_exec_count` gauge tracks per-thread GPU kernel call counts from uprobe data
-  3. `loxilb_agent_kernel_thread_exit_time` gauge records per-thread exit timestamps from uprobe events
-  4. `loxilb_agent_gpu_device_monitoring_enabled` gauge reflects actual eBPF program load status
+  1. `loxilb_agent_kernel_execution_time_seconds` histogram is populated via the kernel eBPF uprobe path (cudaLaunchKernel → next stream-sync delta per CONTEXT.md D-02). Labels = `{pid, kernel_name}` per D-10. Note: this is a CPU-side approximation of on-device kernel execution time, not on-device measurement (D-01).
+  2. `loxilb_agent_kernel_thread_execution_count` gauge tracks per-(pid, kernel_name) CUDA kernel launch count observed via uprobes. Labels = `{pid, kernel_name}` per D-11; `thread_id` was an SASS-level label dropped honestly because CPU-side uprobes cannot observe GPU threads.
+  3. `loxilb_agent_kernel_thread_exit_time_ns` gauge records, per (pid, kernel_name), the timestamp (ns since boot) of the most recent pending launch closed by a sync uprobe. Labels = `{pid, kernel_name}` per D-11; `thread_id`/`block_id` dropped honestly per the same rationale.
+  4. `loxilb_agent_device_monitoring_enabled` gauge reflects actual eBPF attach state: returns 1 iff the BPF object loaded AND ≥1 launch-variant uprobe attached AND ≥1 sync-variant uprobe attached (D-07). Returns 0 otherwise — never optimistically true based on initialization alone.
   5. All 4 metrics appear in Prometheus scrape output at `:9090/metrics` with correct labels
 **Plans**: 5 plans
 Plans:

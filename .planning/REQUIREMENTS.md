@@ -35,13 +35,13 @@
 ### Kernel Metrics Recovery
 
 - [x] **METRICS-01a
-**: `loxilb_agent_kernel_execution_time` histogram populated via kernel eBPF uprobes (lost during bpftime removal; reimplemented on the kernel uprobe path)
+**: `loxilb_agent_kernel_execution_time_seconds` HistogramVec populated via the kernel eBPF uprobe path. Labels = `{pid, kernel_name}` (D-10). Defined as a CPU-side approximation: cudaLaunchKernel → next observed stream-sync delta on the same CUDA stream (D-02). Not on-device kernel execution time — fidelity refinement via CUPTI tracked under METRICS-02 backlog.
 - [x] **METRICS-01b
-**: `loxilb_agent_kernel_thread_exec_count` gauge tracks per-thread GPU kernel call counts from uprobe data
+**: `loxilb_agent_kernel_thread_execution_count` GaugeVec tracks per-(pid, kernel_name) CUDA kernel launch count observed via uprobes. Labels = `{pid, kernel_name}` (D-11). The `thread_id` label was SASS-level (bpftime device-side) and is dropped honestly: CPU-side uprobes cannot observe GPU thread identity.
 - [x] **METRICS-01c
-**: `loxilb_agent_kernel_thread_exit_time` gauge records per-thread exit timestamps from uprobe events
+**: `loxilb_agent_kernel_thread_exit_time_ns` GaugeVec records, per (pid, kernel_name), the timestamp (ns since boot) of the most recent pending launch closed by a sync uprobe (D-11 redefinition: was per-thread on bpftime device side; now per-(pid, kernel_name) on CPU side via launch→sync pairing). Labels = `{pid, kernel_name}`.
 - [x] **METRICS-01d
-**: `loxilb_agent_gpu_device_monitoring_enabled` gauge reflects actual eBPF program load status (1 when loaded, 0 otherwise)
+**: `loxilb_agent_device_monitoring_enabled` Gauge (no labels) reflects actual eBPF attach state per D-07: returns 1 iff (a) BPF object loaded AND (b) ≥1 launch-variant uprobe attached AND (c) ≥1 sync-variant uprobe attached. Returns 0 otherwise — replaces the Phase 1 hardcoded `return false` scaffold.
 
 ### Plugin Architecture
 
