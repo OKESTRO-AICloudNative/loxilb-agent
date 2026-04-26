@@ -3,15 +3,15 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-stopped_at: Completed 02.1-03-PLAN.md (userspace kernel-name resolver + top-K LRU + 5 tests un-gated)
-last_updated: "2026-04-26T00:04:56.774Z"
+stopped_at: Completed 02.1-04-PLAN.md (METRICS-01a/b/c/d wired + IsDeviceMonitoringEnabled honest + 5 tests un-gated)
+last_updated: "2026-04-26T00:23:53.473Z"
 last_activity: 2026-04-26
 progress:
   total_phases: 13
   completed_phases: 2
   total_plans: 22
-  completed_plans: 13
-  percent: 59
+  completed_plans: 14
+  percent: 64
 ---
 
 # Project State
@@ -26,11 +26,11 @@ See: .planning/PROJECT.md (updated 2026-03-29)
 ## Current Position
 
 Phase: 02.1 (kernel-metrics-recovery-inserted) — EXECUTING
-Plan: 3 of 5
+Plan: 4 of 5
 Status: Ready to execute
 Last activity: 2026-04-26
 
-Progress: [██████░░░░] 59%
+Progress: [██████░░░░] 64%
 
 ## Performance Metrics
 
@@ -64,6 +64,7 @@ Progress: [██████░░░░] 59%
 | Phase 02.0.5 P02 | 5min | 2 tasks | 1 files |
 | Phase 02.1 P02 | 5min | 2 tasks | 2 files |
 | Phase 02.1 P03 | 6min | 4 tasks | 4 files |
+| Phase 02.1 P04 | 70min | 4 tasks tasks | 5 files files |
 
 ## Accumulated Context
 
@@ -103,6 +104,8 @@ Recent decisions affecting current work:
 - [02.1-02] bpf2go output filename observed = cudatrace_x86_bpfel.go (newer cilium/ebpf bpf2go appends -target arch and lowercases the type name); plan referenced cudaTrace_bpfel.go but field names PendingLaunches and KernelAgg match plan exactly; Plan 04 should reference the actual filename for any direct path operations
 - [02.1-02] GPUKernelMetric.LastExitTimeNs (METRICS-01c) + EBPFMonitorConfig.KernelNameTopK (D-12, default 128) + EBPFMonitorConfig.PendingTTL (D-04, default 30s) added to types.go; types.go is build-tag agnostic so no _stub.go change required (PATTERNS.md §Stub-file discipline confirmed: zero net stub work)
 - [02.1-03] kernelSymbolizer (per-PID func_ptr -> demangled name; intrusive container/list LRU bound at 4*K=512 per Pitfall 7; demangle.Filter from ianlancetaylor/demangle pseudoversion v0.0.0-20251118225945-96ee0021ea0f) + kernelTopK (per-PID K-slot top-K via hashicorp/golang-lru/v2 v2.0.7 with 'full AND new -> other' semantics for D-12) landed in atomic commit 55e46ff; 5 Plan 01 scaffold tests un-gated in commit f988e89 with PASS x6 on remote linux (incl. TestPlaceholderName bonus + 4 subtests of TestKernelTopKEvictsToOther)
+- [02.1-04] METRICS-01a/b/c/d wired end-to-end: cudaTraceMaps.KernelAgg iteration via cilium/ebpf MapIterator + symbolizer/topK classification + Prometheus {pid, kernel_name} schema; drainPendingLaunches uses two-phase TTL drain with monotonicNowNs (CLOCK_MONOTONIC) alignment; per-variant atomic.Int32 attach counters drive honest IsDeviceMonitoringEnabled
+- [02.1-04] packagePrometheusExporter introduced as new package-level singleton (mirrors apiDecodeErrors pattern) so drainPendingLaunches can RecordError("cuda_exec_time") on TTL drops without DI plumbing through ebpfMonitorImpl; legacy cudaLaunchKernel uprobe re-enabled unconditionally per D-07 (per-variant counters made the env-var gate moot); Rule-1 cleanup of stale data-source-pending sentinel in monitor.go committed separately as f253a38
 
 ### Roadmap Evolution
 
@@ -132,8 +135,8 @@ Recent decisions affecting current work:
 
 ## Session Continuity
 
-Last session: 2026-04-26T00:04:56.766Z
-Stopped at: Completed 02.1-03-PLAN.md (userspace kernel-name resolver + top-K LRU + 5 tests un-gated)
+Last session: 2026-04-26T00:23:53.466Z
+Stopped at: Completed 02.1-04-PLAN.md (METRICS-01a/b/c/d wired + IsDeviceMonitoringEnabled honest + 5 tests un-gated)
 Resume file: None
 
 **Planned Phase:** 02.0.5 (phase1-build-gate-closure-inserted) — 2 plans — 2026-04-25T13:14:24.316Z

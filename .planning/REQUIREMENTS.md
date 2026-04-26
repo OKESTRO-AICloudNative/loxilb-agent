@@ -34,10 +34,14 @@
 
 ### Kernel Metrics Recovery
 
-- [ ] **METRICS-01a**: `loxilb_agent_kernel_execution_time` histogram populated via kernel eBPF uprobes (lost during bpftime removal; reimplemented on the kernel uprobe path)
-- [ ] **METRICS-01b**: `loxilb_agent_kernel_thread_exec_count` gauge tracks per-thread GPU kernel call counts from uprobe data
-- [ ] **METRICS-01c**: `loxilb_agent_kernel_thread_exit_time` gauge records per-thread exit timestamps from uprobe events
-- [ ] **METRICS-01d**: `loxilb_agent_gpu_device_monitoring_enabled` gauge reflects actual eBPF program load status (1 when loaded, 0 otherwise)
+- [x] **METRICS-01a
+**: `loxilb_agent_kernel_execution_time` histogram populated via kernel eBPF uprobes (lost during bpftime removal; reimplemented on the kernel uprobe path)
+- [x] **METRICS-01b
+**: `loxilb_agent_kernel_thread_exec_count` gauge tracks per-thread GPU kernel call counts from uprobe data
+- [x] **METRICS-01c
+**: `loxilb_agent_kernel_thread_exit_time` gauge records per-thread exit timestamps from uprobe events
+- [x] **METRICS-01d
+**: `loxilb_agent_gpu_device_monitoring_enabled` gauge reflects actual eBPF program load status (1 when loaded, 0 otherwise)
 
 ### Plugin Architecture
 
