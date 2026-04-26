@@ -3,15 +3,15 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-stopped_at: Completed 02.1-02-PLAN.md (BPF maps + sync-uprobe pairing + Go type surface)
-last_updated: "2026-04-25T23:51:27.195Z"
-last_activity: 2026-04-25
+stopped_at: Completed 02.1-03-PLAN.md (userspace kernel-name resolver + top-K LRU + 5 tests un-gated)
+last_updated: "2026-04-26T00:04:56.774Z"
+last_activity: 2026-04-26
 progress:
   total_phases: 13
   completed_phases: 2
   total_plans: 22
-  completed_plans: 12
-  percent: 55
+  completed_plans: 13
+  percent: 59
 ---
 
 # Project State
@@ -26,11 +26,11 @@ See: .planning/PROJECT.md (updated 2026-03-29)
 ## Current Position
 
 Phase: 02.1 (kernel-metrics-recovery-inserted) — EXECUTING
-Plan: 2 of 5
+Plan: 3 of 5
 Status: Ready to execute
-Last activity: 2026-04-25
+Last activity: 2026-04-26
 
-Progress: [██████░░░░] 55%
+Progress: [██████░░░░] 59%
 
 ## Performance Metrics
 
@@ -63,6 +63,7 @@ Progress: [██████░░░░] 55%
 | Phase 02.0.5 P01 | 30min | 4 tasks tasks | 3 files files |
 | Phase 02.0.5 P02 | 5min | 2 tasks | 1 files |
 | Phase 02.1 P02 | 5min | 2 tasks | 2 files |
+| Phase 02.1 P03 | 6min | 4 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -101,6 +102,7 @@ Recent decisions affecting current work:
 - [02.1-02] Two BPF maps (pending_launches keyed by (pid,tid,stream); kernel_agg keyed by (pid,func_ptr)) added to cuda_runtime_trace.bpf.c with shared cuda_pair_sync_to_launch helper invoked from 3 sync entry uprobes; D-13 commits 1+2 collapsed into single atomic commit because launch-side bpf_map_update_elem cannot compile without the map declaration
 - [02.1-02] bpf2go output filename observed = cudatrace_x86_bpfel.go (newer cilium/ebpf bpf2go appends -target arch and lowercases the type name); plan referenced cudaTrace_bpfel.go but field names PendingLaunches and KernelAgg match plan exactly; Plan 04 should reference the actual filename for any direct path operations
 - [02.1-02] GPUKernelMetric.LastExitTimeNs (METRICS-01c) + EBPFMonitorConfig.KernelNameTopK (D-12, default 128) + EBPFMonitorConfig.PendingTTL (D-04, default 30s) added to types.go; types.go is build-tag agnostic so no _stub.go change required (PATTERNS.md §Stub-file discipline confirmed: zero net stub work)
+- [02.1-03] kernelSymbolizer (per-PID func_ptr -> demangled name; intrusive container/list LRU bound at 4*K=512 per Pitfall 7; demangle.Filter from ianlancetaylor/demangle pseudoversion v0.0.0-20251118225945-96ee0021ea0f) + kernelTopK (per-PID K-slot top-K via hashicorp/golang-lru/v2 v2.0.7 with 'full AND new -> other' semantics for D-12) landed in atomic commit 55e46ff; 5 Plan 01 scaffold tests un-gated in commit f988e89 with PASS x6 on remote linux (incl. TestPlaceholderName bonus + 4 subtests of TestKernelTopKEvictsToOther)
 
 ### Roadmap Evolution
 
@@ -130,8 +132,8 @@ Recent decisions affecting current work:
 
 ## Session Continuity
 
-Last session: 2026-04-25T23:51:27.185Z
-Stopped at: Completed 02.1-02-PLAN.md (BPF maps + sync-uprobe pairing + Go type surface)
+Last session: 2026-04-26T00:04:56.766Z
+Stopped at: Completed 02.1-03-PLAN.md (userspace kernel-name resolver + top-K LRU + 5 tests un-gated)
 Resume file: None
 
 **Planned Phase:** 02.0.5 (phase1-build-gate-closure-inserted) — 2 plans — 2026-04-25T13:14:24.316Z
