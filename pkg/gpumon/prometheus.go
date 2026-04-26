@@ -477,35 +477,45 @@ func (e *prometheusExporterImpl) initMetrics() {
 	// Phase 1 MVP: GPU Device-Internal Metrics (GPU kernel instrumentation)
 	// These metrics come from eBPF programs running INSIDE GPU kernels
 
-	// Per-thread exit timestamp (for divergence detection)
+	// Per-(pid, kernel_name) last-observed sync close (Phase 2.1 METRICS-01c / D-11).
+	// thread_id + block_id were SASS-level labels (bpftime device-side data source);
+	// CPU-side uprobes cannot observe them, so dropped honestly per D-11.
 	e.kernelThreadExitTime = prometheus.NewGaugeVec(
 		prometheus.GaugeOpts{
 			Namespace: ns,
 			Name:      "kernel_thread_exit_time_ns",
-			Help:      "GPU kernel thread exit timestamp in nanoseconds (for divergence analysis)",
+			Help: "Timestamp (ns since boot) when the most recent pending launch " +
+				"for this (pid, kernel_name) was closed by a sync uprobe. " +
+				"Approximation from CPU-side uprobe pairing; not on-device kernel exit.",
 		},
-		[]string{"kernel_name", "thread_id", "block_id"},
+		[]string{"pid", "kernel_name"},
 	)
 
-	// Thread execution count (for workload balance)
+	// Per-(pid, kernel_name) launch count (Phase 2.1 METRICS-01b / D-11).
 	e.kernelThreadExecCount = prometheus.NewGaugeVec(
 		prometheus.GaugeOpts{
 			Namespace: ns,
 			Name:      "kernel_thread_execution_count",
-			Help:      "Number of times each GPU thread executed (workload balance)",
+			Help: "Per-(pid, kernel_name) CUDA kernel launch count observed via " +
+				"uprobe. Approximation: counts calls to cudaLaunchKernel* not " +
+				"on-device thread executions.",
 		},
-		[]string{"kernel_name", "thread_id"},
+		[]string{"pid", "kernel_name"},
 	)
 
-	// Kernel execution time histogram
+	// Per-(pid, kernel_name) cudaLaunchKernel→sync delta (Phase 2.1 METRICS-01a / D-10).
+	// Histogram buckets inherited unchanged per RESEARCH.md §Histogram Bucket
+	// Analysis — retune is Phase 6 PROD-04 scope.
 	e.kernelExecutionTime = prometheus.NewHistogramVec(
 		prometheus.HistogramOpts{
 			Namespace: ns,
 			Name:      "kernel_execution_time_seconds",
-			Help:      "GPU kernel execution time measured from device",
-			Buckets:   []float64{.000001, .00001, .0001, .001, .01, .1, 1}, // 1μs to 1s
+			Help: "Wall-clock duration from cudaLaunchKernel to the next observed " +
+				"stream-sync on the same CUDA stream. Approximation of on-device " +
+				"kernel execution time; not measured on-device.",
+			Buckets: []float64{.000001, .00001, .0001, .001, .01, .1, 1}, // 1μs to 1s
 		},
-		[]string{"kernel_name"},
+		[]string{"pid", "kernel_name"},
 	)
 
 	// GPU device monitoring status
@@ -797,10 +807,8 @@ func (e *prometheusExporterImpl) UpdateMetrics(gpuMetrics map[int]*GPUMetrics, p
 	e.activePIDs = currentPIDs
 	e.pidsMu.Unlock()
 
-	// Update GPU kernel-execution metrics. Source removed in Phase 1
-	// (DEAD-01); kernelMetrics will be empty until Phase 2.1 wires a
-	// replacement source. Registration scaffolding stays so scrapers do
-	// not break.
+	// Update GPU kernel-execution metrics (Phase 2.1 METRICS-01a/b/c).
+	// Source: kernel_agg BPF hash map iterated by ebpfMonitorImpl.GetKernelMetrics.
 	if len(kernelMetrics) > 0 {
 		slog.Debug("updating kernel metrics in prometheus", "count", len(kernelMetrics))
 		for _, kernel := range kernelMetrics {
@@ -810,26 +818,33 @@ func (e *prometheusExporterImpl) UpdateMetrics(gpuMetrics map[int]*GPUMetrics, p
 				kernelName = "unknown"
 			}
 
-			// Record total execution time as histogram
+			// METRICS-01a: observe (pid, kernel_name) -> exec time (s) histogram
 			if kernel.TotalExecTimeNs > 0 {
 				execTimeSec := float64(kernel.TotalExecTimeNs) / 1e9
-				e.kernelExecutionTime.WithLabelValues(kernelName).Observe(execTimeSec)
-				slog.Debug("gpu device kernel exec time",
+				e.kernelExecutionTime.WithLabelValues(pidStr, kernelName).Observe(execTimeSec)
+				slog.Debug("gpu kernel exec time observed",
 					"kernel_name", kernelName,
 					"pid", pidStr,
 					"call_count", kernel.CallCount,
 					"total_ms", execTimeSec*1000)
 			}
 
-			// Record call count per thread/kernel
+			// METRICS-01b: gauge (pid, kernel_name) -> launch count
 			if kernel.CallCount > 0 {
-				// Using thread_id label - for Phase 0 we don't have per-thread data yet
-				// so we use PID as a proxy
-				e.kernelThreadExecCount.WithLabelValues(kernelName, pidStr).Set(float64(kernel.CallCount))
+				e.kernelThreadExecCount.WithLabelValues(pidStr, kernelName).Set(float64(kernel.CallCount))
+			}
+
+			// METRICS-01c: gauge (pid, kernel_name) -> last sync-observed exit timestamp (ns)
+			if kernel.LastExitTimeNs > 0 {
+				e.kernelThreadExitTime.WithLabelValues(pidStr, kernelName).Set(float64(kernel.LastExitTimeNs))
 			}
 		}
 	} else {
-		slog.Debug("no kernel metrics available", "reason", "data source pending Phase 2.1")
+		// Phase 2.1 landed — the "data source pending" debug comment is
+		// retired. Empty kernelMetrics now means no observed launches in
+		// the scrape window (or no attached CUDA processes), not a missing
+		// data source.
+		slog.Debug("no kernel metrics in scrape window")
 	}
 
 	// Record collection duration
