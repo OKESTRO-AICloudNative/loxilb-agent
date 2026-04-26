@@ -3,15 +3,15 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-stopped_at: Completed 03-02-PLAN.md
-last_updated: "2026-04-26T10:28:58.118Z"
+stopped_at: Completed 03-03-PLAN.md
+last_updated: "2026-04-26T10:47:24.473Z"
 last_activity: 2026-04-26
 progress:
   total_phases: 13
   completed_phases: 3
   total_plans: 30
-  completed_plans: 17
-  percent: 57
+  completed_plans: 18
+  percent: 60
 ---
 
 # Project State
@@ -26,11 +26,11 @@ See: .planning/PROJECT.md (updated 2026-03-29)
 ## Current Position
 
 Phase: 3 (Dependency Modernization) — EXECUTING
-Plan: 3 of 8
+Plan: 4 of 8
 Status: Ready to execute
 Last activity: 2026-04-26
 
-Progress: [██████░░░░] 57%
+Progress: [██████░░░░] 60%
 
 ## Performance Metrics
 
@@ -68,6 +68,7 @@ Progress: [██████░░░░] 57%
 | Phase 02.1 P02.1-05 | 3m | 2 tasks | 2 files |
 | Phase 03 P01 | 3min | 3 tasks tasks | 3 files files |
 | Phase 03 P02 | 11min | 3 tasks tasks | 4 files files |
+| Phase 03 P03 | 10min | 2 tasks tasks | 4 files files |
 
 ## Accumulated Context
 
@@ -118,6 +119,8 @@ Recent decisions affecting current work:
 - [03-02]: nvml_linux.go shrunk 629→492 lines (within 250-500 acceptance band) by collapsing inline doc comments and extracting shouldMonitorDevice helper without behavior change; cstringFree CGO helper deleted (no C strings to free post-rewrite)
 - [03-02]: Throttle constants mapped to nvml.ClocksThrottleReason* family (not ClocksEvent*) for symmetry with former C #defines; throttleMaskAny aggregates 5 active-throttling reasons (excludes GpuIdle which is normal idle)
 - [03-02]: Plan stale text adjustments per CLAUDE.md §1: NVMLConfig actual fields PollingInterval/DeviceIDs/DebugLevel (not Enable* variants); GetProcessMetrics() takes no args returns map[uint32]*ProcessMetrics (not (pid uint32) *ProcessGPUMetrics); ProcessGPUMetrics type doesn't exist — ProcessMetrics is the on-disk truth
+- [03-03] DEP-02 part 1/4 atomic commit 6c4f6cd shipped — 126 logrus sites in pkg/gpumon/{monitor,cuda_uprobe,common_probe_monitor_wrapper,vllm_marker_monitor_wrapper}.go translated to log/slog with snake_case attrs + err.Error() defensive stringification (Pitfall 2); Phase 2 BUG-02 + Phase 2.1 METRICS-01 invariants intact (full pkg/gpumon/... suite green on Linux remote); logrus stays in go.mod for Plans 04/05/06
+- [03-03] Plan-quality finding: <verify> block referenced TestKernelMetricsExposed + TestGRPCDecodeErrorIncrementsCounter test names that don't exist on disk; actual D-19 regression names are TestUpdateKernelMetricsHistogram/TestExecCountGauge/TestExitTimeGauge/TestDeviceMonitoringEnabledHonest/TestTTLDropIncrementsCollectionErrors (kernel) and TestHandleHealthDecodeError/TestHandleCapacityDecodeError (grpc) — Plans 04/05/06 should align VALIDATION/<verify> against on-disk truth not stale RESEARCH drafts
 
 ### Roadmap Evolution
 
@@ -147,8 +150,8 @@ Recent decisions affecting current work:
 
 ## Session Continuity
 
-Last session: 2026-04-26T10:28:58.111Z
-Stopped at: Completed 03-02-PLAN.md
+Last session: 2026-04-26T10:47:13.945Z
+Stopped at: Completed 03-03-PLAN.md
 Resume file: None
 
 **Planned Phase:** 3 (Dependency Modernization) — 8 plans — 2026-04-26T10:06:02.888Z
