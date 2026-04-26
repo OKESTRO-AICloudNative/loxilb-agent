@@ -438,7 +438,8 @@ func (g *GPUMonitor) collectAndProcess() {
 
 	logrus.WithField("merged_process_count", len(processMetrics)).Info("[TRACE] Final merged process metrics count")
 
-	// Collect GPU kernel metrics (data source pending Phase 2.1; see DEAD-01)
+	// Collect GPU kernel metrics (Phase 2.1 METRICS-01: source is the
+	// kernel_agg BPF hash map, iterated by ebpfMonitorImpl.GetKernelMetrics).
 	var kernelMetrics []GPUKernelMetric
 	if g.ebpfMon != nil && g.ebpfMon.IsDeviceMonitoringEnabled() {
 		metrics, err := g.ebpfMon.GetKernelMetrics()
