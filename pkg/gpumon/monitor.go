@@ -19,12 +19,12 @@ package gpumon
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
 	"github.com/loxilb-io/loxilb-ebpf-agent/options"
 	"github.com/prometheus/client_golang/prometheus"
-	"github.com/sirupsen/logrus"
 )
 
 // GPUMonitor is the main GPU monitoring component
@@ -55,8 +55,8 @@ type GPUMonitor struct {
 
 // NewGPUMonitor creates a new GPU monitor instance
 func NewGPUMonitor(opts *options.Options) (*GPUMonitor, error) {
-	logrus.Debug("[GPU-Monitor] NewGPUMonitor called")
-	logrus.Debugf("[GPU-Monitor] EnableVLLMHelloTracing flag value: %v", opts.EnableVLLMHelloTracing)
+	slog.Debug("[GPU-Monitor] NewGPUMonitor called")
+	slog.Debug("[GPU-Monitor] EnableVLLMHelloTracing flag value", "enable_vllm_hello_tracing", opts.EnableVLLMHelloTracing)
 
 	monitor := &GPUMonitor{
 		opts:   opts,
@@ -92,10 +92,12 @@ func NewGPUMonitor(opts *options.Options) (*GPUMonitor, error) {
 	monitor.grpcAPI = grpcAPI
 
 	// Initialize vLLM monitoring components if enabled
-	logrus.Debugf("[GPU-Monitor] Checking vLLM monitoring flags: hello=%v, production=%v", opts.EnableVLLMHelloTracing, opts.EnableVLLMMonitoring)
+	slog.Debug("[GPU-Monitor] Checking vLLM monitoring flags",
+		"hello", opts.EnableVLLMHelloTracing,
+		"production", opts.EnableVLLMMonitoring)
 
 	if opts.EnableVLLMMonitoring {
-		logrus.Info("[GPU-Monitor] Creating vLLM production marker monitor...")
+		slog.Info("[GPU-Monitor] Creating vLLM production marker monitor...")
 		vllmMarkerMon, err := NewVLLMMarkerMonitor(&VLLMMarkerMonitorConfig{
 			BPFObjectPath: "gpu-ebpf/programs/vllm_marker_uprobe.o",
 			LibraryPath:   "/usr/local/lib/libvllm_markers.so",
@@ -103,10 +105,10 @@ func NewGPUMonitor(opts *options.Options) (*GPUMonitor, error) {
 			InstanceID:    opts.InstanceID,
 		})
 		if err != nil {
-			logrus.Warnf("Failed to create vLLM marker monitor: %v", err)
+			slog.Warn("Failed to create vLLM marker monitor", "error", err.Error())
 		} else {
 			monitor.vllmMarkerMon = vllmMarkerMon
-			logrus.Info("vLLM production monitoring initialized")
+			slog.Info("vLLM production monitoring initialized")
 
 			// Register vLLM marker metrics with Prometheus
 			vllmMetrics := vllmMarkerMon.GetMetrics()
@@ -115,46 +117,47 @@ func NewGPUMonitor(opts *options.Options) (*GPUMonitor, error) {
 					if err := prometheus.Register(collector); err != nil {
 						// Ignore already registered errors (may happen in tests)
 						if _, ok := err.(prometheus.AlreadyRegisteredError); !ok {
-							logrus.Warnf("[GPU-Monitor] Failed to register vLLM metric: %v", err)
+							slog.Warn("[GPU-Monitor] Failed to register vLLM metric", "error", err.Error())
 						}
 					}
 				}
-				logrus.Infof("[GPU-Monitor] vLLM marker metrics registered with Prometheus (%d collectors)", len(vllmMetrics))
+				slog.Info("[GPU-Monitor] vLLM marker metrics registered with Prometheus",
+					"collectors", len(vllmMetrics))
 			} else {
-				logrus.Warn("[GPU-Monitor] No vLLM marker metrics available to register")
+				slog.Warn("[GPU-Monitor] No vLLM marker metrics available to register")
 			}
 		}
 	} else if opts.EnableVLLMHelloTracing {
-		logrus.Info("[GPU-Monitor] Creating vLLM hello monitor...")
+		slog.Info("[GPU-Monitor] Creating vLLM hello monitor...")
 		vllmHelloMon, err := NewVLLMHelloMonitor(&VLLMHelloMonitorConfig{
 			BPFObjectPath: "gpu-ebpf/programs/vllm_hello_trace.o",
 			LibraryPath:   "/usr/local/lib/libvllm_markers.so", // Use full path for ELF parsing
 			EnableMetrics: true,
 		})
 		if err != nil {
-			logrus.Warnf("Failed to create vLLM hello monitor: %v", err)
+			slog.Warn("Failed to create vLLM hello monitor", "error", err.Error())
 		} else {
 			monitor.vllmHelloMon = vllmHelloMon
-			logrus.Info("vLLM hello tracing monitor initialized")
+			slog.Info("vLLM hello tracing monitor initialized")
 		}
 	} else {
-		logrus.Debug("[GPU-Monitor] vLLM monitoring is disabled")
+		slog.Debug("[GPU-Monitor] vLLM monitoring is disabled")
 	}
 
 	// Initialize vLLM hello world metrics (for verification testing)
 	if opts.EnableVLLMHelloTracing && monitor.vllmHelloMon != nil {
 		helloMetrics := NewVLLMHelloMetrics("gpu_agent")
 		if err := helloMetrics.Register(); err != nil {
-			logrus.Warnf("[GPU-Monitor] Failed to register vLLM hello metrics: %v", err)
+			slog.Warn("[GPU-Monitor] Failed to register vLLM hello metrics", "error", err.Error())
 		} else {
 			monitor.vllmHelloMetrics = helloMetrics
-			logrus.Info("[GPU-Monitor] vLLM hello metrics registered with Prometheus")
+			slog.Info("[GPU-Monitor] vLLM hello metrics registered with Prometheus")
 		}
 	}
 
 	// Initialize Common Probe (Tier 1) monitoring if enabled
 	if opts.EnableCommonProbe {
-		logrus.Info("[GPU-Monitor] Initializing Tier 1 Common Probe monitor...")
+		slog.Info("[GPU-Monitor] Initializing Tier 1 Common Probe monitor...")
 
 		// Parse probe categories
 		commonProbeConfig := &CommonProbeMonitorConfig{
@@ -179,39 +182,42 @@ func NewGPUMonitor(opts *options.Options) (*GPUMonitor, error) {
 			case "thermal":
 				commonProbeConfig.EnableThermal = true
 			default:
-				logrus.Warnf("[GPU-Monitor] Unknown probe category: %s", category)
+				slog.Warn("[GPU-Monitor] Unknown probe category", "category", category)
 			}
 		}
 
 		commonProbeMon, err := NewCommonProbeMonitor(commonProbeConfig, opts)
 		if err != nil {
-			logrus.Warnf("Failed to create Common Probe monitor: %v", err)
+			slog.Warn("Failed to create Common Probe monitor", "error", err.Error())
 		} else {
 			monitor.commonProbeMon = commonProbeMon
-			logrus.Info("Common Probe (Tier 1) monitoring initialized")
+			slog.Info("Common Probe (Tier 1) monitoring initialized")
 
 			// Register Common Probe metrics with Prometheus
 			commonProbeMetrics := commonProbeMon.GetMetrics()
 			if commonProbeMetrics != nil && len(commonProbeMetrics) > 0 {
-				logrus.Infof("[GPU-Monitor] Attempting to register %d Common Probe collectors", len(commonProbeMetrics))
+				slog.Info("[GPU-Monitor] Attempting to register Common Probe collectors",
+					"count", len(commonProbeMetrics))
 				registeredCount := 0
 				for i, collector := range commonProbeMetrics {
 					if err := prometheus.Register(collector); err != nil {
 						// Ignore already registered errors
 						if _, ok := err.(prometheus.AlreadyRegisteredError); !ok {
-							logrus.Warnf("[GPU-Monitor] Failed to register Common Probe metric #%d: %v", i, err)
+							slog.Warn("[GPU-Monitor] Failed to register Common Probe metric",
+								"index", i, "error", err.Error())
 						} else {
-							logrus.Debugf("[GPU-Monitor] Metric #%d already registered (OK)", i)
+							slog.Debug("[GPU-Monitor] Metric already registered (OK)", "index", i)
 							registeredCount++
 						}
 					} else {
-						logrus.Debugf("[GPU-Monitor] Successfully registered metric #%d", i)
+						slog.Debug("[GPU-Monitor] Successfully registered metric", "index", i)
 						registeredCount++
 					}
 				}
-				logrus.Infof("[GPU-Monitor] Common Probe metrics registered with Prometheus (%d/%d collectors)", registeredCount, len(commonProbeMetrics))
+				slog.Info("[GPU-Monitor] Common Probe metrics registered with Prometheus",
+					"registered", registeredCount, "total", len(commonProbeMetrics))
 			} else {
-				logrus.Warn("[GPU-Monitor] No Common Probe metrics to register!")
+				slog.Warn("[GPU-Monitor] No Common Probe metrics to register!")
 			}
 		}
 	}
@@ -228,7 +234,7 @@ func (g *GPUMonitor) Start(ctx context.Context) error {
 		return fmt.Errorf("monitor already running")
 	}
 
-	logrus.Info("Starting GPU monitor components...")
+	slog.Info("Starting GPU monitor components...")
 
 	// Start eBPF monitoring
 	if err := g.ebpfMon.Start(ctx); err != nil {
@@ -253,24 +259,24 @@ func (g *GPUMonitor) Start(ctx context.Context) error {
 	// Start vLLM monitoring if enabled
 	if g.vllmMarkerMon != nil {
 		if err := g.vllmMarkerMon.Start(ctx); err != nil {
-			logrus.Warnf("Failed to start vLLM marker monitor: %v", err)
+			slog.Warn("Failed to start vLLM marker monitor", "error", err.Error())
 		} else {
-			logrus.Info("vLLM production monitoring enabled")
+			slog.Info("vLLM production monitoring enabled")
 		}
 	} else if g.vllmHelloMon != nil {
 		if err := g.vllmHelloMon.Start(ctx); err != nil {
-			logrus.Warnf("Failed to start vLLM hello monitor: %v", err)
+			slog.Warn("Failed to start vLLM hello monitor", "error", err.Error())
 		} else {
-			logrus.Info("vLLM hello tracing enabled")
+			slog.Info("vLLM hello tracing enabled")
 		}
 	}
 
 	// Start Common Probe monitoring if enabled
 	if g.commonProbeMon != nil {
 		if err := g.commonProbeMon.Start(ctx); err != nil {
-			logrus.Warnf("Failed to start Common Probe monitor: %v", err)
+			slog.Warn("Failed to start Common Probe monitor", "error", err.Error())
 		} else {
-			logrus.Info("Common Probe (Tier 1) monitoring enabled")
+			slog.Info("Common Probe (Tier 1) monitoring enabled")
 		}
 	}
 
@@ -290,7 +296,7 @@ func (g *GPUMonitor) Close() error {
 		return nil
 	}
 
-	logrus.Info("Stopping GPU monitor...")
+	slog.Info("Stopping GPU monitor...")
 
 	// Signal stop
 	close(g.stopCh)
@@ -345,27 +351,26 @@ func (g *GPUMonitor) monitorLoop(ctx context.Context) {
 func (g *GPUMonitor) collectAndProcess() {
 	start := time.Now()
 
-	logrus.Debug("[TRACE] collectAndProcess: Starting collection cycle")
+	slog.Debug("[TRACE] collectAndProcess: Starting collection cycle")
 
 	// Collect GPU device metrics from NVML
 	var gpuMetrics map[int]*GPUMetrics
 	if g.nvmlMon != nil {
 		gpuMetrics = g.nvmlMon.GetDeviceStats()
-		logrus.WithField("gpu_count", len(gpuMetrics)).Debug("[TRACE] NVML GetDeviceStats returned")
+		slog.Debug("[TRACE] NVML GetDeviceStats returned", "gpu_count", len(gpuMetrics))
 		// Log individual GPU metrics for debugging
 		for id, m := range gpuMetrics {
-			logrus.WithFields(logrus.Fields{
-				"device_id":    id,
-				"device_name":  m.DeviceName,
-				"temp_c":       m.Temperature,
-				"mem_used_mb":  m.MemoryUsed / (1024 * 1024),
-				"mem_total_mb": m.MemoryTotal / (1024 * 1024),
-				"gpu_util_pct": m.GPUUtilization,
-			}).Debug("[TRACE] GPU device metrics")
+			slog.Debug("[TRACE] GPU device metrics",
+				"device_id", id,
+				"device_name", m.DeviceName,
+				"temp_c", m.Temperature,
+				"mem_used_mb", m.MemoryUsed/(1024*1024),
+				"mem_total_mb", m.MemoryTotal/(1024*1024),
+				"gpu_util_pct", m.GPUUtilization)
 		}
 	} else {
 		gpuMetrics = make(map[int]*GPUMetrics)
-		logrus.Warn("[TRACE] nvmlMon is nil, using empty GPU metrics")
+		slog.Warn("[TRACE] nvmlMon is nil, using empty GPU metrics")
 	}
 
 	// Collect process metrics from NVML (authoritative for memory) and eBPF (for CUDA operations)
@@ -375,13 +380,12 @@ func (g *GPUMonitor) collectAndProcess() {
 	var nvmlProcessMetrics map[uint32]*ProcessMetrics
 	if g.nvmlMon != nil {
 		nvmlProcessMetrics = g.nvmlMon.GetProcessMetrics()
-		logrus.WithField("nvml_process_count", len(nvmlProcessMetrics)).Debug("[TRACE] NVML GetProcessMetrics returned")
+		slog.Debug("[TRACE] NVML GetProcessMetrics returned", "nvml_process_count", len(nvmlProcessMetrics))
 		for pid, m := range nvmlProcessMetrics {
-			logrus.WithFields(logrus.Fields{
-				"pid":        pid,
-				"gpu_mem_mb": m.GPUMemoryAllocated / (1024 * 1024),
-				"device_id":  m.GPUDeviceID,
-			}).Debug("[TRACE] NVML process memory")
+			slog.Debug("[TRACE] NVML process memory",
+				"pid", pid,
+				"gpu_mem_mb", m.GPUMemoryAllocated/(1024*1024),
+				"device_id", m.GPUDeviceID)
 		}
 	} else {
 		nvmlProcessMetrics = make(map[uint32]*ProcessMetrics)
@@ -391,14 +395,13 @@ func (g *GPUMonitor) collectAndProcess() {
 	var ebpfProcessMetrics map[uint32]*ProcessMetrics
 	if g.ebpfMon != nil {
 		ebpfProcessMetrics = g.ebpfMon.GetProcessStats()
-		logrus.WithField("ebpf_process_count", len(ebpfProcessMetrics)).Debug("[TRACE] eBPF GetProcessStats returned")
+		slog.Debug("[TRACE] eBPF GetProcessStats returned", "ebpf_process_count", len(ebpfProcessMetrics))
 		for pid, m := range ebpfProcessMetrics {
-			logrus.WithFields(logrus.Fields{
-				"pid":        pid,
-				"gpu_mem_mb": m.GPUMemoryAllocated / (1024 * 1024),
-				"kernel_cnt": m.KernelLaunches,
-				"device_id":  m.GPUDeviceID,
-			}).Debug("[TRACE] eBPF process metrics")
+			slog.Debug("[TRACE] eBPF process metrics",
+				"pid", pid,
+				"gpu_mem_mb", m.GPUMemoryAllocated/(1024*1024),
+				"kernel_cnt", m.KernelLaunches,
+				"device_id", m.GPUDeviceID)
 		}
 	} else {
 		ebpfProcessMetrics = make(map[uint32]*ProcessMetrics)
@@ -419,24 +422,22 @@ func (g *GPUMonitor) collectAndProcess() {
 			// Process exists in both - merge CUDA operation data from eBPF
 			existing.KernelLaunches = ebpfMetrics.KernelLaunches
 			// Keep NVML memory value (more accurate for vLLM/PyTorch)
-			logrus.WithFields(logrus.Fields{
-				"pid":          pid,
-				"nvml_mem_mb":  existing.GPUMemoryAllocated / (1024 * 1024),
-				"ebpf_mem_mb":  ebpfMetrics.GPUMemoryAllocated / (1024 * 1024),
-				"kernel_count": existing.KernelLaunches,
-			}).Debug("[TRACE] Merged NVML + eBPF process data (NVML memory used)")
+			slog.Debug("[TRACE] Merged NVML + eBPF process data (NVML memory used)",
+				"pid", pid,
+				"nvml_mem_mb", existing.GPUMemoryAllocated/(1024*1024),
+				"ebpf_mem_mb", ebpfMetrics.GPUMemoryAllocated/(1024*1024),
+				"kernel_count", existing.KernelLaunches)
 		} else {
 			// Process only in eBPF (might be very new or exiting)
 			metricsCopy := *ebpfMetrics
 			processMetrics[pid] = &metricsCopy
-			logrus.WithFields(logrus.Fields{
-				"pid":        pid,
-				"gpu_mem_mb": metricsCopy.GPUMemoryAllocated / (1024 * 1024),
-			}).Debug("[TRACE] Process only in eBPF data (NVML hasn't seen it yet)")
+			slog.Debug("[TRACE] Process only in eBPF data (NVML hasn't seen it yet)",
+				"pid", pid,
+				"gpu_mem_mb", metricsCopy.GPUMemoryAllocated/(1024*1024))
 		}
 	}
 
-	logrus.WithField("merged_process_count", len(processMetrics)).Info("[TRACE] Final merged process metrics count")
+	slog.Info("[TRACE] Final merged process metrics count", "merged_process_count", len(processMetrics))
 
 	// Collect GPU kernel metrics (Phase 2.1 METRICS-01: source is the
 	// kernel_agg BPF hash map, iterated by ebpfMonitorImpl.GetKernelMetrics).
@@ -444,18 +445,17 @@ func (g *GPUMonitor) collectAndProcess() {
 	if g.ebpfMon != nil && g.ebpfMon.IsDeviceMonitoringEnabled() {
 		metrics, err := g.ebpfMon.GetKernelMetrics()
 		if err != nil {
-			logrus.WithError(err).Warn("[GPU-DEVICE] Failed to read kernel metrics")
+			slog.Warn("[GPU-DEVICE] Failed to read kernel metrics", "error", err.Error())
 		} else {
 			kernelMetrics = metrics
-			logrus.WithField("kernel_count", len(kernelMetrics)).Debug("[GPU-DEVICE] Read kernel metrics")
+			slog.Debug("[GPU-DEVICE] Read kernel metrics", "kernel_count", len(kernelMetrics))
 			// Log individual kernel metrics
 			for _, km := range kernelMetrics {
-				logrus.WithFields(logrus.Fields{
-					"pid":          km.PID,
-					"kernel_name":  km.KernelName,
-					"call_count":   km.CallCount,
-					"exec_time_ms": km.TotalExecTimeNs / 1e6,
-				}).Debug("[GPU-DEVICE] Kernel metrics")
+				slog.Debug("[GPU-DEVICE] Kernel metrics",
+					"pid", km.PID,
+					"kernel_name", km.KernelName,
+					"call_count", km.CallCount,
+					"exec_time_ms", km.TotalExecTimeNs/1e6)
 			}
 		}
 	}
@@ -464,24 +464,23 @@ func (g *GPUMonitor) collectAndProcess() {
 	var cudaStats map[uint32]*CUDAProcessStats
 	if g.ebpfMon != nil {
 		cudaStats = g.ebpfMon.GetCUDAUprobeStats()
-		logrus.WithField("cuda_stats_count", len(cudaStats)).Debug("[TRACE] CUDA uprobe stats retrieved")
+		slog.Debug("[TRACE] CUDA uprobe stats retrieved", "cuda_stats_count", len(cudaStats))
 		// Log individual CUDA stats for debugging
 		for pid, stats := range cudaStats {
-			logrus.WithFields(logrus.Fields{
-				"pid":              pid,
-				"active_alloc_mb":  stats.ActiveAllocBytes / (1024 * 1024),
-				"total_alloc_mb":   stats.TotalAllocBytes / (1024 * 1024),
-				"alloc_count":      stats.AllocCount,
-				"free_count":       stats.FreeCount,
-				"memcpy_h2d_mb":    stats.MemcpyH2DBytes / (1024 * 1024),
-				"memcpy_d2h_mb":    stats.MemcpyD2HBytes / (1024 * 1024),
-				"sync_count":       stats.SyncCount,
-				"sync_duration_ms": stats.TotalSyncDurationNs / 1e6,
-			}).Debug("[TRACE] CUDA process stats")
+			slog.Debug("[TRACE] CUDA process stats",
+				"pid", pid,
+				"active_alloc_mb", stats.ActiveAllocBytes/(1024*1024),
+				"total_alloc_mb", stats.TotalAllocBytes/(1024*1024),
+				"alloc_count", stats.AllocCount,
+				"free_count", stats.FreeCount,
+				"memcpy_h2d_mb", stats.MemcpyH2DBytes/(1024*1024),
+				"memcpy_d2h_mb", stats.MemcpyD2HBytes/(1024*1024),
+				"sync_count", stats.SyncCount,
+				"sync_duration_ms", stats.TotalSyncDurationNs/1e6)
 		}
 	} else {
 		cudaStats = make(map[uint32]*CUDAProcessStats)
-		logrus.Warn("[TRACE] ebpfMon is nil, using empty CUDA stats")
+		slog.Warn("[TRACE] ebpfMon is nil, using empty CUDA stats")
 	}
 
 	// Update cached metrics
@@ -493,12 +492,11 @@ func (g *GPUMonitor) collectAndProcess() {
 
 	// Update Prometheus metrics
 	if g.exporter != nil {
-		logrus.WithFields(logrus.Fields{
-			"gpu_count":     len(gpuMetrics),
-			"process_count": len(processMetrics),
-			"kernel_count":  len(kernelMetrics),
-			"cuda_count":    len(cudaStats),
-		}).Debug("[TRACE] Calling exporter.UpdateMetrics")
+		slog.Debug("[TRACE] Calling exporter.UpdateMetrics",
+			"gpu_count", len(gpuMetrics),
+			"process_count", len(processMetrics),
+			"kernel_count", len(kernelMetrics),
+			"cuda_count", len(cudaStats))
 		g.exporter.UpdateMetrics(gpuMetrics, processMetrics, kernelMetrics, cudaStats)
 
 		// Update GPU device monitoring status (Phase 1 MVP)
@@ -506,22 +504,20 @@ func (g *GPUMonitor) collectAndProcess() {
 			promExporter.SetDeviceMonitoringEnabled(g.ebpfMon.IsDeviceMonitoringEnabled())
 		}
 	} else {
-		logrus.Warn("[TRACE] exporter is nil, skipping UpdateMetrics")
+		slog.Warn("[TRACE] exporter is nil, skipping UpdateMetrics")
 	}
 
 	duration := time.Since(start)
 	if duration > g.opts.MetricsInterval/2 {
-		logrus.WithFields(logrus.Fields{
-			"duration":    duration,
-			"gpu_devices": len(gpuMetrics),
-			"processes":   len(processMetrics),
-		}).Warn("Monitoring cycle took longer than expected")
+		slog.Warn("Monitoring cycle took longer than expected",
+			"duration", duration,
+			"gpu_devices", len(gpuMetrics),
+			"processes", len(processMetrics))
 	} else {
-		logrus.WithFields(logrus.Fields{
-			"duration":    duration,
-			"gpu_devices": len(gpuMetrics),
-			"processes":   len(processMetrics),
-		}).Debug("GPU monitoring cycle completed")
+		slog.Debug("GPU monitoring cycle completed",
+			"duration", duration,
+			"gpu_devices", len(gpuMetrics),
+			"processes", len(processMetrics))
 	}
 }
 

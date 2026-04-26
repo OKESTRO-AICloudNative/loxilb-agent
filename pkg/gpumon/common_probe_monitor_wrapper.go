@@ -26,12 +26,12 @@ package gpumon
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/loxilb-io/loxilb-ebpf-agent/options"
 	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/commonmon"
 	"github.com/prometheus/client_golang/prometheus"
-	"github.com/sirupsen/logrus"
 )
 
 // CommonProbeMonitorConfig holds configuration for the Tier 1 Common Probe monitor
@@ -66,13 +66,12 @@ type CommonProbeMonitor struct {
 
 // NewCommonProbeMonitor creates a new Tier 1 Common Probe monitor instance
 func NewCommonProbeMonitor(config *CommonProbeMonitorConfig, opts *options.Options) (*CommonProbeMonitor, error) {
-	logrus.Info("[common-probe] Initializing Tier 1 Common Probe monitor...")
-	logrus.WithFields(logrus.Fields{
-		"network":   config.EnableNetwork,
-		"scheduler": config.EnableScheduler,
-		"memory":    config.EnableMemory,
-		"thermal":   config.EnableThermal,
-	}).Debug("[common-probe] Enabled categories")
+	slog.Info("[common-probe] Initializing Tier 1 Common Probe monitor...")
+	slog.Debug("[common-probe] Enabled categories",
+		"network", config.EnableNetwork,
+		"scheduler", config.EnableScheduler,
+		"memory", config.EnableMemory,
+		"thermal", config.EnableThermal)
 
 	// Set defaults
 	if config.RingBufferSizeMB == 0 {
@@ -145,36 +144,36 @@ func NewCommonProbeMonitor(config *CommonProbeMonitorConfig, opts *options.Optio
 		config:  config,
 	}
 
-	logrus.Info("[common-probe] ✅ Tier 1 Common Probe monitor created")
+	slog.Info("[common-probe] ✅ Tier 1 Common Probe monitor created")
 	return wrapper, nil
 }
 
 // Start begins monitoring common probe events
 func (c *CommonProbeMonitor) Start(ctx context.Context) error {
-	logrus.Info("[common-probe] Starting Tier 1 Common Probe monitor...")
+	slog.Info("[common-probe] Starting Tier 1 Common Probe monitor...")
 
 	// Start the monitor (categories already configured in NewCommonMonitor)
 	if err := c.monitor.Start(); err != nil {
 		return fmt.Errorf("failed to start common monitor: %w", err)
 	}
 
-	logrus.Info("[common-probe] ✅ Tier 1 Common Probe monitor started")
+	slog.Info("[common-probe] ✅ Tier 1 Common Probe monitor started")
 
 	// Log enabled categories
 	if c.config.EnableNetwork {
-		logrus.Info("[common-probe] ✅ Network probes enabled")
+		slog.Info("[common-probe] ✅ Network probes enabled")
 	}
 	if c.config.EnableScheduler {
-		logrus.Info("[common-probe] ✅ Scheduler probes enabled (Phase 3)")
+		slog.Info("[common-probe] ✅ Scheduler probes enabled (Phase 3)")
 	}
 	if c.config.EnableMemory {
-		logrus.Info("[common-probe] ✅ Memory probes enabled (Phase 4)")
+		slog.Info("[common-probe] ✅ Memory probes enabled (Phase 4)")
 	}
 	if c.config.EnableThermal {
-		logrus.Info("[common-probe] ✅ Thermal probes enabled (Phase 5)")
+		slog.Info("[common-probe] ✅ Thermal probes enabled (Phase 5)")
 	}
 
-	logrus.Info("[common-probe] Monitoring: Network latency, TCP health, CPU scheduling, memory pressure")
+	slog.Info("[common-probe] Monitoring: Network latency, TCP health, CPU scheduling, memory pressure")
 
 	return nil
 }

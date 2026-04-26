@@ -26,10 +26,10 @@ package gpumon
 import (
 	"context"
 	"fmt"
+	"log/slog"
 
 	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/aimon/vllm"
 	"github.com/prometheus/client_golang/prometheus"
-	"github.com/sirupsen/logrus"
 )
 
 // VLLMMarkerMonitorConfig holds configuration for the vLLM production marker monitor
@@ -48,11 +48,10 @@ type VLLMMarkerMonitor struct {
 
 // NewVLLMMarkerMonitor creates a new vLLM production marker monitor instance
 func NewVLLMMarkerMonitor(config *VLLMMarkerMonitorConfig) (*VLLMMarkerMonitor, error) {
-	logrus.Info("[vllm-marker] Initializing vLLM production marker monitor...")
-	logrus.WithFields(logrus.Fields{
-		"bpf_object": config.BPFObjectPath,
-		"library":    config.LibraryPath,
-	}).Debug("[vllm-marker] Configuration")
+	slog.Info("[vllm-marker] Initializing vLLM production marker monitor...")
+	slog.Debug("[vllm-marker] Configuration",
+		"bpf_object", config.BPFObjectPath,
+		"library", config.LibraryPath)
 
 	// Create the underlying aimon vLLM marker monitor
 	aimonConfig := &vllm.VLLMMarkerMonitorConfig{
@@ -66,7 +65,7 @@ func NewVLLMMarkerMonitor(config *VLLMMarkerMonitorConfig) (*VLLMMarkerMonitor, 
 	// Set instance ID if provided
 	if config.InstanceID != "" {
 		aimonMonitor.SetInstanceID(config.InstanceID)
-		logrus.WithField("instance_id", config.InstanceID).Debug("[vllm-marker] Instance ID set")
+		slog.Debug("[vllm-marker] Instance ID set", "instance_id", config.InstanceID)
 	}
 
 	// Initialize immediately so metrics are available for registration
@@ -79,22 +78,22 @@ func NewVLLMMarkerMonitor(config *VLLMMarkerMonitorConfig) (*VLLMMarkerMonitor, 
 		config:  config,
 	}
 
-	logrus.Info("[vllm-marker] ✅ vLLM production marker monitor created")
+	slog.Info("[vllm-marker] ✅ vLLM production marker monitor created")
 	return wrapper, nil
 }
 
 // Start begins monitoring vLLM marker events
 func (v *VLLMMarkerMonitor) Start(ctx context.Context) error {
-	logrus.Info("[vllm-marker] Starting vLLM production marker monitor...")
+	slog.Info("[vllm-marker] Starting vLLM production marker monitor...")
 
 	// Start event processing (Initialize was already called in NewVLLMMarkerMonitor)
 	if err := v.monitor.Start(ctx); err != nil {
 		return fmt.Errorf("failed to start vLLM marker monitor: %w", err)
 	}
 
-	logrus.Info("[vllm-marker] ✅ vLLM production marker monitor started")
-	logrus.Info("[vllm-marker] Monitoring 20+ marker functions for full inference lifecycle")
-	logrus.Info("[vllm-marker] Events: request_arrive, schedule_*, prefill_*, decode_*, forward_*, sample_*, kv_cache_*")
+	slog.Info("[vllm-marker] ✅ vLLM production marker monitor started")
+	slog.Info("[vllm-marker] Monitoring 20+ marker functions for full inference lifecycle")
+	slog.Info("[vllm-marker] Events: request_arrive, schedule_*, prefill_*, decode_*, forward_*, sample_*, kv_cache_*")
 
 	return nil
 }

@@ -64,7 +64,6 @@ import (
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/link"
 	"github.com/cilium/ebpf/ringbuf"
-	"github.com/sirupsen/logrus"
 )
 
 // min returns the minimum of two integers
@@ -137,12 +136,11 @@ func findProgramByName(progs *cudaTracePrograms, name string) *ebpf.Program {
 
 		// Debug: log potential matches for sync functions
 		if isSync && strings.Contains(strings.ToLower(fieldName), "sync") {
-			logrus.WithFields(logrus.Fields{
-				"search_pattern": searchPattern,
-				"field_name":     fieldName,
-				"field_lower":    strings.ToLower(fieldName),
-				"matches":        strings.ToLower(fieldName) == searchPattern,
-			}).Debug("[CUDA-UPROBE] Checking sync program field")
+			slog.Debug("[CUDA-UPROBE] Checking sync program field",
+				"search_pattern", searchPattern,
+				"field_name", fieldName,
+				"field_lower", strings.ToLower(fieldName),
+				"matches", strings.ToLower(fieldName) == searchPattern)
 		}
 
 		// Match by comparing lowercase versions
@@ -159,10 +157,9 @@ func findProgramByName(progs *cudaTracePrograms, name string) *ebpf.Program {
 		abbreviated := strings.Replace(funcName, "Synchronize", "Sync", 1)
 		abbrevPattern := strings.ToLower("trace" + abbreviated + suffix)
 
-		logrus.WithFields(logrus.Fields{
-			"original_pattern": searchPattern,
-			"abbrev_pattern":   abbrevPattern,
-		}).Debug("[CUDA-UPROBE] Trying abbreviated sync pattern")
+		slog.Debug("[CUDA-UPROBE] Trying abbreviated sync pattern",
+			"original_pattern", searchPattern,
+			"abbrev_pattern", abbrevPattern)
 
 		for i := 0; i < progValue.NumField(); i++ {
 			field := progValue.Field(i)
@@ -170,7 +167,7 @@ func findProgramByName(progs *cudaTracePrograms, name string) *ebpf.Program {
 
 			if strings.ToLower(fieldName) == abbrevPattern {
 				if prog, ok := field.Interface().(*ebpf.Program); ok {
-					logrus.WithField("field", fieldName).Info("[CUDA-UPROBE] Found sync program with abbreviated name")
+					slog.Info("[CUDA-UPROBE] Found sync program with abbreviated name", "field", fieldName)
 					return prog
 				}
 			}
@@ -326,11 +323,10 @@ func NewCUDAUprobeMonitor(config *CUDAUprobeConfig) (*CUDAUprobeMonitor, error) 
 		return nil, fmt.Errorf("failed to resolve symlink %s: %v", cudartPath, err)
 	}
 
-	logrus.WithFields(logrus.Fields{
-		"cudart_path": cudartPath,
-		"resolved":    realPath,
-		"bpf_path":    config.BPFObjectPath,
-	}).Info("[CUDA-UPROBE] Initializing uprobe monitor")
+	slog.Info("[CUDA-UPROBE] Initializing uprobe monitor",
+		"cudart_path", cudartPath,
+		"resolved", realPath,
+		"bpf_path", config.BPFObjectPath)
 
 	slog.Info("legacy cudaLaunchKernel uprobe enabled (D-07)",
 		"note", "per-variant attach counter reports honest state if symbol is missing")
@@ -338,13 +334,12 @@ func NewCUDAUprobeMonitor(config *CUDAUprobeConfig) (*CUDAUprobeMonitor, error) 
 	// Discover ALL CUDA runtime libraries (system + PyTorch + TensorFlow + etc.)
 	allCudartPaths := discoverAllCUDARuntimeLibraries(realPath, config.AdditionalLibPaths)
 	if len(allCudartPaths) > 1 {
-		logrus.WithFields(logrus.Fields{
-			"primary":    realPath,
-			"additional": len(allCudartPaths) - 1,
-			"all_paths":  allCudartPaths,
-		}).Info("[CUDA-UPROBE] 🔍 Discovered multiple CUDA runtime libraries (will attach to all)")
+		slog.Info("[CUDA-UPROBE] 🔍 Discovered multiple CUDA runtime libraries (will attach to all)",
+			"primary", realPath,
+			"additional", len(allCudartPaths)-1,
+			"all_paths", allCudartPaths)
 	} else {
-		logrus.WithField("path", realPath).Info("[CUDA-UPROBE] Using single CUDA runtime library")
+		slog.Info("[CUDA-UPROBE] Using single CUDA runtime library", "path", realPath)
 	}
 
 	mon := &CUDAUprobeMonitor{
@@ -391,7 +386,7 @@ func (m *CUDAUprobeMonitor) Start(ctx context.Context) error {
 		return fmt.Errorf("CUDA uprobe monitor already running")
 	}
 
-	logrus.WithField("cudart", m.cudartPath).Info("[CUDA-UPROBE] Starting monitor")
+	slog.Info("[CUDA-UPROBE] Starting monitor", "cudart", m.cudartPath)
 
 	// Load eBPF collection from compiled object file
 	if err := m.loadEBPF(); err != nil {
@@ -408,7 +403,7 @@ func (m *CUDAUprobeMonitor) Start(ctx context.Context) error {
 
 	// Attach tracepoint for process exit detection
 	if err := m.attachProcessExitTracepoint(); err != nil {
-		logrus.WithError(err).Warn("[CUDA-UPROBE] Failed to attach process exit tracepoint, cleanup will be manual")
+		slog.Warn("[CUDA-UPROBE] Failed to attach process exit tracepoint, cleanup will be manual", "error", err.Error())
 		// Non-fatal - we can still continue with uprobes
 	}
 
@@ -429,7 +424,7 @@ func (m *CUDAUprobeMonitor) Start(ctx context.Context) error {
 	m.wg.Add(1)
 	go m.eventProcessingLoop(ctx)
 
-	logrus.WithField("functions", len(m.links)).Info("[CUDA-UPROBE] Monitor started successfully")
+	slog.Info("[CUDA-UPROBE] Monitor started successfully", "functions", len(m.links))
 	return nil
 }
 
@@ -459,11 +454,10 @@ func (m *CUDAUprobeMonitor) loadEBPF() error {
 			programNames = append(programNames, field.Name)
 		}
 	}
-	logrus.WithFields(logrus.Fields{
-		"programs":       len(spec.Programs),
-		"program_names":  programNames[:min(10, len(programNames))], // First 10 for brevity
-		"total_programs": len(programNames),
-	}).Debug("[CUDA-UPROBE] eBPF collection loaded")
+	slog.Debug("[CUDA-UPROBE] eBPF collection loaded",
+		"programs", len(spec.Programs),
+		"program_names", programNames[:min(10, len(programNames))], // First 10 for brevity
+		"total_programs", len(programNames))
 	return nil
 }
 
@@ -475,10 +469,9 @@ func (m *CUDAUprobeMonitor) attachUprobes() error {
 		targetPaths = []string{m.cudartPath}
 	}
 
-	logrus.WithFields(logrus.Fields{
-		"libraries": len(targetPaths),
-		"paths":     targetPaths,
-	}).Info("[CUDA-UPROBE] Attaching uprobes to CUDA runtime libraries")
+	slog.Info("[CUDA-UPROBE] Attaching uprobes to CUDA runtime libraries",
+		"libraries", len(targetPaths),
+		"paths", targetPaths)
 
 	totalAttached := 0
 	libraryStats := make(map[string]int) // library -> successful attach count
@@ -487,7 +480,8 @@ func (m *CUDAUprobeMonitor) attachUprobes() error {
 		// Open executable for uprobe attachment
 		ex, err := link.OpenExecutable(cudartPath)
 		if err != nil {
-			logrus.WithError(err).WithField("library", cudartPath).Warn("[CUDA-UPROBE] Failed to open executable, skipping")
+			slog.Warn("[CUDA-UPROBE] Failed to open executable, skipping",
+				"library", cudartPath, "error", err.Error())
 			continue
 		}
 
@@ -495,7 +489,7 @@ func (m *CUDAUprobeMonitor) attachUprobes() error {
 		failedFunctions := []string{}
 		syncFailed := false
 
-		logrus.WithField("cudart_path", cudartPath).Debug("[CUDA-UPROBE] Starting uprobe attachment")
+		slog.Debug("[CUDA-UPROBE] Starting uprobe attachment", "cudart_path", cudartPath)
 
 		for _, fn := range cudaFunctions {
 			functionFailed := false
@@ -505,11 +499,10 @@ func (m *CUDAUprobeMonitor) attachUprobes() error {
 			if prog := findProgramByName(&m.objs.cudaTracePrograms, entryProgName); prog != nil {
 				l, err := ex.Uprobe(fn.name, prog, nil)
 				if err != nil {
-					logrus.WithFields(logrus.Fields{
-						"function": fn.name,
-						"library":  cudartPath,
-						"error":    err,
-					}).Debug("[CUDA-UPROBE] Failed to attach entry uprobe (function may not exist in this library)")
+					slog.Debug("[CUDA-UPROBE] Failed to attach entry uprobe (function may not exist in this library)",
+						"function", fn.name,
+						"library", cudartPath,
+						"error", err.Error())
 					functionFailed = true
 
 					// Track if sync functions failed
@@ -528,12 +521,11 @@ func (m *CUDAUprobeMonitor) attachUprobes() error {
 				case strings.Contains(fn.name, "Synchronize"):
 					m.attached.syncVariants.Add(1)
 				}
-				logrus.WithFields(logrus.Fields{
-					"function": fn.name,
-					"library":  cudartPath,
-				}).Debug("[CUDA-UPROBE] ✅ Attached entry uprobe")
+				slog.Debug("[CUDA-UPROBE] ✅ Attached entry uprobe",
+					"function", fn.name,
+					"library", cudartPath)
 			} else {
-				logrus.WithField("program", entryProgName).Debug("[CUDA-UPROBE] Entry program not found in eBPF object")
+				slog.Debug("[CUDA-UPROBE] Entry program not found in eBPF object", "program", entryProgName)
 			}
 
 			// Attach return probe if needed
@@ -542,11 +534,10 @@ func (m *CUDAUprobeMonitor) attachUprobes() error {
 				if prog := findProgramByName(&m.objs.cudaTracePrograms, retProgName); prog != nil {
 					l, err := ex.Uretprobe(fn.name, prog, nil)
 					if err != nil {
-						logrus.WithFields(logrus.Fields{
-							"function": fn.name,
-							"library":  cudartPath,
-							"error":    err,
-						}).Debug("[CUDA-UPROBE] Failed to attach return uprobe")
+						slog.Debug("[CUDA-UPROBE] Failed to attach return uprobe",
+							"function", fn.name,
+							"library", cudartPath,
+							"error", err.Error())
 						continue
 					}
 					m.links = append(m.links, l)
@@ -558,10 +549,9 @@ func (m *CUDAUprobeMonitor) attachUprobes() error {
 					case strings.Contains(fn.name, "Synchronize"):
 						m.attached.syncVariants.Add(1)
 					}
-					logrus.WithFields(logrus.Fields{
-						"function": fn.name,
-						"library":  cudartPath,
-					}).Debug("[CUDA-UPROBE] ✅ Attached return uprobe")
+					slog.Debug("[CUDA-UPROBE] ✅ Attached return uprobe",
+						"function", fn.name,
+						"library", cudartPath)
 				}
 			}
 		}
@@ -569,20 +559,18 @@ func (m *CUDAUprobeMonitor) attachUprobes() error {
 		if attachedForLib > 0 {
 			libraryStats[cudartPath] = attachedForLib
 			totalAttached += attachedForLib
-			logrus.WithFields(logrus.Fields{
-				"library":  cudartPath,
-				"attached": attachedForLib,
-				"failed":   len(failedFunctions),
-			}).Info("[CUDA-UPROBE] ✅ Uprobes attached to library")
+			slog.Info("[CUDA-UPROBE] ✅ Uprobes attached to library",
+				"library", cudartPath,
+				"attached", attachedForLib,
+				"failed", len(failedFunctions))
 		} else {
-			logrus.WithField("library", cudartPath).Warn("[CUDA-UPROBE] No uprobes attached to library")
+			slog.Warn("[CUDA-UPROBE] No uprobes attached to library", "library", cudartPath)
 		}
 
 		if syncFailed {
-			logrus.WithFields(logrus.Fields{
-				"library":          cudartPath,
-				"failed_functions": failedFunctions,
-			}).Warn("[CUDA-UPROBE] ⚠️  Some sync uprobes failed")
+			slog.Warn("[CUDA-UPROBE] ⚠️  Some sync uprobes failed",
+				"library", cudartPath,
+				"failed_functions", failedFunctions)
 		}
 	}
 
@@ -590,11 +578,10 @@ func (m *CUDAUprobeMonitor) attachUprobes() error {
 		return fmt.Errorf("no uprobes attached to any library - check BPF program names and library paths")
 	}
 
-	logrus.WithFields(logrus.Fields{
-		"total_probes": totalAttached,
-		"libraries":    len(libraryStats),
-		"stats":        libraryStats,
-	}).Info("[CUDA-UPROBE] 🎯 Successfully attached uprobes to multiple CUDA libraries")
+	slog.Info("[CUDA-UPROBE] 🎯 Successfully attached uprobes to multiple CUDA libraries",
+		"total_probes", totalAttached,
+		"libraries", len(libraryStats),
+		"stats", libraryStats)
 
 	return nil
 }
@@ -614,7 +601,7 @@ func (m *CUDAUprobeMonitor) attachProcessExitTracepoint() error {
 	}
 
 	m.links = append(m.links, l)
-	logrus.Info("[CUDA-UPROBE] ✅ Attached sched_process_exit tracepoint for automatic cleanup")
+	slog.Info("[CUDA-UPROBE] ✅ Attached sched_process_exit tracepoint for automatic cleanup")
 	return nil
 }
 
@@ -632,7 +619,7 @@ func (m *CUDAUprobeMonitor) createRingBufferReader() error {
 	}
 
 	m.ringReader = reader
-	logrus.Debug("[CUDA-UPROBE] Ring buffer reader created")
+	slog.Debug("[CUDA-UPROBE] Ring buffer reader created")
 	return nil
 }
 
@@ -640,51 +627,54 @@ func (m *CUDAUprobeMonitor) createRingBufferReader() error {
 func (m *CUDAUprobeMonitor) ringBufferPollLoop(ctx context.Context) {
 	defer m.wg.Done()
 
-	logrus.Info("[CUDA-UPROBE] Ring buffer poll loop started")
+	slog.Info("[CUDA-UPROBE] Ring buffer poll loop started")
 
 	for {
 		select {
 		case <-ctx.Done():
-			logrus.Info("[CUDA-UPROBE] Context cancelled, stopping ring buffer poll")
+			slog.Info("[CUDA-UPROBE] Context cancelled, stopping ring buffer poll")
 			return
 		case <-m.stopCh:
-			logrus.Info("[CUDA-UPROBE] Stop signal received, stopping ring buffer poll")
+			slog.Info("[CUDA-UPROBE] Stop signal received, stopping ring buffer poll")
 			return
 		default:
 			// Read from ring buffer with timeout
 			record, err := m.ringReader.Read()
 			if err != nil {
 				if errors.Is(err, ringbuf.ErrClosed) {
-					logrus.Info("[CUDA-UPROBE] Ring buffer closed")
+					slog.Info("[CUDA-UPROBE] Ring buffer closed")
 					return
 				}
 				// Transient error, continue
 				continue
 			}
 
-			logrus.WithField("size", len(record.RawSample)).Trace("[CUDA-UPROBE] Received ring buffer event")
+			// slog has no Trace level; downgrade to Debug per Phase 2 D-04.
+			slog.Debug("[CUDA-UPROBE] Received ring buffer event", "size", len(record.RawSample))
 
 			// Parse the event
 			event, err := parseEventFromBytes(record.RawSample)
 			if err != nil {
-				logrus.WithError(err).Warn("[CUDA-UPROBE] Failed to parse event")
+				slog.Warn("[CUDA-UPROBE] Failed to parse event", "error", err.Error())
 				continue
 			}
 
-			// Log raw event type for debugging sync issues
-			logFields := logrus.Fields{
-				"type":     event.Header.EventType,
-				"type_int": uint32(event.Header.EventType),
-				"pid":      event.Header.PID,
-				"tid":      event.Header.TID,
-			}
-
-			// Highlight sync events
+			// Log raw event type for debugging sync issues. Highlight sync
+			// events with an extra is_sync attr at Warn level; non-sync events
+			// log at Debug.
 			if uint32(event.Header.EventType) >= 30 && uint32(event.Header.EventType) <= 32 {
-				logFields["is_sync"] = true
-				logrus.WithFields(logFields).Warn("[CUDA-UPROBE] 🔔 Sync event from ring buffer")
+				slog.Warn("[CUDA-UPROBE] 🔔 Sync event from ring buffer",
+					"type", event.Header.EventType,
+					"type_int", uint32(event.Header.EventType),
+					"pid", event.Header.PID,
+					"tid", event.Header.TID,
+					"is_sync", true)
 			} else {
-				logrus.WithFields(logFields).Debug("[CUDA-UPROBE] Parsed CUDA event")
+				slog.Debug("[CUDA-UPROBE] Parsed CUDA event",
+					"type", event.Header.EventType,
+					"type_int", uint32(event.Header.EventType),
+					"pid", event.Header.PID,
+					"tid", event.Header.TID)
 			}
 
 			// Send to processing channel
@@ -693,7 +683,7 @@ func (m *CUDAUprobeMonitor) ringBufferPollLoop(ctx context.Context) {
 				// Event queued successfully
 			default:
 				// Channel full, drop event
-				logrus.Warn("[CUDA-UPROBE] Event channel full, dropping event")
+				slog.Warn("[CUDA-UPROBE] Event channel full, dropping event")
 			}
 		}
 	}
@@ -703,15 +693,15 @@ func (m *CUDAUprobeMonitor) ringBufferPollLoop(ctx context.Context) {
 func (m *CUDAUprobeMonitor) eventProcessingLoop(ctx context.Context) {
 	defer m.wg.Done()
 
-	logrus.Info("[CUDA-UPROBE] Event processing loop started")
+	slog.Info("[CUDA-UPROBE] Event processing loop started")
 
 	for {
 		select {
 		case <-ctx.Done():
-			logrus.Info("[CUDA-UPROBE] Context cancelled, stopping event processing")
+			slog.Info("[CUDA-UPROBE] Context cancelled, stopping event processing")
 			return
 		case <-m.stopCh:
-			logrus.Info("[CUDA-UPROBE] Stop signal received, stopping event processing")
+			slog.Info("[CUDA-UPROBE] Stop signal received, stopping event processing")
 			return
 		case event, ok := <-m.events:
 			if !ok {
@@ -726,24 +716,27 @@ func (m *CUDAUprobeMonitor) eventProcessingLoop(ctx context.Context) {
 func (m *CUDAUprobeMonitor) processEvent(event *CUDATraceEvent) {
 	atomic.AddUint64(&m.eventCount, 1)
 
-	// Log ALL events at debug level for debugging
-	logFields := logrus.Fields{
-		"event_type":     event.Header.EventType,
-		"event_type_int": uint32(event.Header.EventType),
-		"pid":            event.Header.PID,
-		"tid":            event.Header.TID,
-		"total":          atomic.LoadUint64(&m.eventCount),
-	}
-
-	// Add extra info for sync events
+	// Log ALL events at debug level for debugging. Sync events get extra
+	// attrs (duration_ns, stream) and emit at Warn level; everything else at
+	// Debug.
 	if event.Header.EventType == CUDAEventDeviceSync ||
 		event.Header.EventType == CUDAEventStreamSync ||
 		event.Header.EventType == CUDAEventEventSync {
-		logFields["duration_ns"] = event.Sync.DurationNs
-		logFields["stream"] = event.Sync.Stream
-		logrus.WithFields(logFields).Warn("[CUDA-UPROBE] ⚠️  SYNC EVENT DETECTED")
+		slog.Warn("[CUDA-UPROBE] ⚠️  SYNC EVENT DETECTED",
+			"event_type", event.Header.EventType,
+			"event_type_int", uint32(event.Header.EventType),
+			"pid", event.Header.PID,
+			"tid", event.Header.TID,
+			"total", atomic.LoadUint64(&m.eventCount),
+			"duration_ns", event.Sync.DurationNs,
+			"stream", event.Sync.Stream)
 	} else {
-		logrus.WithFields(logFields).Debug("[CUDA-UPROBE] Processing event")
+		slog.Debug("[CUDA-UPROBE] Processing event",
+			"event_type", event.Header.EventType,
+			"event_type_int", uint32(event.Header.EventType),
+			"pid", event.Header.PID,
+			"tid", event.Header.TID,
+			"total", atomic.LoadUint64(&m.eventCount))
 	}
 
 	m.mu.Lock()
@@ -764,13 +757,12 @@ func (m *CUDAUprobeMonitor) processEvent(event *CUDATraceEvent) {
 	switch event.Header.EventType {
 	case CUDAEventProcessExit:
 		// Process terminated - clean up all its data
-		logrus.WithFields(logrus.Fields{
-			"pid":                event.Header.PID,
-			"device_id":          event.Header.DeviceID,
-			"active_alloc_bytes": stats.ActiveAllocBytes,
-			"alloc_count":        stats.AllocCount,
-			"free_count":         stats.FreeCount,
-		}).Info("[CUDA-UPROBE] 🧹 Process exit detected via eBPF, cleaning up metrics")
+		slog.Info("[CUDA-UPROBE] 🧹 Process exit detected via eBPF, cleaning up metrics",
+			"pid", event.Header.PID,
+			"device_id", event.Header.DeviceID,
+			"active_alloc_bytes", stats.ActiveAllocBytes,
+			"alloc_count", stats.AllocCount,
+			"free_count", stats.FreeCount)
 
 		// Remove process stats
 		delete(m.processStats, event.Header.PID)
@@ -787,10 +779,9 @@ func (m *CUDAUprobeMonitor) processEvent(event *CUDATraceEvent) {
 		}
 
 		if len(orphanedAllocs) > 0 {
-			logrus.WithFields(logrus.Fields{
-				"pid":            event.Header.PID,
-				"cleaned_allocs": len(orphanedAllocs),
-			}).Info("[CUDA-UPROBE] Cleaned up orphaned allocations")
+			slog.Info("[CUDA-UPROBE] Cleaned up orphaned allocations",
+				"pid", event.Header.PID,
+				"cleaned_allocs", len(orphanedAllocs))
 		}
 
 		// Phase 2.1 §Pitfall 5: PID reuse hygiene. Drop symbolizer cache +
@@ -926,7 +917,7 @@ func (m *CUDAUprobeMonitor) Stop() {
 		return
 	}
 
-	logrus.Info("[CUDA-UPROBE] Stopping monitor")
+	slog.Info("[CUDA-UPROBE] Stopping monitor")
 	close(m.stopCh)
 	m.wg.Wait()
 	m.cleanup()
@@ -955,7 +946,7 @@ func (m *CUDAUprobeMonitor) cleanup() {
 	}
 
 	m.initialized = false
-	logrus.Info("[CUDA-UPROBE] Cleanup complete")
+	slog.Info("[CUDA-UPROBE] Cleanup complete")
 }
 
 // Close releases all resources
@@ -981,7 +972,7 @@ func findCUDARuntimeLibrary() (string, error) {
 
 	for _, path := range standardPaths {
 		if _, err := os.Stat(path); err == nil {
-			logrus.WithField("path", path).Info("[CUDA-UPROBE] Found CUDA runtime at standard path")
+			slog.Info("[CUDA-UPROBE] Found CUDA runtime at standard path", "path", path)
 			return path, nil
 		}
 	}
@@ -989,7 +980,7 @@ func findCUDARuntimeLibrary() (string, error) {
 	// Scan running CUDA processes (Critical Lesson #4)
 	cudartPath, err := scanProcMapsForCUDART()
 	if err == nil && cudartPath != "" {
-		logrus.WithField("path", cudartPath).Debug("[CUDA-UPROBE] Found CUDA runtime from running process")
+		slog.Debug("[CUDA-UPROBE] Found CUDA runtime from running process", "path", cudartPath)
 		return cudartPath, nil
 	}
 
@@ -1135,11 +1126,10 @@ func discoverAllCUDARuntimeLibraries(primaryPath string, additionalPaths []strin
 	pathSet := make(map[string]bool)
 	pathSet[primaryPath] = true // Always include the primary path
 
-	logrus.WithFields(logrus.Fields{
-		"primary_path":     primaryPath,
-		"additional_count": len(additionalPaths),
-		"additional_paths": additionalPaths,
-	}).Debug("[CUDA-UPROBE] Starting CUDA library discovery")
+	slog.Debug("[CUDA-UPROBE] Starting CUDA library discovery",
+		"primary_path", primaryPath,
+		"additional_count", len(additionalPaths),
+		"additional_paths", additionalPaths)
 
 	// Add explicitly configured additional paths
 	for _, path := range additionalPaths {
@@ -1147,12 +1137,13 @@ func discoverAllCUDARuntimeLibraries(primaryPath string, additionalPaths []strin
 			continue
 		}
 
-		logrus.WithField("path", path).Debug("[CUDA-UPROBE] Processing configured path")
+		slog.Debug("[CUDA-UPROBE] Processing configured path", "path", path)
 
 		// Resolve symlinks for configured paths
 		realPath, err := filepath.EvalSymlinks(path)
 		if err != nil {
-			logrus.WithError(err).WithField("path", path).Warn("[CUDA-UPROBE] Failed to resolve configured path")
+			slog.Warn("[CUDA-UPROBE] Failed to resolve configured path",
+				"path", path, "error", err.Error())
 			realPath = path // Use original if resolution fails
 		}
 
@@ -1160,27 +1151,27 @@ func discoverAllCUDARuntimeLibraries(primaryPath string, additionalPaths []strin
 		if _, err := os.Stat(realPath); err == nil {
 			if _, exists := pathSet[realPath]; !exists {
 				pathSet[realPath] = true
-				logrus.WithFields(logrus.Fields{
-					"path":   realPath,
-					"source": "User Configured",
-				}).Info("[CUDA-UPROBE] 🔍 Added configured CUDA runtime library")
+				slog.Info("[CUDA-UPROBE] 🔍 Added configured CUDA runtime library",
+					"path", realPath,
+					"source", "User Configured")
 			}
 		} else {
-			logrus.WithError(err).WithField("path", realPath).Warn("[CUDA-UPROBE] Configured path not found")
+			slog.Warn("[CUDA-UPROBE] Configured path not found",
+				"path", realPath, "error", err.Error())
 		}
 	}
 
 	// Scan all running processes for loaded CUDA libraries
 	procDir, err := os.Open("/proc")
 	if err != nil {
-		logrus.WithError(err).Warn("[CUDA-UPROBE] Failed to open /proc for multi-library discovery")
+		slog.Warn("[CUDA-UPROBE] Failed to open /proc for multi-library discovery", "error", err.Error())
 		return []string{primaryPath}
 	}
 	defer procDir.Close()
 
 	entries, err := procDir.Readdirnames(-1)
 	if err != nil {
-		logrus.WithError(err).Warn("[CUDA-UPROBE] Failed to read /proc entries")
+		slog.Warn("[CUDA-UPROBE] Failed to read /proc entries", "error", err.Error())
 		return []string{primaryPath}
 	}
 
@@ -1239,11 +1230,10 @@ func discoverAllCUDARuntimeLibraries(primaryPath string, additionalPaths []strin
 					source = "Unknown"
 				}
 
-				logrus.WithFields(logrus.Fields{
-					"path":   realPath,
-					"source": source,
-					"pid":    entry,
-				}).Info("[CUDA-UPROBE] 🔍 Discovered CUDA runtime library")
+				slog.Info("[CUDA-UPROBE] 🔍 Discovered CUDA runtime library",
+					"path", realPath,
+					"source", source,
+					"pid", entry)
 			}
 		}
 		file.Close()
