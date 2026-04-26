@@ -37,6 +37,13 @@ import (
 // registry to avoid touching prometheus.DefaultRegisterer.
 var apiDecodeErrors *prometheus.CounterVec
 
+// packagePrometheusExporter is the singleton exporter instance used by
+// gpuebpf_linux.go's drainPendingLaunches to report TTL drops via
+// RecordError("cuda_exec_time"). Set once by NewPrometheusExporterReal;
+// readers tolerate nil (drain is silent during agent bootstrap before the
+// exporter is constructed). Mirrors the apiDecodeErrors singleton pattern.
+var packagePrometheusExporter *prometheusExporterImpl
+
 // PrometheusConfig holds configuration for Prometheus exporter
 type PrometheusConfig struct {
 	ListenAddr string
@@ -155,6 +162,10 @@ func NewPrometheusExporterReal(config *PrometheusConfig) (PrometheusExporter, er
 	}
 
 	e.initMetrics()
+
+	// Phase 2.1 (D-04): pin singleton handle so gpuebpf_linux.go
+	// drainPendingLaunches can record TTL drops without dependency injection.
+	packagePrometheusExporter = e
 
 	return e, nil
 }

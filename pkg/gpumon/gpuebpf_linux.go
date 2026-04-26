@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/loxilb-io/loxilb-ebpf-agent/options"
+	"golang.org/x/sys/unix"
 )
 
 // ebpfMonitorImpl implements EBPFMonitor using kernel uprobes (CUDA Runtime API).
@@ -240,14 +241,160 @@ func (e *ebpfMonitorImpl) IsDeviceMonitoringEnabled() bool {
 	return false
 }
 
-// GetKernelMetrics returns GPU kernel-execution metrics.
+// GetKernelMetrics iterates the kernel_agg BPF map and produces a
+// []GPUKernelMetric suitable for the Prometheus updater.
 //
-// The data source for these metrics was
-// removed in Phase 1 (DEAD-01). Phase 2.1 (METRICS-01) will repopulate from a
-// replacement source. Until then this returns an empty slice; callers should
-// treat the result as "no data available" rather than an error.
+// Flow (RESEARCH.md §Pattern 2 + §Code Examples 619-665):
+//  1. TTL-drain pending_launches (two-phase; Pitfall 1 mitigation).
+//  2. Iterate kernel_agg keyed (pid, func_ptr) -> {launch_count, total_exec_time_ns, last_exit_time_ns}.
+//  3. For each entry:
+//     a. Try symbolizer.Resolve(pid, funcPtr); on miss use placeholder
+//     "kernel_0x<hex>" and enqueue async Populate (fire-and-forget
+//     goroutine — RESEARCH.md §Pattern 3).
+//     b. Classify via topK.ShouldEmit; K+1-th unique name becomes "other".
+//     c. Build GPUKernelMetric including METRICS-01c LastExitTimeNs.
+//
+// Returns (nil, nil) if the uprobe monitor is not running — callers treat
+// empty result as "no data available" per the existing monitor.go guard.
 func (e *ebpfMonitorImpl) GetKernelMetrics() ([]GPUKernelMetric, error) {
-	return nil, nil
+	mon := e.cudaUprobeMonitor
+	if mon == nil || mon.objs == nil {
+		return nil, nil
+	}
+	aggMap := mon.objs.cudaTraceMaps.KernelAgg
+	if aggMap == nil {
+		return nil, nil
+	}
+
+	// Phase A: TTL drain of pending_launches — Pitfall 1 two-phase pattern.
+	e.drainPendingLaunches()
+
+	// Phase B: iterate kernel_agg.
+	var (
+		key cudaTraceKernelAggKey
+		val cudaTraceKernelAggVal
+	)
+	iter := aggMap.Iterate()
+	out := make([]GPUKernelMetric, 0, 64)
+	now := time.Now()
+	for iter.Next(&key, &val) {
+		var name string
+		if mon.symbolizer != nil {
+			n, hit := mon.symbolizer.Resolve(key.Pid, key.FuncPtr)
+			if hit {
+				name = n
+			} else {
+				name = placeholderName(key.FuncPtr)
+				// Fire-and-forget async populate; next scrape sees the real name.
+				go mon.symbolizer.Populate(key.Pid, key.FuncPtr)
+			}
+		} else {
+			name = placeholderName(key.FuncPtr)
+		}
+		labeled := name
+		if mon.topK != nil {
+			labeled = mon.topK.ShouldEmit(key.Pid, name, now)
+		}
+		out = append(out, GPUKernelMetric{
+			PID:             key.Pid,
+			KernelName:      labeled,
+			TotalExecTimeNs: val.TotalExecTimeNs,
+			CallCount:       val.LaunchCount,
+			LastExitTimeNs:  val.LastExitTimeNs,
+			LastUpdated:     now,
+		})
+	}
+	if err := iter.Err(); err != nil {
+		return nil, fmt.Errorf("kernel_agg iterate: %w", err)
+	}
+	return out, nil
+}
+
+// drainPendingLaunches iterates pending_launches and deletes entries whose
+// ts_start is older than mon.pendingTTL. Uses the two-phase pattern from
+// RESEARCH.md §Pattern 2 — modifying the map during Next() returns
+// ErrIterationAborted (cilium/ebpf Pitfall 1).
+//
+// Each dropped entry increments agentCollectionErrors{collector="cuda_exec_time"}
+// via the package-level exporter accessor (honest failure mode per D-04:
+// unpaired launches visible as a counter, never fabricated as histogram
+// samples).
+func (e *ebpfMonitorImpl) drainPendingLaunches() {
+	mon := e.cudaUprobeMonitor
+	if mon == nil || mon.objs == nil {
+		return
+	}
+	pendingMap := mon.objs.cudaTraceMaps.PendingLaunches
+	if pendingMap == nil {
+		return
+	}
+
+	// bpf_ktime_get_ns is CLOCK_MONOTONIC-since-boot. Using time.Now().UnixNano()
+	// would yield wall-clock which diverges from BPF's monotonic clock and
+	// produces incorrect TTL comparisons. Use monotonicNowNs to align epochs.
+	nowNs := monotonicNowNs()
+	ttlNs := uint64(mon.pendingTTL.Nanoseconds())
+
+	var (
+		k        cudaTracePendingLaunchKey
+		v        cudaTracePendingLaunchVal
+		toDelete []cudaTracePendingLaunchKey
+	)
+	iter := pendingMap.Iterate()
+	for iter.Next(&k, &v) {
+		if v.TsStart == 0 {
+			continue
+		}
+		if nowNs > v.TsStart && (nowNs-v.TsStart) > ttlNs {
+			toDelete = append(toDelete, k)
+		}
+	}
+	if err := iter.Err(); err != nil {
+		slog.Warn("pending_launches iterate failed", "err", err)
+		return
+	}
+	if len(toDelete) == 0 {
+		return
+	}
+	var dropped int
+	for i := range toDelete {
+		if err := pendingMap.Delete(&toDelete[i]); err != nil {
+			slog.Debug("pending_launches delete failed", "err", err)
+			continue
+		}
+		dropped++
+	}
+	if dropped > 0 {
+		slog.Debug("pending_launches drained",
+			"dropped", dropped,
+			"ttl_s", mon.pendingTTL.Seconds())
+		if exp := getPackageExporter(); exp != nil {
+			for i := 0; i < dropped; i++ {
+				exp.RecordError("cuda_exec_time")
+			}
+		}
+	}
+}
+
+// monotonicNowNs returns CLOCK_MONOTONIC in nanoseconds, matching the
+// bpf_ktime_get_ns BPF helper used in cuda_runtime_trace.bpf.c for ts_start.
+// Using time.Now().UnixNano() would yield wall-clock which diverges from
+// BPF's monotonic clock and produces incorrect TTL comparisons.
+func monotonicNowNs() uint64 {
+	var ts unix.Timespec
+	if err := unix.ClockGettime(unix.CLOCK_MONOTONIC, &ts); err != nil {
+		// On error fall back to wall clock — imperfect but drains eventually.
+		return uint64(time.Now().UnixNano())
+	}
+	return uint64(ts.Sec)*1_000_000_000 + uint64(ts.Nsec)
+}
+
+// getPackageExporter returns the Prometheus exporter singleton (set by
+// NewPrometheusExporterReal) for the TTL-drop RecordError path. Returns nil
+// if the exporter hasn't been wired yet (agent starting up) — caller skips
+// RecordError silently in that case.
+func getPackageExporter() *prometheusExporterImpl {
+	return packagePrometheusExporter
 }
 
 // healthCheckRoutine performs periodic health checks
@@ -368,6 +515,10 @@ func (e *ebpfMonitorImpl) initCUDAUprobeMonitor(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("failed to create CUDA uprobe monitor: %v", err)
 	}
+
+	// Phase 2.1 (METRICS-01): wire symbolizer + top-K LRU + pending-launch TTL
+	// before Start so the first ringbuf events have somewhere to be classified.
+	monitor.ConfigureKernelMetrics(e.config.KernelNameTopK, e.config.PendingTTL)
 
 	// Start the monitor
 	if err := monitor.Start(ctx); err != nil {

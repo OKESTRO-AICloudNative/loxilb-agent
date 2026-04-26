@@ -211,6 +211,13 @@ type CUDAUprobeMonitor struct {
 
 	// Status
 	initialized bool
+
+	// Phase 2.1 (METRICS-01): symbolizer + top-K LRU for kernel-name resolution
+	// and cardinality control. Per-PID state invalidated via Forget/ForgetPID
+	// in the CUDAEventProcessExit handler (§Pitfall 5 mitigation).
+	symbolizer *kernelSymbolizer
+	topK       *kernelTopK
+	pendingTTL time.Duration
 }
 
 // CUDAUprobeConfig configuration for uprobe monitor
@@ -345,6 +352,25 @@ func NewCUDAUprobeMonitor(config *CUDAUprobeConfig) (*CUDAUprobeMonitor, error) 
 	mon.allCudartPaths = allCudartPaths
 
 	return mon, nil
+}
+
+// ConfigureKernelMetrics wires the Phase 2.1 symbolizer + top-K LRU into the
+// monitor. Called once by ebpfMonitorImpl after the monitor is constructed.
+// Idempotent: subsequent calls overwrite the state.
+//
+// Defaults (per D-12 / D-04): topK=128, pendingTTL=30s. Non-positive values
+// fall back to those defaults. The symbolizer per-PID bound is set to topK*4
+// per RESEARCH.md §Pitfall 7 sizing guidance.
+func (m *CUDAUprobeMonitor) ConfigureKernelMetrics(topK int, pendingTTL time.Duration) {
+	if topK <= 0 {
+		topK = 128
+	}
+	if pendingTTL <= 0 {
+		pendingTTL = 30 * time.Second
+	}
+	m.symbolizer = newKernelSymbolizer(topK * 4)
+	m.topK = newKernelTopK(topK)
+	m.pendingTTL = pendingTTL
 }
 
 // Start begins monitoring CUDA operations
@@ -739,6 +765,16 @@ func (m *CUDAUprobeMonitor) processEvent(event *CUDATraceEvent) {
 				"pid":            event.Header.PID,
 				"cleaned_allocs": len(orphanedAllocs),
 			}).Info("[CUDA-UPROBE] Cleaned up orphaned allocations")
+		}
+
+		// Phase 2.1 §Pitfall 5: PID reuse hygiene. Drop symbolizer cache +
+		// top-K LRU state so a later process re-using the PID starts with a
+		// clean namespace.
+		if m.symbolizer != nil {
+			m.symbolizer.Forget(event.Header.PID)
+		}
+		if m.topK != nil {
+			m.topK.ForgetPID(event.Header.PID)
 		}
 
 		// Early return - don't process further
