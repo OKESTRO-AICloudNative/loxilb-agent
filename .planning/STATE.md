@@ -3,15 +3,15 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-stopped_at: Completed 02.1-05-PLAN.md (docs alignment — Phase 2.1 closed)
-last_updated: "2026-04-26T00:30:56.303Z"
+stopped_at: Completed 03-01-PLAN.md
+last_updated: "2026-04-26T10:13:25.907Z"
 last_activity: 2026-04-26
 progress:
   total_phases: 13
   completed_phases: 3
-  total_plans: 22
-  completed_plans: 15
-  percent: 68
+  total_plans: 30
+  completed_plans: 16
+  percent: 53
 ---
 
 # Project State
@@ -21,16 +21,16 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-29)
 
 **Core value:** Reliably collect GPU metrics, correlate with inference stages, and expose actionable health data to loxilb -- with clean architecture extensible to NPU/IPU hardware.
-**Current focus:** Phase 02.1 — kernel-metrics-recovery-inserted
+**Current focus:** Phase 3 — Dependency Modernization
 
 ## Current Position
 
-Phase: 02.1 (kernel-metrics-recovery-inserted) — EXECUTING
-Plan: 5 of 5
+Phase: 3 (Dependency Modernization) — EXECUTING
+Plan: 2 of 8
 Status: Ready to execute
 Last activity: 2026-04-26
 
-Progress: [███████░░░] 68%
+Progress: [█████░░░░░] 53%
 
 ## Performance Metrics
 
@@ -66,6 +66,7 @@ Progress: [███████░░░] 68%
 | Phase 02.1 P03 | 6min | 4 tasks | 4 files |
 | Phase 02.1 P04 | 70min | 4 tasks tasks | 5 files files |
 | Phase 02.1 P02.1-05 | 3m | 2 tasks | 2 files |
+| Phase 03 P01 | 3min | 3 tasks tasks | 3 files files |
 
 ## Accumulated Context
 
@@ -109,6 +110,9 @@ Recent decisions affecting current work:
 - [02.1-04] packagePrometheusExporter introduced as new package-level singleton (mirrors apiDecodeErrors pattern) so drainPendingLaunches can RecordError("cuda_exec_time") on TTL drops without DI plumbing through ebpfMonitorImpl; legacy cudaLaunchKernel uprobe re-enabled unconditionally per D-07 (per-variant counters made the env-var gate moot); Rule-1 cleanup of stale data-source-pending sentinel in monitor.go committed separately as f253a38
 - [02.1-05] Phase 2.1 D-16 docs alignment landed in single atomic commit (0e01095) — ROADMAP.md §Phase 2.1 success criteria 1-4 + REQUIREMENTS.md §METRICS-01a/b/c/d wording rewritten to reference shipped names (kernel_execution_time_seconds / kernel_thread_execution_count / kernel_thread_exit_time_ns / device_monitoring_enabled), {pid, kernel_name} label schema, and CPU-side approximation framing; criterion 5 preserved verbatim
 - [02.1-05] Plan-05 docs-alignment slot pattern established: when source-code changes the metric/API surface that ROADMAP.md / REQUIREMENTS.md describes, schedule a single atomic docs commit at phase end as the final wave (mirrors Phase 1 D-17/D-19, applied here as Phase 2.1 D-16)
+- [03-01]: Wave 0 t.Skip scaffold pattern extended from Phase 2 02-00 + Phase 2.1 02.1-01 to Phase 3 — 3 files (5 named tests across nvml_graceful_test.go, monitor_errgroup_test.go, main_shutdown_timeout_test.go) with stdlib-only imports; testify/slog/bytes/errgroup deferred to Plans 02/07 that un-gate with real assertions
+- [03-01]: Skip-reason text encodes the un-gating plan (e.g., 'un-gated by Plan 02 (pkg/gpumon/nvml_linux.go)' / 'un-gated by Plan 07 (main.go shutdown idiom)') so Plans 02 and 07 can grep targets without re-reading 03-VALIDATION.md
+- [03-01]: Wave 0 does NOT trigger D-07 remote-gate — test-only files with no import "C", no link flags, no behavioral code; PROJECT.md §Constraints D-07 binds the remote gate to plans whose <verify> block touches cgo-affecting files. Plan 02 (DEP-01) is the next plan that owns the remote-gate trigger
 
 ### Roadmap Evolution
 
@@ -138,8 +142,8 @@ Recent decisions affecting current work:
 
 ## Session Continuity
 
-Last session: 2026-04-26T00:30:56.297Z
-Stopped at: Completed 02.1-05-PLAN.md (docs alignment — Phase 2.1 closed)
+Last session: 2026-04-26T10:13:09.841Z
+Stopped at: Completed 03-01-PLAN.md
 Resume file: None
 
-**Planned Phase:** 02.0.5 (phase1-build-gate-closure-inserted) — 2 plans — 2026-04-25T13:14:24.316Z
+**Planned Phase:** 3 (Dependency Modernization) — 8 plans — 2026-04-26T10:06:02.888Z
