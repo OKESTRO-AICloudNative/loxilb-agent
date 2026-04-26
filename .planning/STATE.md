@@ -3,15 +3,15 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-stopped_at: Completed 03-01-PLAN.md
-last_updated: "2026-04-26T10:13:25.907Z"
+stopped_at: Completed 03-02-PLAN.md
+last_updated: "2026-04-26T10:28:58.118Z"
 last_activity: 2026-04-26
 progress:
   total_phases: 13
   completed_phases: 3
   total_plans: 30
-  completed_plans: 16
-  percent: 53
+  completed_plans: 17
+  percent: 57
 ---
 
 # Project State
@@ -26,11 +26,11 @@ See: .planning/PROJECT.md (updated 2026-03-29)
 ## Current Position
 
 Phase: 3 (Dependency Modernization) — EXECUTING
-Plan: 2 of 8
+Plan: 3 of 8
 Status: Ready to execute
 Last activity: 2026-04-26
 
-Progress: [█████░░░░░] 53%
+Progress: [██████░░░░] 57%
 
 ## Performance Metrics
 
@@ -67,6 +67,7 @@ Progress: [█████░░░░░] 53%
 | Phase 02.1 P04 | 70min | 4 tasks tasks | 5 files files |
 | Phase 02.1 P02.1-05 | 3m | 2 tasks | 2 files |
 | Phase 03 P01 | 3min | 3 tasks tasks | 3 files files |
+| Phase 03 P02 | 11min | 3 tasks tasks | 4 files files |
 
 ## Accumulated Context
 
@@ -113,6 +114,10 @@ Recent decisions affecting current work:
 - [03-01]: Wave 0 t.Skip scaffold pattern extended from Phase 2 02-00 + Phase 2.1 02.1-01 to Phase 3 — 3 files (5 named tests across nvml_graceful_test.go, monitor_errgroup_test.go, main_shutdown_timeout_test.go) with stdlib-only imports; testify/slog/bytes/errgroup deferred to Plans 02/07 that un-gate with real assertions
 - [03-01]: Skip-reason text encodes the un-gating plan (e.g., 'un-gated by Plan 02 (pkg/gpumon/nvml_linux.go)' / 'un-gated by Plan 07 (main.go shutdown idiom)') so Plans 02 and 07 can grep targets without re-reading 03-VALIDATION.md
 - [03-01]: Wave 0 does NOT trigger D-07 remote-gate — test-only files with no import "C", no link flags, no behavioral code; PROJECT.md §Constraints D-07 binds the remote gate to plans whose <verify> block touches cgo-affecting files. Plan 02 (DEP-01) is the next plan that owns the remote-gate trigger
+- [03-02]: DEP-01 NVML CGO bridge swapped for go-nvml v0.13.0-1 runtime dlopen — atomic commit df3f833 covers 86-wrapper deletion, public NVMLMonitor surface preserved verbatim, D-02 graceful boot path on libnvidia-ml.so absence implemented + test un-gated
+- [03-02]: nvml_linux.go shrunk 629→492 lines (within 250-500 acceptance band) by collapsing inline doc comments and extracting shouldMonitorDevice helper without behavior change; cstringFree CGO helper deleted (no C strings to free post-rewrite)
+- [03-02]: Throttle constants mapped to nvml.ClocksThrottleReason* family (not ClocksEvent*) for symmetry with former C #defines; throttleMaskAny aggregates 5 active-throttling reasons (excludes GpuIdle which is normal idle)
+- [03-02]: Plan stale text adjustments per CLAUDE.md §1: NVMLConfig actual fields PollingInterval/DeviceIDs/DebugLevel (not Enable* variants); GetProcessMetrics() takes no args returns map[uint32]*ProcessMetrics (not (pid uint32) *ProcessGPUMetrics); ProcessGPUMetrics type doesn't exist — ProcessMetrics is the on-disk truth
 
 ### Roadmap Evolution
 
@@ -142,8 +147,8 @@ Recent decisions affecting current work:
 
 ## Session Continuity
 
-Last session: 2026-04-26T10:13:09.841Z
-Stopped at: Completed 03-01-PLAN.md
+Last session: 2026-04-26T10:28:58.111Z
+Stopped at: Completed 03-02-PLAN.md
 Resume file: None
 
 **Planned Phase:** 3 (Dependency Modernization) — 8 plans — 2026-04-26T10:06:02.888Z

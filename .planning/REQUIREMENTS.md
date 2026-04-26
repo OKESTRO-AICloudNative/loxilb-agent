@@ -57,7 +57,8 @@
 
 ### Dependency Modernization
 
-- [ ] **DEP-01**: NVML CGO bridge (86 inline C wrapper functions) replaced with NVIDIA/go-nvml -- runtime dlopen, no build-time libnvidia-ml-dev dependency (NOTE: go-nvml still uses CGO internally for dlopen; `nvml.Init()` returns error at runtime when lib absent, which may make NVML stub files partially redundant — coordinate with STUB-01 in Phase 4)
+- [x] **DEP-01
+**: NVML CGO bridge (86 inline C wrapper functions) replaced with NVIDIA/go-nvml -- runtime dlopen, no build-time libnvidia-ml-dev dependency (NOTE: go-nvml still uses CGO internally for dlopen; `nvml.Init()` returns error at runtime when lib absent, which may make NVML stub files partially redundant — coordinate with STUB-01 in Phase 4)
 - [ ] **DEP-02**: logrus replaced with stdlib log/slog -- structured JSON logging, zero external dependency
 - [ ] **DEP-03**: Goroutine lifecycle managed via errgroup -- replaces time.Sleep(2s) shutdown with coordinated drain and timeout
 - [ ] **DEP-04**: Dockerfile updated to reflect removed bpftime dependencies and new go-nvml approach
