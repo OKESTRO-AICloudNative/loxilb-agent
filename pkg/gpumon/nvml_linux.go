@@ -19,84 +19,18 @@
 
 package gpumon
 
-/*
-#cgo LDFLAGS: -lnvidia-ml
-
-#include <nvml.h>
-#include <stdlib.h>
-#include <string.h>
-
-// Error code wrapper
-static inline int nvml_init_wrapper(void) {
-    return (int)nvmlInit_v2();
-}
-
-static inline int nvml_shutdown_wrapper(void) {
-    return (int)nvmlShutdown();
-}
-
-static inline int nvml_device_get_count_wrapper(unsigned int *count) {
-    return (int)nvmlDeviceGetCount_v2(count);
-}
-
-static inline int nvml_device_get_handle_wrapper(unsigned int index, nvmlDevice_t *device) {
-    return (int)nvmlDeviceGetHandleByIndex_v2(index, device);
-}
-
-static inline int nvml_device_get_name_wrapper(nvmlDevice_t device, char *name, unsigned int len) {
-    return (int)nvmlDeviceGetName(device, name, len);
-}
-
-static inline int nvml_device_get_temperature_wrapper(nvmlDevice_t device, nvmlTemperatureSensors_t sensor, unsigned int *temp) {
-    return (int)nvmlDeviceGetTemperature(device, sensor, temp);
-}
-
-static inline int nvml_device_get_power_usage_wrapper(nvmlDevice_t device, unsigned int *power) {
-    return (int)nvmlDeviceGetPowerUsage(device, power);
-}
-
-static inline int nvml_device_get_memory_info_wrapper(nvmlDevice_t device, nvmlMemory_t *memory) {
-    return (int)nvmlDeviceGetMemoryInfo(device, memory);
-}
-
-static inline int nvml_device_get_utilization_wrapper(nvmlDevice_t device, nvmlUtilization_t *util) {
-    return (int)nvmlDeviceGetUtilizationRates(device, util);
-}
-
-static inline int nvml_device_get_clock_wrapper(nvmlDevice_t device, nvmlClockType_t type, unsigned int *clock) {
-    return (int)nvmlDeviceGetClockInfo(device, type, clock);
-}
-
-static inline int nvml_device_get_throttle_reasons_wrapper(nvmlDevice_t device, unsigned long long *reasons) {
-    return (int)nvmlDeviceGetCurrentClocksThrottleReasons(device, reasons);
-}
-
-static inline int nvml_device_get_ecc_errors_wrapper(nvmlDevice_t device,
-    nvmlMemoryErrorType_t errorType, nvmlEccCounterType_t counterType, unsigned long long *count) {
-    return (int)nvmlDeviceGetTotalEccErrors(device, errorType, counterType, count);
-}
-
-static inline int nvml_device_get_pcie_throughput_wrapper(nvmlDevice_t device,
-    nvmlPcieUtilCounter_t counter, unsigned int *value) {
-    return (int)nvmlDeviceGetPcieThroughput(device, counter, value);
-}
-
-// Per-process GPU memory tracking
-static inline int nvml_device_get_compute_running_processes_wrapper(nvmlDevice_t device,
-    unsigned int *infoCount, nvmlProcessInfo_t *infos) {
-    return (int)nvmlDeviceGetComputeRunningProcesses(device, infoCount, infos);
-}
-
-// Throttle reason constants - use #define for CGO compatibility
-#define NVML_THROTTLE_GPU_IDLE         0x0000000000000001ULL
-#define NVML_THROTTLE_HW_SLOWDOWN      0x0000000000000008ULL
-#define NVML_THROTTLE_HW_THERMAL       0x0000000000000040ULL
-#define NVML_THROTTLE_HW_POWER_BRAKE   0x0000000000000080ULL
-#define NVML_THROTTLE_SW_POWER_CAP     0x0000000000000004ULL
-#define NVML_THROTTLE_SW_THERMAL       0x0000000000000020ULL
-
-*/
-import "C"
+// Phase 3 Plan 02 (DEP-01) — replaces 86 inline-CGO wrappers and the former
+// link-flag against the NVML library with the github.com/NVIDIA/go-nvml typed
+// binding. libnvidia-ml.so is now loaded at runtime via dlopen by go-nvml,
+// so the agent builds without libnvidia-ml-dev installed.
+//
+// Throttle reason mapping (former C #defines -> go-nvml constants):
+//   GPU_IDLE       (0x01) -> nvml.ClocksThrottleReasonGpuIdle
+//   SW_POWER_CAP   (0x04) -> nvml.ClocksThrottleReasonSwPowerCap
+//   HW_SLOWDOWN    (0x08) -> nvml.ClocksThrottleReasonHwSlowdown
+//   SW_THERMAL     (0x20) -> nvml.ClocksThrottleReasonSwThermalSlowdown
+//   HW_THERMAL     (0x40) -> nvml.ClocksThrottleReasonHwThermalSlowdown
+//   HW_POWER_BRAKE (0x80) -> nvml.ClocksThrottleReasonHwPowerBrakeSlowdown
 
 import (
 	"context"
@@ -104,7 +38,8 @@ import (
 	"log/slog"
 	"sync"
 	"time"
-	"unsafe"
+
+	"github.com/NVIDIA/go-nvml/pkg/nvml"
 )
 
 // NVMLConfig holds configuration for NVML monitor
@@ -134,7 +69,7 @@ type nvmlMonitorImpl struct {
 	mu          sync.RWMutex
 
 	deviceCount  int
-	devices      []C.nvmlDevice_t
+	devices      []nvml.Device
 	deviceStats  map[int]*GPUMetrics
 	processStats map[uint32]*ProcessMetrics // Per-process memory from NVML
 	statsMu      sync.RWMutex
@@ -153,7 +88,14 @@ func NewNVMLMonitorReal(config *NVMLConfig) (NVMLMonitor, error) {
 	}, nil
 }
 
-// Start initializes NVML and starts monitoring
+// Start initializes NVML and starts monitoring.
+//
+// DEP-01 D-02 graceful path: when libnvidia-ml.so is absent at runtime,
+// nvml.Init() returns ERROR_LIBRARY_NOT_FOUND -- emit one-shot slog.Warn,
+// leave deviceCount=0 / deviceStats empty, mark running so Stop() is a
+// no-op, and return nil so the agent boots on CPU-only / air-gapped hosts.
+// Other init failures (DRIVER_NOT_LOADED, NO_PERMISSION, ...) surface as
+// real errors per Pitfall 1.
 func (n *nvmlMonitorImpl) Start(ctx context.Context) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -162,36 +104,44 @@ func (n *nvmlMonitorImpl) Start(ctx context.Context) error {
 		return fmt.Errorf("NVML monitor already running")
 	}
 
-	// Initialize NVML
-	ret := C.nvml_init_wrapper()
-	if ret != 0 {
-		return fmt.Errorf("failed to initialize NVML: %d", ret)
+	rc := nvml.Init()
+	if rc != nvml.SUCCESS {
+		if rc == nvml.ERROR_LIBRARY_NOT_FOUND {
+			slog.Warn("nvml unavailable — GPU device metrics will be empty",
+				"error", nvml.ErrorString(rc))
+			n.deviceCount = 0
+			n.deviceStats = make(map[int]*GPUMetrics)
+			n.running = true
+			// No pollLoop spawned — short-circuit per D-02 step 4.
+			return nil
+		}
+		return fmt.Errorf("failed to initialize NVML: %s", nvml.ErrorString(rc))
 	}
-
 	n.initialized = true
 
-	// Get device count
-	var count C.uint
-	ret = C.nvml_device_get_count_wrapper(&count)
-	if ret != 0 {
-		C.nvml_shutdown_wrapper()
-		return fmt.Errorf("failed to get device count: %d", ret)
+	count, rc := nvml.DeviceGetCount()
+	if rc != nvml.SUCCESS {
+		nvml.Shutdown()
+		n.initialized = false
+		return fmt.Errorf("failed to get device count: %s", nvml.ErrorString(rc))
 	}
+	n.deviceCount = count
 
-	n.deviceCount = int(count)
 	if n.deviceCount == 0 {
-		C.nvml_shutdown_wrapper()
+		nvml.Shutdown()
+		n.initialized = false
 		return fmt.Errorf("no NVIDIA GPUs found")
 	}
 
-	// Get device handles
-	n.devices = make([]C.nvmlDevice_t, n.deviceCount)
+	n.devices = make([]nvml.Device, n.deviceCount)
 	for i := 0; i < n.deviceCount; i++ {
-		ret = C.nvml_device_get_handle_wrapper(C.uint(i), &n.devices[i])
-		if ret != 0 {
-			C.nvml_shutdown_wrapper()
-			return fmt.Errorf("failed to get device handle for GPU %d: %d", i, ret)
+		dev, drc := nvml.DeviceGetHandleByIndex(i)
+		if drc != nvml.SUCCESS {
+			nvml.Shutdown()
+			n.initialized = false
+			return fmt.Errorf("failed to get device handle for GPU %d: %s", i, nvml.ErrorString(drc))
 		}
+		n.devices[i] = dev
 	}
 
 	// Start monitoring goroutine
@@ -210,28 +160,21 @@ func (n *nvmlMonitorImpl) Start(ctx context.Context) error {
 func (n *nvmlMonitorImpl) Stop() error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-
 	if !n.running {
 		return nil
 	}
-
-	// Signal goroutines to stop
 	if n.cancel != nil {
 		n.cancel()
 	}
-
-	// Wait for goroutines
-	n.wg.Wait()
-
-	// Shutdown NVML
+	n.wg.Wait() // no-op when graceful path skipped pollLoop
 	if n.initialized {
-		C.nvml_shutdown_wrapper()
+		if rc := nvml.Shutdown(); rc != nvml.SUCCESS {
+			slog.Warn("nvml shutdown returned error", "error", nvml.ErrorString(rc))
+		}
 		n.initialized = false
 	}
-
 	n.running = false
 	slog.Info("nvml monitor stopped")
-
 	return nil
 }
 
@@ -239,14 +182,11 @@ func (n *nvmlMonitorImpl) Stop() error {
 func (n *nvmlMonitorImpl) GetDeviceStats() map[int]*GPUMetrics {
 	n.statsMu.RLock()
 	defer n.statsMu.RUnlock()
-
-	// Return a copy
 	result := make(map[int]*GPUMetrics, len(n.deviceStats))
 	for id, stats := range n.deviceStats {
-		statsCopy := *stats
-		result[id] = &statsCopy
+		sc := *stats
+		result[id] = &sc
 	}
-
 	return result
 }
 
@@ -277,113 +217,89 @@ func (n *nvmlMonitorImpl) pollLoop() {
 	}
 }
 
+// shouldMonitorDevice reports whether device i is in the monitored set.
+func (n *nvmlMonitorImpl) shouldMonitorDevice(i int) bool {
+	if len(n.config.DeviceIDs) == 0 {
+		return true
+	}
+	for _, id := range n.config.DeviceIDs {
+		if id == i {
+			return true
+		}
+	}
+	return false
+}
+
 // collectDeviceStats reads metrics from all GPU devices
 func (n *nvmlMonitorImpl) collectDeviceStats() {
 	newStats := make(map[int]*GPUMetrics)
-
 	slog.Debug("nvml collectDeviceStats", "device_count", n.deviceCount)
-
 	for i := 0; i < n.deviceCount; i++ {
-		// Check if we should monitor this device
-		if len(n.config.DeviceIDs) > 0 {
-			found := false
-			for _, id := range n.config.DeviceIDs {
-				if id == i {
-					found = true
-					break
-				}
-			}
-			if !found {
-				continue
-			}
+		if !n.shouldMonitorDevice(i) {
+			continue
 		}
-
 		metrics := n.collectDeviceMetrics(i)
 		if metrics != nil {
 			newStats[i] = metrics
 			slog.Debug("nvml device metrics",
-				"device_id", i,
-				"device_name", metrics.DeviceName,
+				"device_id", i, "device_name", metrics.DeviceName,
 				"temperature_c", metrics.Temperature,
 				"memory_used_mb", metrics.MemoryUsed/(1024*1024),
 				"memory_total_mb", metrics.MemoryTotal/(1024*1024),
 				"gpu_utilization_pct", metrics.GPUUtilization)
 		}
 	}
-
 	n.statsMu.Lock()
 	n.deviceStats = newStats
 	n.statsMu.Unlock()
-
 	slog.Debug("nvml collectDeviceStats complete", "collected_count", len(newStats))
 }
+
+// throttleMaskAny is the bitmask of throttle reasons that are interpreted
+// as the device actively throttling (matches the legacy CGO behavior at
+// nvml_linux.go:373-378 pre-rewrite).
+const throttleMaskAny = nvml.ClocksThrottleReasonHwThermalSlowdown |
+	nvml.ClocksThrottleReasonSwThermalSlowdown |
+	nvml.ClocksThrottleReasonHwPowerBrakeSlowdown |
+	nvml.ClocksThrottleReasonSwPowerCap |
+	nvml.ClocksThrottleReasonHwSlowdown
 
 // collectDeviceMetrics collects metrics for a single device
 func (n *nvmlMonitorImpl) collectDeviceMetrics(deviceIndex int) *GPUMetrics {
 	device := n.devices[deviceIndex]
-	metrics := &GPUMetrics{
-		DeviceID:   deviceIndex,
-		LastUpdate: time.Now(),
-	}
+	metrics := &GPUMetrics{DeviceID: deviceIndex, LastUpdate: time.Now()}
 
-	// Device name
-	name := make([]C.char, 64)
-	if C.nvml_device_get_name_wrapper(device, &name[0], 64) == 0 {
-		metrics.DeviceName = C.GoString(&name[0])
+	if name, rc := device.GetName(); rc == nvml.SUCCESS {
+		metrics.DeviceName = name
 	}
-
-	// Temperature
-	var temp C.uint
-	if C.nvml_device_get_temperature_wrapper(device, C.NVML_TEMPERATURE_GPU, &temp) == 0 {
+	if temp, rc := device.GetTemperature(nvml.TEMPERATURE_GPU); rc == nvml.SUCCESS {
 		metrics.Temperature = int32(temp)
 	}
-
-	// Power usage (in milliwatts)
-	var power C.uint
-	if C.nvml_device_get_power_usage_wrapper(device, &power) == 0 {
-		metrics.PowerUsage = uint32(power)
+	if power, rc := device.GetPowerUsage(); rc == nvml.SUCCESS {
+		metrics.PowerUsage = power // milliwatts
 	}
-
-	// Memory info
-	var memInfo C.nvmlMemory_t
-	if C.nvml_device_get_memory_info_wrapper(device, &memInfo) == 0 {
-		metrics.MemoryTotal = uint64(memInfo.total)
-		metrics.MemoryUsed = uint64(memInfo.used)
-		metrics.MemoryFree = uint64(memInfo.free)
+	if mem, rc := device.GetMemoryInfo(); rc == nvml.SUCCESS {
+		metrics.MemoryTotal = mem.Total
+		metrics.MemoryUsed = mem.Used
+		metrics.MemoryFree = mem.Free
 	}
-
-	// Utilization rates
-	var util C.nvmlUtilization_t
-	if C.nvml_device_get_utilization_wrapper(device, &util) == 0 {
-		metrics.GPUUtilization = uint32(util.gpu)
-		metrics.MemoryUtilization = uint32(util.memory)
+	if util, rc := device.GetUtilizationRates(); rc == nvml.SUCCESS {
+		metrics.GPUUtilization = util.Gpu
+		metrics.MemoryUtilization = util.Memory
 	}
-
-	// Clock speeds
-	var clockSM, clockMem C.uint
-	if C.nvml_device_get_clock_wrapper(device, C.NVML_CLOCK_SM, &clockSM) == 0 {
-		metrics.ClockSM = uint32(clockSM)
+	if clockSM, rc := device.GetClockInfo(nvml.CLOCK_SM); rc == nvml.SUCCESS {
+		metrics.ClockSM = clockSM
 	}
-	if C.nvml_device_get_clock_wrapper(device, C.NVML_CLOCK_MEM, &clockMem) == 0 {
-		metrics.ClockMemory = uint32(clockMem)
+	if clockMem, rc := device.GetClockInfo(nvml.CLOCK_MEM); rc == nvml.SUCCESS {
+		metrics.ClockMemory = clockMem
 	}
-
-	// Throttling status
-	var throttleReasons C.ulonglong
-	if C.nvml_device_get_throttle_reasons_wrapper(device, &throttleReasons) == 0 {
-		// Check for thermal or power-related throttling
-		thermalThrottle := throttleReasons & (C.NVML_THROTTLE_HW_THERMAL | C.NVML_THROTTLE_SW_THERMAL)
-		powerThrottle := throttleReasons & (C.NVML_THROTTLE_HW_POWER_BRAKE | C.NVML_THROTTLE_SW_POWER_CAP | C.NVML_THROTTLE_HW_SLOWDOWN)
-		metrics.IsThrottling = thermalThrottle != 0 || powerThrottle != 0
+	// Throttling: legacy bitmask semantics preserved via throttleMaskAny.
+	if reasons, rc := device.GetCurrentClocksThrottleReasons(); rc == nvml.SUCCESS {
+		metrics.IsThrottling = reasons&throttleMaskAny != 0
 	}
-
-	// ECC errors (if supported)
-	var eccErrors C.ulonglong
-	if C.nvml_device_get_ecc_errors_wrapper(device, C.NVML_MEMORY_ERROR_TYPE_UNCORRECTED,
-		C.NVML_VOLATILE_ECC, &eccErrors) == 0 {
-		metrics.ECCErrors = uint64(eccErrors)
+	if eccErrors, rc := device.GetTotalEccErrors(nvml.MEMORY_ERROR_TYPE_UNCORRECTED, nvml.VOLATILE_ECC); rc == nvml.SUCCESS {
+		metrics.ECCErrors = eccErrors
 	}
-
 	return metrics
 }
 
@@ -395,41 +311,20 @@ func (n *nvmlMonitorImpl) collectProcessStats() {
 
 	for i := 0; i < n.deviceCount; i++ {
 		device := n.devices[i]
-
-		// First call to get the count
-		var count C.uint = 0
-		ret := C.nvml_device_get_compute_running_processes_wrapper(device, &count, nil)
-
-		if ret != C.NVML_SUCCESS && ret != C.NVML_ERROR_INSUFFICIENT_SIZE {
-			slog.Debug("nvml failed to get process count", "device_id", i, "ret", ret)
+		procs, rc := device.GetComputeRunningProcesses()
+		if rc != nvml.SUCCESS {
+			slog.Debug("nvml failed to get process info", "device_id", i, "error", nvml.ErrorString(rc))
 			continue
 		}
-
-		if count == 0 {
+		if len(procs) == 0 {
 			slog.Debug("nvml no processes running on device", "device_id", i)
 			continue
 		}
-
-		// Allocate buffer and get actual process info
-		processInfos := make([]C.nvmlProcessInfo_t, count)
-		ret = C.nvml_device_get_compute_running_processes_wrapper(device, &count, &processInfos[0])
-
-		if ret != C.NVML_SUCCESS {
-			slog.Debug("nvml failed to get process info", "device_id", i, "ret", ret)
-			continue
-		}
-
-		slog.Debug("nvml found processes on device", "count", count, "device_id", i)
-
-		// Process each PID
-		for j := C.uint(0); j < count; j++ {
-			info := processInfos[j]
-			pid := uint32(info.pid)
-			memUsed := uint64(info.usedGpuMemory)
-
-			// Create or update process metrics
+		slog.Debug("nvml found processes on device", "count", len(procs), "device_id", i)
+		for _, info := range procs {
+			pid, memUsed := info.Pid, info.UsedGpuMemory
 			if existing, ok := newProcessStats[pid]; ok {
-				// Process is using multiple GPUs - sum the memory
+				// Process spanning multiple GPUs: sum memory.
 				existing.GPUMemoryAllocated += memUsed
 			} else {
 				newProcessStats[pid] = &ProcessMetrics{
@@ -437,22 +332,14 @@ func (n *nvmlMonitorImpl) collectProcessStats() {
 					GPUDeviceID:        i,
 					GPUMemoryAllocated: memUsed,
 					LastUpdate:         time.Now(),
-					// CUDA operation counts will be filled by CUDA uprobe monitor
 				}
 			}
-
-			slog.Debug("nvml pid gpu memory",
-				"pid", pid,
-				"device_id", i,
-				"memory_mb", memUsed/(1024*1024))
+			slog.Debug("nvml pid gpu memory", "pid", pid, "device_id", i, "memory_mb", memUsed/(1024*1024))
 		}
 	}
-
-	// Update process stats atomically
 	n.statsMu.Lock()
 	n.processStats = newProcessStats
 	n.statsMu.Unlock()
-
 	slog.Debug("nvml collectProcessStats complete", "process_count", len(newProcessStats))
 }
 
@@ -460,14 +347,11 @@ func (n *nvmlMonitorImpl) collectProcessStats() {
 func (n *nvmlMonitorImpl) GetProcessMetrics() map[uint32]*ProcessMetrics {
 	n.statsMu.RLock()
 	defer n.statsMu.RUnlock()
-
-	// Return a copy to avoid race conditions
 	result := make(map[uint32]*ProcessMetrics, len(n.processStats))
 	for pid, metrics := range n.processStats {
-		metricsCopy := *metrics
-		result[pid] = &metricsCopy
+		mc := *metrics
+		result[pid] = &mc
 	}
-
 	return result
 }
 
@@ -475,33 +359,23 @@ func (n *nvmlMonitorImpl) GetProcessMetrics() map[uint32]*ProcessMetrics {
 func (n *nvmlMonitorImpl) GetDeviceMetrics(deviceID int) (*GPUMetrics, error) {
 	n.statsMu.RLock()
 	defer n.statsMu.RUnlock()
-
 	metrics, ok := n.deviceStats[deviceID]
 	if !ok {
 		return nil, fmt.Errorf("device %d not found", deviceID)
 	}
-
-	metricsCopy := *metrics
-	return &metricsCopy, nil
+	mc := *metrics
+	return &mc, nil
 }
 
-// SimpleHealthScoreConfig holds configuration for simple health scoring (nvml-based)
+// SimpleHealthScoreConfig holds configuration for simple health scoring (nvml-based).
+// Defaults: temp 75/85 C, mem 0.85/0.95, util 0.90, ECC 10, weights sum to 1.0.
 type SimpleHealthScoreConfig struct {
-	// Temperature thresholds (Celsius)
-	TempWarning  int32 // Default: 75
-	TempCritical int32 // Default: 85
-
-	// Memory thresholds (percentage)
-	MemoryWarning  float64 // Default: 0.85 (85%)
-	MemoryCritical float64 // Default: 0.95 (95%)
-
-	// Utilization thresholds
-	UtilizationHigh float64 // Default: 0.9 (90%)
-
-	// Error thresholds
-	ECCErrorThreshold uint64 // Default: 10
-
-	// Weights for composite score (should sum to 1.0)
+	TempWarning       int32
+	TempCritical      int32
+	MemoryWarning     float64
+	MemoryCritical    float64
+	UtilizationHigh   float64
+	ECCErrorThreshold uint64
 	WeightTemperature float64
 	WeightMemory      float64
 	WeightUtilization float64
@@ -531,54 +405,50 @@ func CalculateHealthScore(metrics *GPUMetrics, config *SimpleHealthScoreConfig) 
 	if config == nil {
 		config = DefaultHealthScoreConfig()
 	}
+	score := &HealthScore{LastUpdate: time.Now()}
 
-	score := &HealthScore{
-		LastUpdate: time.Now(),
-	}
-
-	// Temperature score (1.0 = cool, 0.0 = critical)
+	// Temperature: 1.0 cool, 0.0 critical, linear between warning and critical.
 	if metrics.Temperature <= config.TempWarning {
 		score.Temperature = 1.0
 	} else if metrics.Temperature >= config.TempCritical {
 		score.Temperature = 0.0
 	} else {
-		// Linear interpolation between warning and critical
 		score.Temperature = float64(config.TempCritical-metrics.Temperature) /
 			float64(config.TempCritical-config.TempWarning)
 	}
 
-	// Memory score (1.0 = plenty free, 0.0 = full)
+	// Memory: 1.0 plenty free, 0.0 full.
 	if metrics.MemoryTotal > 0 {
 		usedRatio := float64(metrics.MemoryUsed) / float64(metrics.MemoryTotal)
-		if usedRatio <= config.MemoryWarning {
-			score.Memory = 1.0 - (usedRatio/config.MemoryWarning)*0.3 // Scale 1.0 -> 0.7
-		} else if usedRatio >= config.MemoryCritical {
+		switch {
+		case usedRatio <= config.MemoryWarning:
+			score.Memory = 1.0 - (usedRatio/config.MemoryWarning)*0.3 // 1.0 -> 0.7
+		case usedRatio >= config.MemoryCritical:
 			score.Memory = 0.0
-		} else {
-			// Linear interpolation
+		default:
 			score.Memory = 0.7 * (config.MemoryCritical - usedRatio) /
 				(config.MemoryCritical - config.MemoryWarning)
 		}
 	} else {
-		score.Memory = 0.5 // Unknown
+		score.Memory = 0.5 // unknown
 	}
 
-	// GPU utilization score (higher utilization = lower availability)
+	// GPU utilization (higher = lower availability).
 	utilRatio := float64(metrics.GPUUtilization) / 100.0
 	if utilRatio <= config.UtilizationHigh {
-		score.GPU = 1.0 - (utilRatio * 0.3) // Scale 1.0 -> 0.7
+		score.GPU = 1.0 - (utilRatio * 0.3) // 1.0 -> 0.7
 	} else {
 		score.GPU = 0.7 * (1.0 - utilRatio) / (1.0 - config.UtilizationHigh)
 	}
 
-	// Throttling score (binary: 1.0 = not throttling, 0.0 = throttling)
+	// Throttling: binary.
 	score.Throttling = metrics.IsThrottling
 	throttleScore := 1.0
 	if metrics.IsThrottling {
 		throttleScore = 0.0
 	}
 
-	// Error score (1.0 = no errors, decreases with errors)
+	// ECC errors: 1.0 none, 0.0 at/above threshold.
 	errorScore := 1.0
 	if metrics.ECCErrors > 0 {
 		if metrics.ECCErrors >= config.ECCErrorThreshold {
@@ -589,24 +459,22 @@ func CalculateHealthScore(metrics *GPUMetrics, config *SimpleHealthScoreConfig) 
 	}
 	score.ErrorRate = 1.0 - errorScore
 
-	// Calculate overall weighted score
 	score.Overall = score.Temperature*config.WeightTemperature +
 		score.Memory*config.WeightMemory +
 		score.GPU*config.WeightUtilization +
 		throttleScore*config.WeightThrottling +
 		errorScore*config.WeightErrors
 
-	// Determine recommendation
-	if score.Overall >= 0.7 && !metrics.IsThrottling {
+	switch {
+	case score.Overall >= 0.7 && !metrics.IsThrottling:
 		score.Recommendation = "ROUTE_HERE"
-	} else if score.Overall >= 0.4 && !metrics.IsThrottling {
+	case score.Overall >= 0.4 && !metrics.IsThrottling:
 		score.Recommendation = "ROUTE_IF_NEEDED"
-	} else if score.Overall >= 0.2 {
+	case score.Overall >= 0.2:
 		score.Recommendation = "AVOID"
-	} else {
+	default:
 		score.Recommendation = "DO_NOT_ROUTE"
 	}
-
 	return score
 }
 
@@ -621,9 +489,4 @@ func (n *nvmlMonitorImpl) CalculateAllHealthScores(config *SimpleHealthScoreConf
 	}
 
 	return scores
-}
-
-// Memory helpers for C strings
-func cStringFree(p *C.char) {
-	C.free(unsafe.Pointer(p))
 }
