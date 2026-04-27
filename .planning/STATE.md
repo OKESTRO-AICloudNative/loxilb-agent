@@ -2,16 +2,17 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-status: verifying
-stopped_at: Phase 5 context gathered
-last_updated: "2026-04-27T09:32:47.472Z"
-last_activity: 2026-04-27
+current_plan: 2
+status: executing
+stopped_at: Plan 05-01 complete (Wave-0 scaffolds)
+last_updated: "2026-04-27T22:51:34.451Z"
+last_activity: 2026-04-27 — Plan 05-01 complete (Wave-0 t.Skip scaffolds)
 progress:
   total_phases: 13
   completed_phases: 4
-  total_plans: 37
-  completed_plans: 23
-  percent: 62
+  total_plans: 44
+  completed_plans: 24
+  percent: 55
 ---
 
 # Project State
@@ -21,16 +22,17 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-29)
 
 **Core value:** Reliably collect GPU metrics, correlate with inference stages, and expose actionable health data to loxilb -- with clean architecture extensible to NPU/IPU hardware.
-**Current focus:** Phase 3 — Dependency Modernization
+**Current focus:** Phase --phase — 05
 
 ## Current Position
 
-Phase: 3 (Dependency Modernization) — EXECUTING
-Plan: 8 of 8
-Status: Phase complete — ready for verification
-Last activity: 2026-04-27
+Phase: 05-dynamic-configuration — EXECUTING
+Current Plan: 2
+Total Plans: 7
+Status: Executing Phase 05
+Last activity: 2026-04-27 — Plan 05-01 complete (Wave-0 t.Skip scaffolds)
 
-Progress: [███████░░░] 73%
+Progress: [██████░░░░] 55%
 
 ## Performance Metrics
 
@@ -70,6 +72,7 @@ Progress: [███████░░░] 73%
 | Phase 03 P02 | 11min | 3 tasks tasks | 4 files files |
 | Phase 03 P03 | 10min | 2 tasks tasks | 4 files files |
 | Phase 03 P07 | 30min | 2 tasks tasks | 7 files files |
+| Phase 05-dynamic-configuration P01 | 22min | 2 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -123,6 +126,8 @@ Recent decisions affecting current work:
 - [03-03] DEP-02 part 1/4 atomic commit 6c4f6cd shipped — 126 logrus sites in pkg/gpumon/{monitor,cuda_uprobe,common_probe_monitor_wrapper,vllm_marker_monitor_wrapper}.go translated to log/slog with snake_case attrs + err.Error() defensive stringification (Pitfall 2); Phase 2 BUG-02 + Phase 2.1 METRICS-01 invariants intact (full pkg/gpumon/... suite green on Linux remote); logrus stays in go.mod for Plans 04/05/06
 - [03-03] Plan-quality finding: <verify> block referenced TestKernelMetricsExposed + TestGRPCDecodeErrorIncrementsCounter test names that don't exist on disk; actual D-19 regression names are TestUpdateKernelMetricsHistogram/TestExecCountGauge/TestExitTimeGauge/TestDeviceMonitoringEnabledHonest/TestTTLDropIncrementsCollectionErrors (kernel) and TestHandleHealthDecodeError/TestHandleCapacityDecodeError (grpc) — Plans 04/05/06 should align VALIDATION/<verify> against on-disk truth not stale RESEARCH drafts
 - [Phase 03 Plan 07]: errgroup adoption split between main.go (top-level WithContext + 10s bounded shutdown) and pkg/commonmon (internal Group field); SafetyBreaker.Monitor signature converted to (ctx) error; pkg/gpumon/nvml_linux.go pollLoop UNCHANGED (D-03 leaf-goroutine carve-out); golang.org/x/sync promoted to direct require; pkg/commonmon/monitor.go.bak removed opportunistically
+- [05-01]: Wave 0 t.Skip scaffold pattern extended from Phase 2/2.1/3 to Phase 5 — 7 files (paths/thresholds/k8s_endpoint/options_validation/banner/reload/configmap_compat) with 25 named t.Skip tests, all stdlib-only testing import, all white-box package options. Skip-reason text encodes un-gating plan number (un-gated by Plan 0[2-7]) for grep-driven downstream un-gating. Single atomic commit 791c534 per CONTEXT.md D-22 commit 1.
+- [05-01]: Plan 05-01 ships zero production-code edits — git diff --stat HEAD~1 HEAD -- options/options.go main.go pkg/ manifests/ Makefile is empty; pure compile-time scaffolds. Wave-0 does NOT trigger D-07 remote-gate (test-only files, no import C, no link flags, no behavioural code). Plan 05-02 (CONF-01 paths) is the next plan that owns the remote-gate trigger.
 
 ### Roadmap Evolution
 
@@ -152,8 +157,8 @@ Recent decisions affecting current work:
 
 ## Session Continuity
 
-Last session: --stopped-at
-Stopped at: Phase 5 context gathered
-Resume file: --resume-file
+Last session: 2026-04-27T22:51:34.442Z
+Stopped at: Plan 05-01 complete (Wave-0 scaffolds)
+Resume file: None
 
-**Planned Phase:** 04 (Build System & Stub Consistency) — 7 plans — 2026-04-27T08:55:53.074Z
+**Planned Phase:** 5 (Dynamic Configuration) — 7 plans — 2026-04-27T10:30:45.968Z
