@@ -27,9 +27,9 @@ The agent must reliably collect GPU metrics (via eBPF + NVML), correlate them wi
 ### Active
 
 - [ ] Complete removal of all bpftime code, shared memory monitoring, and related abstractions
-- [ ] Simplified build system — fewer steps, clearer Makefile, reduced cognitive load
+- [x] Simplified build system — fewer steps, clearer Makefile, reduced cognitive load
 - [ ] Simplified deployment for both Kubernetes DaemonSet and standalone binary
-- [ ] Clean CUDA/NVML integration — rationalize stub pattern and CGO bridge layer
+- [x] Clean CUDA/NVML integration — rationalize stub pattern and CGO bridge layer
 - [ ] Clean vLLM integration — simplify monitor code while keeping uprobe approach
 - [ ] Simplified cross-layer correlation — reduce abstraction layers while keeping functionality
 - [ ] Fresh test suite aligned with cleaned architecture

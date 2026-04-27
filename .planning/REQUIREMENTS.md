@@ -86,17 +86,17 @@
 
 ### Build System Simplification
 
-- [ ] **BUILD-01**: Makefile simplified after bpftime removal -- single clear dependency chain, documented build targets
-- [ ] **BUILD-02**: Dockerfile simplified -- remove bpftime stage, remove redundant libbpf clone, use go-nvml (no libnvidia-ml-dev)
-- [ ] **BUILD-03**: Build pre-check target added -- `make check-deps` validates toolchain before build starts, fails fast with clear messages
-- [ ] **BUILD-04**: K8s manifests updated -- DaemonSet, ConfigMap, RBAC reflect cleaned architecture and new config options
+- [x] **BUILD-01**: Makefile simplified after bpftime removal -- single clear dependency chain, documented build targets
+- [x] **BUILD-02**: Dockerfile simplified -- remove bpftime stage, remove redundant libbpf clone, use go-nvml (no libnvidia-ml-dev)
+- [x] **BUILD-03**: Build pre-check target added -- `make check-deps` validates toolchain before build starts, fails fast with clear messages
+- [x] **BUILD-04**: K8s manifests updated -- DaemonSet, ConfigMap, RBAC reflect cleaned architecture and new config options
 
 ### Stub Pattern Consistency
 
 - [x] **STUB-01**: Audit all Linux-only files (after BUG-04 fixes in Phase 2) and fill any remaining non-Linux stub gaps with matching signatures. SCOPE: BUG-04
  handles the two wrapper files it lists; STUB-01 is the catch-all sweep for anything else.
-- [ ] **STUB-02**: Build tags consistent -- all platform-specific files use `//go:build linux` / `//go:build !linux` syntax
-- [ ] **STUB-03**: No duplicate type definitions across linux/stub file pairs -- shared types in platform-independent files
+- [x] **STUB-02**: Build tags consistent -- all platform-specific files use `//go:build linux` / `//go:build !linux` syntax
+- [x] **STUB-03**: No duplicate type definitions across linux/stub file pairs -- shared types in platform-independent files
 
 ### Test Suite
 
@@ -210,13 +210,13 @@
 | DEP-03 | Phase 3: Dependency Modernization | Complete |
 | DEP-04 | Phase 3: Dependency Modernization | Complete |
 | DEP-05 | Phase 3: Dependency Modernization | Complete |
-| BUILD-01 | Phase 4: Build System & Stub Consistency | Pending |
-| BUILD-02 | Phase 4: Build System & Stub Consistency | Pending |
-| BUILD-03 | Phase 4: Build System & Stub Consistency | Pending |
-| BUILD-04 | Phase 4: Build System & Stub Consistency | Pending |
-| STUB-01 | Phase 4: Build System & Stub Consistency | Pending |
-| STUB-02 | Phase 4: Build System & Stub Consistency | Pending |
-| STUB-03 | Phase 4: Build System & Stub Consistency | Pending |
+| BUILD-01 | Phase 4: Build System & Stub Consistency | Complete |
+| BUILD-02 | Phase 4: Build System & Stub Consistency | Complete |
+| BUILD-03 | Phase 4: Build System & Stub Consistency | Complete |
+| BUILD-04 | Phase 4: Build System & Stub Consistency | Complete |
+| STUB-01 | Phase 4: Build System & Stub Consistency | Complete |
+| STUB-02 | Phase 4: Build System & Stub Consistency | Complete |
+| STUB-03 | Phase 4: Build System & Stub Consistency | Complete |
 | CONF-01 | Phase 5: Dynamic Configuration | Pending |
 | CONF-02 | Phase 5: Dynamic Configuration | Pending |
 | CONF-03 | Phase 5: Dynamic Configuration | Pending |

@@ -17,7 +17,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 2.0.5: Phase 1 Build-Gate Closure** - INSERTED: Resolve Linux-only build errors leaked from Phase 1's dead-code removal so `GOOS=linux go build ./...` exits 0
 - [x] **Phase 2.1: Kernel Metrics Recovery** - INSERTED: Re-implement 4 bpftime-only Prometheus metrics via kernel eBPF uprobes
 - [x] **Phase 3: Dependency Modernization** - Replace CGO NVML with go-nvml, logrus with slog, add errgroup for lifecycle
-- [ ] **Phase 4: Build System & Stub Consistency** - Simplify Makefile/Dockerfile and normalize platform stub patterns
+- [x] **Phase 4: Build System & Stub Consistency** - Simplify Makefile/Dockerfile and normalize platform stub patterns
 - [ ] **Phase 5: Dynamic Configuration** - Move all hardcoded paths and constants to validated configuration
 - [ ] **Phase 6: Production Hardening** - Add health endpoints, graceful shutdown, self-metrics, and error handling
 - [ ] **Phase 7: Plugin Architecture** - Define driver/probe interfaces and refactor NVIDIA as first plugin
@@ -134,7 +134,15 @@ Plans:
   3. Every `_linux.go` file has a corresponding `_stub.go` (or `_other.go`) with identical exported function signatures
   4. All platform-specific files use `//go:build linux` / `//go:build !linux` syntax consistently -- no legacy `+build` tags
   5. K8s manifests (DaemonSet, ConfigMap, RBAC) reflect the cleaned architecture and new config options
-**Plans**: TBD
+**Plans**: 7 plans
+Plans:
+- [x] 04-01-PLAN.md — BUILD-01 Makefile cleanup: header doc-block + retire check-phase1 + slim subsys echo (commit #1)
+- [x] 04-02-PLAN.md — BUILD-02 Dockerfile minimal surgery: drop redundant libbpf clone + error masks + per-stage purpose comments (commit #2)
+- [x] 04-03-PLAN.md — BUILD-03 make check-deps target: 8 mandatory + 3 informational stanzas (commit #3)
+- [x] 04-04-PLAN.md — BUILD-04 K8s manifests + main.go: drop probe_strategy hybrid enum + TODO PROD-02 comment (commit #4)
+- [x] 04-05-PLAN.md — STUB-01 + STUB-03 audit doc: STUB-01-AUDIT.md mirroring DEAD-06-AUDIT.md template (commit #5)
+- [x] 04-06-PLAN.md — STUB-02 legacy build-tag sweep: 28 files repo-wide (commit #6, D-07 remote-gate binding)
+- [x] 04-07-PLAN.md — Phase-close docs alignment: REQUIREMENTS/ROADMAP/PROJECT checkboxes (commit #7)
 
 ### Phase 5: Dynamic Configuration
 **Goal**: Operators can configure all runtime parameters without recompiling, with validation that catches mistakes at startup
@@ -234,11 +242,11 @@ Phases execute in numeric order: 1 -> 2 -> 2.0.5 -> 2.1 -> 3 -> 4 -> 5 -> 6 -> 7
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Dead Code Removal | 8/8 | Complete | 2026-04-24 |
-| 2. Critical Bug Fixes | 6/7 | In Progress | - |
-| 2.0.5. Phase 1 Build-Gate Closure | 0/2 | Not started | - |
+| 2. Critical Bug Fixes | 7/7 | Complete | 2026-04-25 |
+| 2.0.5. Phase 1 Build-Gate Closure | 2/2 | Complete | 2026-04-26 |
 | 2.1. Kernel Metrics Recovery | 5/5 | Complete | 2026-04-26 |
 | 3. Dependency Modernization | 8/8 | Complete | 2026-04-26 |
-| 4. Build System & Stub Consistency | 0/TBD | Not started | - |
+| 4. Build System & Stub Consistency | 7/7 | Complete | 2026-04-27 |
 | 5. Dynamic Configuration | 0/TBD | Not started | - |
 | 6. Production Hardening | 0/TBD | Not started | - |
 | 7. Plugin Architecture | 0/TBD | Not started | - |
