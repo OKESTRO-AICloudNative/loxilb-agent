@@ -23,15 +23,12 @@ import (
 	"net/http"
 	"net/url"
 	"time"
-
-	"github.com/sirupsen/logrus"
 )
 
 // PrometheusClient queries the Prometheus HTTP API
 type PrometheusClient struct {
 	baseURL string
 	client  *http.Client
-	log     *logrus.Entry
 }
 
 // NewPrometheusClient creates a new Prometheus query client
@@ -42,7 +39,6 @@ func NewPrometheusClient(baseURL string, timeout time.Duration) *PrometheusClien
 	return &PrometheusClient{
 		baseURL: baseURL,
 		client:  &http.Client{Timeout: timeout},
-		log:     logrus.WithField("component", "mcp-prometheus-client"),
 	}
 }
 

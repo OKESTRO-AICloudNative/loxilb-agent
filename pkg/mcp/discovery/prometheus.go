@@ -20,10 +20,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"time"
-
-	"github.com/sirupsen/logrus"
 )
 
 // PrometheusServiceDiscovery discovers agents from Prometheus targets API
@@ -31,7 +30,7 @@ type PrometheusServiceDiscovery struct {
 	url      string // Prometheus base URL
 	jobLabel string // job label to filter (e.g., "loxilb-agent")
 	client   *http.Client
-	log      *logrus.Entry
+	log      *slog.Logger
 }
 
 // NewPrometheusServiceDiscovery creates a Prometheus-based service discovery
@@ -40,7 +39,7 @@ func NewPrometheusServiceDiscovery(prometheusURL, jobLabel string, timeout time.
 		url:      prometheusURL,
 		jobLabel: jobLabel,
 		client:   &http.Client{Timeout: timeout},
-		log:      logrus.WithField("component", "mcp-prometheus-sd"),
+		log:      slog.Default().With("component", "mcp-prometheus-sd"),
 	}
 }
 
@@ -112,6 +111,6 @@ func (p *PrometheusServiceDiscovery) Discover(ctx context.Context) ([]AgentEndpo
 		endpoints = append(endpoints, ep)
 	}
 
-	p.log.WithField("count", len(endpoints)).Debug("Discovered agents from Prometheus")
+	p.log.Debug("discovered agents from prometheus", "count", len(endpoints))
 	return endpoints, nil
 }

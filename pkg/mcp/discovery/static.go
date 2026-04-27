@@ -21,8 +21,6 @@ import (
 	"fmt"
 	"net/http"
 	"time"
-
-	"github.com/sirupsen/logrus"
 )
 
 // StaticTarget represents a statically configured agent
@@ -59,14 +57,12 @@ func (s *StaticServiceDiscovery) Discover(_ context.Context) ([]AgentEndpoint, e
 // HTTPHealthChecker checks agent health via HTTP GET
 type HTTPHealthChecker struct {
 	client *http.Client
-	log    *logrus.Entry
 }
 
 // NewHTTPHealthChecker creates a health checker that pings agent /health endpoints
 func NewHTTPHealthChecker(timeout time.Duration) *HTTPHealthChecker {
 	return &HTTPHealthChecker{
 		client: &http.Client{Timeout: timeout},
-		log:    logrus.WithField("component", "mcp-health-checker"),
 	}
 }
 

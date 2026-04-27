@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -27,7 +28,6 @@ import (
 	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/mcp/discovery"
 	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/mcp/tools"
 	"github.com/mark3labs/mcp-go/server"
-	"github.com/sirupsen/logrus"
 )
 
 // MCPServer wraps the mcp-go server with agent-specific configuration
@@ -37,7 +37,7 @@ type MCPServer struct {
 	httpServer *server.StreamableHTTPServer
 	registry   *discovery.AgentRegistry
 	promClient *clients.PrometheusClient
-	log        *logrus.Entry
+	log        *slog.Logger
 	cancelFn   context.CancelFunc
 }
 
@@ -47,7 +47,7 @@ func NewMCPServer(cfg *MCPConfig) (*MCPServer, error) {
 		cfg = DefaultMCPConfig()
 	}
 
-	log := logrus.WithField("component", "mcp-server")
+	log := slog.Default().With("component", "mcp-server")
 
 	// Create the underlying mcp-go server
 	mcpSrv := server.NewMCPServer(
@@ -175,7 +175,7 @@ func (s *MCPServer) registerTools() {
 	// Tool 12: compare_agents
 	s.mcpServer.AddTool(tools.NewCompareAgentsTool(), tools.HandleCompareAgents(agentDeps))
 
-	s.log.WithField("tool_count", 12).Info("MCP tools registered")
+	s.log.Info("MCP tools registered", "tool_count", 12)
 }
 
 // Start starts the MCP server with the configured transport
@@ -188,19 +188,19 @@ func (s *MCPServer) Start(ctx context.Context) error {
 
 	switch s.config.Transport {
 	case "stdio":
-		s.log.Info("Starting MCP server with stdio transport")
+		s.log.Info("starting MCP server with stdio transport")
 		go func() {
 			if err := server.ServeStdio(s.mcpServer); err != nil {
-				s.log.WithError(err).Error("MCP stdio server error")
+				s.log.Error("MCP stdio server error", "error", err.Error())
 			}
 		}()
 
 	case "http":
-		s.log.WithField("addr", s.config.BindAddr).Info("Starting MCP server with StreamableHTTP transport")
+		s.log.Info("starting MCP server with StreamableHTTP transport", "addr", s.config.BindAddr)
 		s.httpServer = server.NewStreamableHTTPServer(s.mcpServer)
 		go func() {
 			if err := s.httpServer.Start(s.config.BindAddr); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				s.log.WithError(err).Error("MCP HTTP server error")
+				s.log.Error("MCP HTTP server error", "error", err.Error())
 			}
 		}()
 
@@ -215,7 +215,7 @@ func (s *MCPServer) Start(ctx context.Context) error {
 
 // Stop gracefully shuts down the MCP server
 func (s *MCPServer) Stop() {
-	s.log.Info("Stopping MCP server")
+	s.log.Info("stopping MCP server")
 	if s.cancelFn != nil {
 		s.cancelFn()
 	}
@@ -223,7 +223,7 @@ func (s *MCPServer) Stop() {
 		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer shutdownCancel()
 		if err := s.httpServer.Shutdown(shutdownCtx); err != nil {
-			s.log.WithError(err).Warn("MCP HTTP server shutdown error")
+			s.log.Warn("MCP HTTP server shutdown error", "error", err.Error())
 		}
 	}
 	s.log.Info("MCP server stopped")

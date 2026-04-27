@@ -18,10 +18,9 @@ package discovery
 
 import (
 	"context"
+	"log/slog"
 	"sync"
 	"time"
-
-	"github.com/sirupsen/logrus"
 )
 
 // AgentEndpoint represents a discovered agent instance
@@ -52,7 +51,7 @@ type AgentRegistry struct {
 	agents  map[string]*AgentEndpoint // keyed by node name
 	sd      ServiceDiscovery
 	checker HealthChecker
-	log     *logrus.Entry
+	log     *slog.Logger
 
 	healthInterval     time.Duration
 	healthTimeout      time.Duration
@@ -72,7 +71,7 @@ func NewAgentRegistry(sd ServiceDiscovery, checker HealthChecker, cfg RegistryCo
 		agents:             make(map[string]*AgentEndpoint),
 		sd:                 sd,
 		checker:            checker,
-		log:                logrus.WithField("component", "mcp-registry"),
+		log:                slog.Default().With("component", "mcp-registry"),
 		healthInterval:     cfg.HealthInterval,
 		healthTimeout:      cfg.HealthTimeout,
 		unhealthyThreshold: cfg.UnhealthyThreshold,
@@ -102,7 +101,7 @@ func (r *AgentRegistry) Start(ctx context.Context) {
 func (r *AgentRegistry) refreshAgents(ctx context.Context) {
 	endpoints, err := r.sd.Discover(ctx)
 	if err != nil {
-		r.log.WithError(err).Error("Agent discovery failed")
+		r.log.Error("agent discovery failed", "error", err.Error())
 		return
 	}
 
@@ -120,13 +119,13 @@ func (r *AgentRegistry) refreshAgents(ctx context.Context) {
 			// Store copy of endpoint to avoid pinning slice backing array
 			newEp := *ep
 			r.agents[ep.Node] = &newEp
-			r.log.WithField("node", ep.Node).Info("New agent discovered")
+			r.log.Info("new agent discovered", "node", ep.Node)
 		}
 	}
 	// Remove agents no longer discovered
 	for node := range r.agents {
 		if !seen[node] {
-			r.log.WithField("node", node).Info("Agent removed from registry")
+			r.log.Info("agent removed from registry", "node", node)
 			delete(r.agents, node)
 		}
 	}
