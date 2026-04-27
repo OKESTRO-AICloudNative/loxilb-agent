@@ -18,7 +18,6 @@ package commonmon
 
 import (
 	"context"
-	"sync"
 	"testing"
 	"time"
 
@@ -81,9 +80,10 @@ func TestSafetyBreakerTrigger(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go sb.Monitor(ctx, &wg)
+	// Phase 3 DEP-03 (D-10/D-12): Monitor signature is now (ctx) error;
+	// use a done channel to capture goroutine completion + return value.
+	done := make(chan error, 1)
+	go func() { done <- sb.Monitor(ctx) }()
 
 	// Record many events to exceed threshold
 	for i := 0; i < 100; i++ {
@@ -95,7 +95,8 @@ func TestSafetyBreakerTrigger(t *testing.T) {
 
 	// Cancel context and wait for goroutine
 	cancel()
-	wg.Wait()
+	monErr := <-done
+	assert.NoError(t, monErr, "context.Canceled MUST NOT propagate as a Monitor() error per D-12")
 
 	// Verify callback was triggered
 	assert.True(t, triggered, "Safety breaker should have been triggered")
@@ -117,9 +118,9 @@ func TestSafetyBreakerNoTrigger(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go sb.Monitor(ctx, &wg)
+	// Phase 3 DEP-03 (D-10/D-12): Monitor signature is now (ctx) error.
+	done := make(chan error, 1)
+	go func() { done <- sb.Monitor(ctx) }()
 
 	// Record few events (below threshold)
 	for i := 0; i < 10; i++ {
@@ -128,7 +129,13 @@ func TestSafetyBreakerNoTrigger(t *testing.T) {
 
 	// Wait for context timeout
 	<-ctx.Done()
-	wg.Wait()
+	monErr := <-done
+	// Note: in this test the deadline expires before cancel(); ctx.Err() ==
+	// context.DeadlineExceeded, which IS surfaced by Monitor per D-12 (only
+	// context.Canceled is masked). Either nil or DeadlineExceeded is
+	// acceptable; both indicate clean shutdown.
+	assert.True(t, monErr == nil || monErr == context.DeadlineExceeded,
+		"expected nil or context.DeadlineExceeded from Monitor, got %v", monErr)
 
 	// Verify callback was NOT triggered
 	assert.False(t, triggered, "Safety breaker should not have been triggered")
@@ -151,13 +158,14 @@ func TestSafetyBreakerReset(t *testing.T) {
 
 	// Run monitor briefly to trigger reset
 	ctx, cancel := context.WithCancel(context.Background())
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go sb.Monitor(ctx, &wg)
+	// Phase 3 DEP-03 (D-10/D-12): Monitor signature is now (ctx) error.
+	done := make(chan error, 1)
+	go func() { done <- sb.Monitor(ctx) }()
 
 	time.Sleep(1500 * time.Millisecond)
 	cancel()
-	wg.Wait()
+	monErr := <-done
+	assert.NoError(t, monErr, "context.Canceled MUST NOT propagate as a Monitor() error per D-12")
 
 	stats2 := sb.GetStats()
 	// Counter should be reset after check interval

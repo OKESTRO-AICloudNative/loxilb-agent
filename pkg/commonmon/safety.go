@@ -18,6 +18,7 @@ package commonmon
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
 	"time"
@@ -54,10 +55,11 @@ func (sb *SafetyBreaker) RecordEvent() {
 	sb.eventCount++
 }
 
-// Monitor runs the safety breaker monitoring loop
-func (sb *SafetyBreaker) Monitor(ctx context.Context, wg *sync.WaitGroup) {
-	defer wg.Done()
-
+// Monitor runs the safety breaker monitoring loop.
+// Phase 3 DEP-03 (D-10/D-12): converted from sync.WaitGroup-based signature
+// to errgroup-compatible signature. context.Canceled is treated as a clean
+// shutdown signal (returns nil); only "real" errors propagate to callers.
+func (sb *SafetyBreaker) Monitor(ctx context.Context) error {
 	ticker := time.NewTicker(1 * time.Second)
 	defer ticker.Stop()
 
@@ -67,7 +69,10 @@ func (sb *SafetyBreaker) Monitor(ctx context.Context, wg *sync.WaitGroup) {
 		select {
 		case <-ctx.Done():
 			slog.Info("safety breaker monitoring stopped")
-			return
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return nil // D-12: clean shutdown is NOT an error
+			}
+			return ctx.Err()
 		case <-ticker.C:
 			sb.check()
 		}

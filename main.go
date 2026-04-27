@@ -18,6 +18,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -32,6 +33,7 @@ import (
 	mcpserver "github.com/loxilb-io/loxilb-ebpf-agent/pkg/mcp"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"golang.org/x/sync/errgroup"
 )
 
 var BuildInfo string
@@ -147,19 +149,23 @@ func runAgent(opts *options.Options, cmd *cobra.Command) error {
 	}
 	defer monitor.Close()
 
-	// Set up graceful shutdown
+	// Set up graceful shutdown — Phase 3 DEP-03 (D-10/D-11/D-12).
+	// errgroup.WithContext coordinates the long-lived workers; gctx fires on
+	// signal cancel OR on first worker error. Bounded by a 10s shutdown
+	// timeout (D-11) built from context.Background() so the timer has meaning
+	// even after parent ctx is already cancelled (RESEARCH.md Pattern 2 #4).
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 
-	// Start monitor
-	if err := monitor.Start(ctx); err != nil {
-		return fmt.Errorf("failed to start monitor: %v", err)
-	}
+	eg, gctx := errgroup.WithContext(ctx)
 
-	// Start MCP server if enabled
+	// Pre-create the MCP server (if enabled) before spawning workers so
+	// errgroup.Go closures capture the final mcpSrv handle. The MCP server
+	// is the only conditional top-level coordinated entity in main.go; gRPC,
+	// Prometheus, and CommonMonitor are managed transitively by GPUMonitor.
 	var mcpSrv *mcpserver.MCPServer
 	if opts.EnableMCPServer {
 		mcpCfg := mcpserver.DefaultMCPConfig()
@@ -172,34 +178,79 @@ func runAgent(opts *options.Options, cmd *cobra.Command) error {
 		mcpCfg.Discovery.PrometheusSD.URL = opts.MCPPrometheusURL
 		mcpCfg.Discovery.PrometheusSD.JobLabel = "loxilb-agent" // Default job name
 
-		var err error
-		mcpSrv, err = mcpserver.NewMCPServer(mcpCfg)
-		if err != nil {
-			return fmt.Errorf("failed to create MCP server: %v", err)
+		var mcpErr error
+		mcpSrv, mcpErr = mcpserver.NewMCPServer(mcpCfg)
+		if mcpErr != nil {
+			return fmt.Errorf("failed to create MCP server: %v", mcpErr)
 		}
+	}
 
-		if err := mcpSrv.Start(ctx); err != nil {
-			return fmt.Errorf("failed to start MCP server: %v", err)
+	// Top-level worker 1: GPU monitor. monitor.Start(gctx) is non-blocking —
+	// it brings up gRPC (:50051), Prometheus exporter (:9090), and the
+	// CommonMonitor transitively. The worker then blocks on gctx.Done() and
+	// drives monitor.Close() on shutdown. Close() is idempotent, so the
+	// `defer monitor.Close()` above acts as a safety net only.
+	eg.Go(func() error {
+		if err := monitor.Start(gctx); err != nil {
+			return fmt.Errorf("gpu monitor: %w", err)
 		}
-		slog.Info("MCP server started", "addr", opts.MCPAddr)
+		<-gctx.Done()
+		if err := monitor.Close(); err != nil {
+			return fmt.Errorf("gpu monitor close: %w", err)
+		}
+		return nil
+	})
+
+	// Top-level worker 2 (conditional): MCP server. Per ISSUE-001, this is
+	// the ONLY other top-level coordinated entity — gRPC, Prometheus, and
+	// CommonMonitor are NOT separate errgroup workers here.
+	if mcpSrv != nil {
+		eg.Go(func() error {
+			if err := mcpSrv.Start(gctx); err != nil {
+				if errors.Is(err, context.Canceled) {
+					return nil // D-12
+				}
+				return fmt.Errorf("mcp server: %w", err)
+			}
+			slog.Info("MCP server started", "addr", opts.MCPAddr)
+			<-gctx.Done()
+			mcpSrv.Stop()
+			return nil
+		})
 	}
 
 	slog.Info("GPU agent started successfully")
 
-	// Wait for shutdown signal
-	<-sigCh
-	slog.Info("shutdown signal received, stopping agent")
-
-	// Stop MCP server
-	if mcpSrv != nil {
-		mcpSrv.Stop()
+	// First select: signal OR first-error. Two-select discipline per
+	// RESEARCH.md Pattern 2 — a single fused select would conflate signal
+	// handling with worker error propagation.
+	select {
+	case sig := <-sigCh:
+		slog.Info("shutdown signal received", "signal", sig.String())
+		cancel()
+	case <-gctx.Done():
+		slog.Warn("worker error triggered shutdown")
 	}
 
-	// Give monitor time to clean up
-	cancel()
-	time.Sleep(2 * time.Second)
+	// Bounded shutdown wait. shutdownCtx is built from context.Background()
+	// (NOT the cancelled ctx) so the 10s timer actually has meaning per
+	// RESEARCH.md Pattern 2 §critical-mapping #4.
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer shutdownCancel()
 
-	slog.Info("GPU agent stopped")
+	done := make(chan error, 1)
+	go func() { done <- eg.Wait() }()
+
+	select {
+	case err := <-done:
+		if err != nil && !errors.Is(err, context.Canceled) {
+			slog.Warn("agent stopped with error", "error", err.Error())
+		}
+	case <-shutdownCtx.Done():
+		slog.Warn("agent shutdown exceeded 10s timeout — forcing exit")
+	}
+
+	slog.Info("agent stopped")
 	return nil
 }
 

@@ -191,6 +191,7 @@ import "C"
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -199,6 +200,7 @@ import (
 
 	"github.com/loxilb-io/loxilb-ebpf-agent/options"
 	"github.com/prometheus/client_golang/prometheus"
+	"golang.org/x/sync/errgroup"
 )
 
 // Global handle registry for monitors (avoids CGO pointer issues)
@@ -329,9 +331,14 @@ type CommonMonitor struct {
 	safetyBreaker *SafetyBreaker
 
 	// Lifecycle management
+	// Phase 3 DEP-03 (D-10): the previous sync.WaitGroup is replaced by an
+	// internal errgroup.Group + derived egCtx. egCtx is cancelled either by
+	// m.cancel() (clean Stop) or by any worker returning a non-nil error
+	// (errgroup propagation per D-12).
 	ctx    context.Context
 	cancel context.CancelFunc
-	wg     sync.WaitGroup
+	eg     *errgroup.Group
+	egCtx  context.Context
 	mu     sync.RWMutex
 
 	running bool
@@ -349,12 +356,18 @@ func NewCommonMonitor(config *CommonMonitorConfig, opts *options.Options) (*Comm
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
+	// Phase 3 DEP-03 (D-10): internal errgroup.WithContext for goroutine
+	// coordination. egCtx fires either when m.cancel() runs (clean shutdown)
+	// or when any worker returns a non-nil error (errgroup propagation).
+	eg, egCtx := errgroup.WithContext(ctx)
 
 	m := &CommonMonitor{
 		config:        config,
 		opts:          opts,
 		ctx:           ctx,
 		cancel:        cancel,
+		eg:            eg,
+		egCtx:         egCtx,
 		ringbufFD:     -1,
 		statsMapFD:    -1,
 		connTrackerFD: -1,
@@ -429,13 +442,20 @@ func (m *CommonMonitor) Start() error {
 		}
 	}
 
-	// Start event processing loop
-	m.wg.Add(1)
-	go m.processEvents()
+	// Phase 3 DEP-03 (D-10/D-12): spawn long-lived workers via the internal
+	// errgroup. Each worker honors D-12 — context.Canceled is masked to nil;
+	// only "real" errors propagate to cancel siblings.
+	m.eg.Go(m.processEvents)
 
-	// Start safety breaker monitoring
-	m.wg.Add(1)
-	go m.safetyBreaker.Monitor(m.ctx, &m.wg)
+	m.eg.Go(func() error {
+		if err := m.safetyBreaker.Monitor(m.egCtx); err != nil {
+			if errors.Is(err, context.Canceled) {
+				return nil // D-12
+			}
+			return fmt.Errorf("safety breaker: %w", err)
+		}
+		return nil
+	})
 
 	slog.Info("[CommonMon] Tier 1 Common Monitor started successfully")
 	return nil
@@ -666,35 +686,43 @@ func (m *CommonMonitor) updatePIDFilterMap() error {
 	return nil
 }
 
-// processEvents reads events from the ring buffer and dispatches to sub-collectors
-func (m *CommonMonitor) processEvents() {
-	defer m.wg.Done()
-
+// processEvents reads events from the ring buffer and dispatches to
+// sub-collectors. Phase 3 DEP-03 (D-10/D-12): converted from a wg-managed
+// goroutine to an errgroup worker. Returns nil on context.Canceled (clean
+// shutdown); only "real" errors propagate to cancel siblings.
+func (m *CommonMonitor) processEvents() error {
 	slog.Info("[CommonMon] Event processing loop started")
 
-	// Start a separate goroutine for periodic stats updates from BPF maps
-	m.wg.Add(1)
-	go func() {
-		defer m.wg.Done()
+	// Start a separate errgroup worker for periodic stats updates from BPF
+	// maps. Spawning via m.eg.Go (not a bare goroutine) keeps the stats loop
+	// inside the same drain barrier as the parent processEvents loop —
+	// m.eg.Wait() in Stop() blocks until BOTH return.
+	m.eg.Go(func() error {
 		ticker := time.NewTicker(100 * time.Millisecond)
 		defer ticker.Stop()
 
 		for {
 			select {
-			case <-m.ctx.Done():
+			case <-m.egCtx.Done():
 				slog.Debug("[CommonMon] Stats update loop stopped")
-				return
+				if errors.Is(m.egCtx.Err(), context.Canceled) {
+					return nil // D-12
+				}
+				return m.egCtx.Err()
 			case <-ticker.C:
 				m.updateStats()
 			}
 		}
-	}()
+	})
 
 	// Check if ring buffer is available
 	if m.ringbuf == nil {
 		slog.Warn("[CommonMon] Ring buffer not available, stats-only mode")
-		<-m.ctx.Done()
-		return
+		<-m.egCtx.Done()
+		if errors.Is(m.egCtx.Err(), context.Canceled) {
+			return nil // D-12
+		}
+		return m.egCtx.Err()
 	}
 
 	slog.Info("[CommonMon] Ring buffer polling started (libbpf pattern)")
@@ -702,9 +730,12 @@ func (m *CommonMonitor) processEvents() {
 	// Main event polling loop using libbpf's ring_buffer__poll
 	for {
 		select {
-		case <-m.ctx.Done():
+		case <-m.egCtx.Done():
 			slog.Info("[CommonMon] Event processing stopped")
-			return
+			if errors.Is(m.egCtx.Err(), context.Canceled) {
+				return nil // D-12
+			}
+			return m.egCtx.Err()
 		default:
 			// Poll ring buffer with 100ms timeout
 			// Callback goHandleCommonProbeEvent will be invoked for each event
@@ -777,11 +808,16 @@ func (m *CommonMonitor) Stop() error {
 
 	slog.Info("[CommonMon] Stopping Tier 1 Common Monitor...")
 
-	// Cancel context to signal goroutines
+	// Cancel context to signal goroutines (Phase 3 DEP-03 D-10/D-12)
 	m.cancel()
 
-	// Wait for goroutines to finish
-	m.wg.Wait()
+	// Wait for goroutines to finish via the internal errgroup. context.Canceled
+	// is masked here too — Stop() returns nil on a clean shutdown per D-12;
+	// only "real" errors from a worker get logged as a warning (we still
+	// proceed to cleanup() because the context is already cancelled).
+	if err := m.eg.Wait(); err != nil && !errors.Is(err, context.Canceled) {
+		slog.Warn("commonmon errgroup returned error", "error", err.Error())
+	}
 
 	// Cleanup eBPF resources
 	m.cleanup()
