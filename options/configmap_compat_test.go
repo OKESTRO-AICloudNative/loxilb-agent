@@ -52,6 +52,15 @@ func TestConfigMapBackwardCompat(t *testing.T) {
 		"Paths default has the verbatim 8-element CUDA search list")
 	require.Equal(t, "/usr/local/lib/libvllm_markers.so", o.Paths.MarkerLibPath,
 		"Paths.MarkerLibPath default matches today's four hardcoded literal sites")
+
+	// Phase 5 CONF-02 NEW field defaults — values come from DefaultOptions
+	// since the ConfigMap doesn't include the thresholds section yet (D-20
+	// will add them post-merge). Anchors D-19 backward-compat for the three
+	// HealthScoreMin cutoff sites + the MCP analysis threshold default.
+	require.Equal(t, 0.4, o.Thresholds.HealthScoreMin,
+		"Thresholds.HealthScoreMin default matches the 3 cutoff literal sites (D-05)")
+	require.Equal(t, 100, o.Thresholds.MCPAnalysisMemoryMB,
+		"Thresholds.MCPAnalysisMemoryMB default matches MCP analysis threshold_mb fallback (analysis.go:379)")
 }
 
 // extractConfigMapData parses a Kubernetes ConfigMap YAML and returns the

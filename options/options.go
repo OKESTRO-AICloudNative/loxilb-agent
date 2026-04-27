@@ -81,6 +81,11 @@ type Options struct {
 	// Phase 5 CONF-01 — see PathsConfig docs. Defaults preserve the pre-Phase-5
 	// hardcoded literals verbatim per D-19 backward-compat.
 	Paths PathsConfig `yaml:"paths"`
+
+	// Thresholds holds operator-overridable numeric routing/analysis thresholds.
+	// Phase 5 CONF-02 — see ThresholdsConfig docs. Defaults preserve the
+	// pre-Phase-5 hardcoded literals verbatim per D-19 backward-compat.
+	Thresholds ThresholdsConfig `yaml:"thresholds"`
 }
 
 // PathsConfig groups operator-overridable library and BPF object paths.
@@ -117,6 +122,38 @@ type PathsConfig struct {
 	// the vLLM hello-trace verification monitor (pkg/gpumon/vllm_hello_monitor).
 	// Default gpu-ebpf/programs/.output/vllm_hello_trace.bpf.o.
 	VLLMHelloBPFPath string `yaml:"vllm_hello_bpf_path"`
+}
+
+// ThresholdsConfig groups operator-overridable numeric thresholds used by
+// routing decisions and MCP analysis tooling. Defaults match the pre-Phase-5
+// hardcoded literals verbatim (D-19); operators override via YAML/CLI.
+//
+// CRITICAL — D-05 cutoff vs band-edge distinction:
+//
+// HealthScoreMin is a routing CUTOFF (overall_score >= cutoff → ROUTE_IF_NEEDED;
+// below → AVOID/DO_NOT_ROUTE). It is bound at THREE sites:
+//   - pkg/gpumon/health_score.go:242 (overallScore >= 0.4)
+//   - pkg/gpumon/nvml_linux.go:470   (score.Overall >= 0.4)
+//   - pkg/gpumon/grpc.go:258         (minScore = 0.4 // Default minimum)
+//
+// FOUR additional 0.4 literals in pkg/gpumon/health_score.go (lines 115, 150,
+// 178, 226) are mathematical band-edge COEFFICIENTS in expressions of the
+// form `0.7 - 0.4*x`, `0.5 - 0.4*y`, `0.5 - 0.4*z`, `0.6 - 0.4*float64(w)`.
+// They define the SHAPE of the score curve, NOT the cutoff. They MUST stay
+// as inline math constants — externalizing them would change the band shape,
+// which is a different (incompatible) refactor. Phase 5 deliberately does
+// not touch them.
+type ThresholdsConfig struct {
+	// HealthScoreMin is the cutoff below which routing recommendations
+	// degrade from ROUTE_IF_NEEDED to AVOID/DO_NOT_ROUTE. Probability-shaped:
+	// must be in [0.0, 1.0]. Default 0.4 (Phase 1 golden fixtures + the
+	// three CUTOFF literals above).
+	HealthScoreMin float64 `yaml:"health_score_min"`
+
+	// MCPAnalysisMemoryMB is the default value for the MCP analysis tool's
+	// `threshold_mb` parameter when the inbound MCP request omits it. Read
+	// at pkg/mcp/tools/analysis.go:379 via request.GetInt fallback. Default 100.
+	MCPAnalysisMemoryMB int `yaml:"mcp_analysis_memory_mb"`
 }
 
 // liveOptions holds the current effective configuration. SetLive is called
@@ -241,6 +278,16 @@ func DefaultOptions() *Options {
 			CUDAUprobeBPFPath: "gpu-ebpf/programs/.output/cuda_runtime_trace.bpf.o",
 			VLLMMarkerBPFPath: "/etc/loxilb/ebpf/vllm_marker_uprobe.bpf.o",
 			VLLMHelloBPFPath:  "gpu-ebpf/programs/.output/vllm_hello_trace.bpf.o",
+		},
+
+		// Phase 5 CONF-02 — thresholds default block. HealthScoreMin matches the
+		// three CUTOFF literals (health_score.go:242, nvml_linux.go:470,
+		// grpc.go:258 — band-edge coefficients at health_score.go:115/150/178/226
+		// stay inline per D-05). MCPAnalysisMemoryMB matches the
+		// analysis.go:379 GetInt fallback. D-19 byte-for-byte.
+		Thresholds: ThresholdsConfig{
+			HealthScoreMin:      0.4,
+			MCPAnalysisMemoryMB: 100,
 		},
 
 		// Common Probe (Tier 1) defaults
@@ -470,22 +517,53 @@ func (o *Options) LoadConfigWithOverrides(cliOverrides map[string]bool) error {
 	return o.Validate()
 }
 
-// Validate checks configuration for consistency
+// Validate checks configuration for consistency.
+//
+// Phase 5 CONF-02 (D-06) added bounds checks for the existing tunables
+// (MapSizeProcStats / RingbufSizeMB / SamplingRate / NVML.PollingInterval /
+// MetricsInterval / Loxilb.HealthCheckInterval) and the new
+// Thresholds.{HealthScoreMin, MCPAnalysisMemoryMB} fields. Existing
+// return-on-first-error semantics are preserved here; CONF-04 (Plan 05)
+// will refactor to errors.Join for aggregate reporting.
 func (o *Options) Validate() error {
-	if o.MetricsInterval <= 0 {
-		return fmt.Errorf("metrics_interval must be positive")
+	// MetricsInterval: [100ms, 10m]
+	if o.MetricsInterval < 100*time.Millisecond || o.MetricsInterval > 10*time.Minute {
+		return fmt.Errorf("metrics_interval must be in [100ms, 10m], got %s", o.MetricsInterval)
 	}
 
-	if o.EBPF.MapSizeProcStats <= 0 {
-		return fmt.Errorf("ebpf.map_size_proc_stats must be positive")
+	// EBPF.MapSizeProcStats: [256, 1_048_576]
+	if o.EBPF.MapSizeProcStats < 256 || o.EBPF.MapSizeProcStats > 1_048_576 {
+		return fmt.Errorf("ebpf.map_size_proc_stats must be in [256, 1048576], got %d", o.EBPF.MapSizeProcStats)
 	}
 
-	if o.EBPF.RingbufSizeMB <= 0 {
-		return fmt.Errorf("ebpf.ringbuf_size_mb must be positive")
+	// EBPF.RingbufSizeMB: [1, 1024]
+	if o.EBPF.RingbufSizeMB < 1 || o.EBPF.RingbufSizeMB > 1024 {
+		return fmt.Errorf("ebpf.ringbuf_size_mb must be in [1, 1024], got %d", o.EBPF.RingbufSizeMB)
 	}
 
-	if o.EBPF.SamplingRate <= 0 || o.EBPF.SamplingRate > 1.0 {
-		return fmt.Errorf("ebpf.sampling_rate must be between 0.0 and 1.0")
+	// EBPF.SamplingRate: (0.0, 1.0]
+	if o.EBPF.SamplingRate <= 0.0 || o.EBPF.SamplingRate > 1.0 {
+		return fmt.Errorf("ebpf.sampling_rate must be in (0.0, 1.0], got %f", o.EBPF.SamplingRate)
+	}
+
+	// NVML.PollingInterval: [100ms, 1m]
+	if o.NVML.PollingInterval < 100*time.Millisecond || o.NVML.PollingInterval > time.Minute {
+		return fmt.Errorf("nvml.polling_interval must be in [100ms, 1m], got %s", o.NVML.PollingInterval)
+	}
+
+	// Loxilb.HealthCheckInterval: [10ms, 1m]
+	if o.Loxilb.HealthCheckInterval < 10*time.Millisecond || o.Loxilb.HealthCheckInterval > time.Minute {
+		return fmt.Errorf("loxilb.health_check_interval must be in [10ms, 1m], got %s", o.Loxilb.HealthCheckInterval)
+	}
+
+	// Thresholds.HealthScoreMin: [0.0, 1.0] (probability-shaped cutoff)
+	if o.Thresholds.HealthScoreMin < 0.0 || o.Thresholds.HealthScoreMin > 1.0 {
+		return fmt.Errorf("thresholds.health_score_min must be in [0.0, 1.0], got %f", o.Thresholds.HealthScoreMin)
+	}
+
+	// Thresholds.MCPAnalysisMemoryMB: >= 0
+	if o.Thresholds.MCPAnalysisMemoryMB < 0 {
+		return fmt.Errorf("thresholds.mcp_analysis_memory_mb must be >= 0, got %d", o.Thresholds.MCPAnalysisMemoryMB)
 	}
 
 	if len(o.GPUIDs) == 0 {

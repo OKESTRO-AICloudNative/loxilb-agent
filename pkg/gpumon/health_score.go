@@ -18,6 +18,10 @@
 
 package gpumon
 
+import (
+	"github.com/loxilb-io/loxilb-ebpf-agent/options"
+)
+
 // Note: HealthScore struct is defined in types.go (shared across platforms)
 // This file contains Linux-specific health scoring utilities
 
@@ -236,10 +240,20 @@ func generateRoutingRecommendation(overallScore float64, throttling bool) string
 		return "DO_NOT_ROUTE"
 	}
 
-	// Score-based recommendations
+	// Score-based recommendations.
+	// Phase 5 CONF-02: HealthScoreMin (default zero-point-four) is a routing
+	// CUTOFF read from options.Cfg().Thresholds.HealthScoreMin (NOT a band-edge
+	// math coefficient — see the 4 expressions above of the form `A - B*x`
+	// which compute band shapes and stay as inline math constants per D-05).
+	// Defensive nil guard for callers that bypass NewGPUMonitor (e.g., the
+	// golden_test.go fixture which constructs grpcServerImpl directly).
+	healthScoreMin := 0.4
+	if c := options.Cfg(); c != nil {
+		healthScoreMin = c.Thresholds.HealthScoreMin
+	}
 	if overallScore >= 0.7 {
 		return "ROUTE_HERE"
-	} else if overallScore >= 0.4 {
+	} else if overallScore >= healthScoreMin {
 		return "ROUTE_IF_NEEDED"
 	} else if overallScore >= 0.2 {
 		return "AVOID"

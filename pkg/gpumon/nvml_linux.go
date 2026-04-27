@@ -39,6 +39,7 @@ import (
 	"time"
 
 	"github.com/NVIDIA/go-nvml/pkg/nvml"
+	"github.com/loxilb-io/loxilb-ebpf-agent/options"
 )
 
 // NVMLConfig holds configuration for NVML monitor
@@ -464,10 +465,17 @@ func CalculateHealthScore(metrics *GPUMetrics, config *SimpleHealthScoreConfig) 
 		throttleScore*config.WeightThrottling +
 		errorScore*config.WeightErrors
 
+	// Phase 5 CONF-02: HealthScoreMin (default zero-point-four) cutoff is
+	// operator-tunable via options.Cfg().Thresholds.HealthScoreMin.
+	// Defensive nil guard for callers that bypass NewGPUMonitor.
+	healthScoreMin := 0.4
+	if c := options.Cfg(); c != nil {
+		healthScoreMin = c.Thresholds.HealthScoreMin
+	}
 	switch {
 	case score.Overall >= 0.7 && !metrics.IsThrottling:
 		score.Recommendation = "ROUTE_HERE"
-	case score.Overall >= 0.4 && !metrics.IsThrottling:
+	case score.Overall >= healthScoreMin && !metrics.IsThrottling:
 		score.Recommendation = "ROUTE_IF_NEEDED"
 	case score.Overall >= 0.2:
 		score.Recommendation = "AVOID"

@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/loxilb-io/loxilb-ebpf-agent/options"
 	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/mcp/clients"
 	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/mcp/discovery"
 	"github.com/mark3labs/mcp-go/mcp"
@@ -376,7 +377,15 @@ func HandleDetectMemoryLeaks(deps *AnalysisToolDeps) func(ctx context.Context, r
 
 		pid := request.GetInt("pid", 0)
 		timeRange := request.GetString("time_range", "30m")
-		thresholdMB := request.GetInt("threshold_mb", 100)
+		// Phase 5 CONF-02: MCPAnalysisMemoryMB (100 default) is operator-tunable
+		// via options.Cfg().Thresholds.MCPAnalysisMemoryMB. Defensive nil-check
+		// handles the case where SetLive has not yet run (Plan 06 moves the
+		// canonical install site to main.go; until then, NewGPUMonitor wires it).
+		defaultThresholdMB := 100
+		if c := options.Cfg(); c != nil {
+			defaultThresholdMB = c.Thresholds.MCPAnalysisMemoryMB
+		}
+		thresholdMB := request.GetInt("threshold_mb", defaultThresholdMB)
 
 		// Try agent REST API for detailed leak detection
 		result, agentErr := deps.AgentClient.DetectMemoryLeaks(ctx, agent.Address, pid, timeRange, thresholdMB)

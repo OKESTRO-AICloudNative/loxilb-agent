@@ -255,7 +255,14 @@ func (s *grpcServerImpl) QueryCapacity(ctx context.Context, req *CapacityRequest
 
 	minScore := req.MinHealthScore
 	if minScore == 0 {
+		// Phase 5 CONF-02: HealthScoreMin (default zero-point-four) is
+		// operator-tunable via options.Cfg().Thresholds.HealthScoreMin.
+		// Defensive nil guard for callers that bypass NewGPUMonitor (e.g.,
+		// golden tests that construct grpcServerImpl directly).
 		minScore = 0.4 // Default minimum
+		if c := options.Cfg(); c != nil {
+			minScore = c.Thresholds.HealthScoreMin
+		}
 	}
 
 	for deviceID, metrics := range gpuMetrics {
