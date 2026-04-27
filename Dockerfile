@@ -1,6 +1,7 @@
 # Multi-stage build for loxilb-ebpf-agent
 # Stage 1: Build eBPF programs
 FROM ubuntu:22.04 AS ebpf-builder
+# Purpose: compile gpu-ebpf programs + libbpf static lib
 
 RUN apt-get update && apt-get install -y \
     clang-14 \
@@ -23,18 +24,17 @@ WORKDIR /build
 # Copy eBPF source
 COPY gpu-ebpf/ ./gpu-ebpf/
 
-# Build libbpf
+# Build libbpf (uses submodule sources copied at line 25 — no remote clone override)
 WORKDIR /build/gpu-ebpf/libbpf/src
-RUN git clone --depth 1 https://github.com/libbpf/libbpf.git /tmp/libbpf && \
-    cp -r /tmp/libbpf/src/* . && \
-    make && mkdir -p build && DESTDIR=build make install_headers && DESTDIR=build make install
+RUN make && mkdir -p build && DESTDIR=build make install_headers && DESTDIR=build make install
 
 # Build eBPF programs
 WORKDIR /build/gpu-ebpf/kernel
-RUN make || echo "eBPF build may require BTF support - continuing..."
+RUN make
 
 # Stage 2: Build marker libraries (vLLM instrumentation)
 FROM ubuntu:22.04 AS marker-builder
+# Purpose: build vLLM instrumentation marker shared library
 
 RUN apt-get update && apt-get install -y \
     gcc \
@@ -48,10 +48,11 @@ COPY ai-framework-markers/ ./ai-framework-markers/
 
 # Build vLLM marker library
 WORKDIR /build/ai-framework-markers/vllm
-RUN make || echo "Marker build failed - continuing without markers..."
+RUN make
 
 # Stage 3: Build Go binary
 FROM golang:1.24.13 AS go-builder
+# Purpose: compile loxilb-agent Go binary linking against libgpudp.a (cgo)
 
 # Install C build dependencies (libnvidia-ml-dev intentionally absent —
 # NVML is loaded via runtime dlopen by github.com/NVIDIA/go-nvml; the
@@ -84,6 +85,7 @@ RUN CGO_ENABLED=1 GOOS=linux go build -o loxilb-agent \
 
 # Stage 4: Final runtime image
 FROM nvidia/cuda:12.2.0-base-ubuntu22.04
+# Purpose: runtime image; nvidia/cuda base provides libnvidia-ml.so for go-nvml dlopen (DEP-01)
 
 # Install runtime dependencies
 RUN apt-get update && apt-get install -y \
