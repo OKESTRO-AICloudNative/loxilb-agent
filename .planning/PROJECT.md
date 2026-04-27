@@ -71,6 +71,7 @@ The agent must reliably collect GPU metrics (via eBPF + NVML), correlate them wi
 - **Platform**: Linux production, macOS development stubs
 - **Dependencies**: Keep current major dependencies (cilium/ebpf, prometheus, grpc, mcp-go, cobra)
 - **Build discipline (D-07; phase 02.0.5)**: Every plan whose `<verify>` block touches `pkg/commonmon/`, `pkg/gpumon/`, `pkg/aimon/`, or any cgo file (any `.go` file with a `/* #cgo` preamble) MUST run `./scripts/remote-gate.sh "make build"` as a binding gate on the Linux testbed before commit. The Darwin local fast-loop (`make build && GOOS=darwin go vet ./...`) is NECESSARY but NOT SUFFICIENT — Phase 1 closed with all darwin gates green and silently broke the Linux build. Until Phase 11 CICD-07 enforces this in GitHub Actions, the policy lives here as a plan-execute discipline gate.
+- **Minimum Go toolchain: 1.21** (required by `log/slog` from DEP-02). Currently building on 1.24.x — `go.mod` declares `go 1.24.0` for stdlib improvements. Downstream forks must keep Go ≥1.21.
 
 ## Key Decisions
 

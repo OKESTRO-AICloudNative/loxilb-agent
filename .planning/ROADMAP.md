@@ -16,7 +16,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 2: Critical Bug Fixes** - Fix correctness bugs that produce wrong metrics and wrong routing decisions
 - [x] **Phase 2.0.5: Phase 1 Build-Gate Closure** - INSERTED: Resolve Linux-only build errors leaked from Phase 1's dead-code removal so `GOOS=linux go build ./...` exits 0
 - [x] **Phase 2.1: Kernel Metrics Recovery** - INSERTED: Re-implement 4 bpftime-only Prometheus metrics via kernel eBPF uprobes
-- [ ] **Phase 3: Dependency Modernization** - Replace CGO NVML with go-nvml, logrus with slog, add errgroup for lifecycle
+- [x] **Phase 3: Dependency Modernization** - Replace CGO NVML with go-nvml, logrus with slog, add errgroup for lifecycle
 - [ ] **Phase 4: Build System & Stub Consistency** - Simplify Makefile/Dockerfile and normalize platform stub patterns
 - [ ] **Phase 5: Dynamic Configuration** - Move all hardcoded paths and constants to validated configuration
 - [ ] **Phase 6: Production Hardening** - Add health endpoints, graceful shutdown, self-metrics, and error handling
@@ -113,7 +113,16 @@ Plans:
   3. Agent shutdown completes within a bounded timeout using errgroup -- no `time.Sleep` calls in shutdown paths
   4. Dockerfile builds successfully with the simplified dependency set (no bpftime stage, no libnvidia-ml-dev)
   5. `go.mod` declares `go 1.21` or higher (required by log/slog from DEP-02)
-**Plans**: TBD
+**Plans**: 8 plans
+Plans:
+- [x] 03-01-PLAN.md — Wave 0 t.Skip scaffolds for DEP-01 D-02 + DEP-03 D-10/D-11 (commit #1)
+- [x] 03-02-PLAN.md — DEP-01 NVML rewrite on go-nvml + un-gate nvml_graceful_test.go (commit #2)
+- [x] 03-03-PLAN.md — DEP-02 part 1/4: pkg/gpumon logrus → slog (commit #3)
+- [x] 03-04-PLAN.md — DEP-02 part 2/4: pkg/commonmon logrus → slog (commit #4)
+- [x] 03-05-PLAN.md — DEP-02 part 3/4: pkg/mcp logrus → slog (commit #5)
+- [x] 03-06-PLAN.md — DEP-02 close part 4/4: main.go logrus → slog + go.mod prune (commit #6)
+- [x] 03-07-PLAN.md — DEP-03 errgroup + bounded 10s shutdown (commit #7)
+- [x] 03-08-PLAN.md — DEP-04 Dockerfile annotation + DEP-05 policy + docs alignment (commit #8)
 
 ### Phase 4: Build System & Stub Consistency
 **Goal**: Any developer can build and cross-compile the agent with a clear, minimal Makefile and consistent platform stubs
@@ -228,7 +237,7 @@ Phases execute in numeric order: 1 -> 2 -> 2.0.5 -> 2.1 -> 3 -> 4 -> 5 -> 6 -> 7
 | 2. Critical Bug Fixes | 6/7 | In Progress | - |
 | 2.0.5. Phase 1 Build-Gate Closure | 0/2 | Not started | - |
 | 2.1. Kernel Metrics Recovery | 5/5 | Complete | 2026-04-26 |
-| 3. Dependency Modernization | 7/8 | In progress | 2026-04-27 |
+| 3. Dependency Modernization | 8/8 | Complete | 2026-04-26 |
 | 4. Build System & Stub Consistency | 0/TBD | Not started | - |
 | 5. Dynamic Configuration | 0/TBD | Not started | - |
 | 6. Production Hardening | 0/TBD | Not started | - |

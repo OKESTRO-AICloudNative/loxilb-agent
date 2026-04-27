@@ -53,7 +53,9 @@ RUN make || echo "Marker build failed - continuing without markers..."
 # Stage 3: Build Go binary
 FROM golang:1.24.13 AS go-builder
 
-# Install C build dependencies
+# Install C build dependencies (libnvidia-ml-dev intentionally absent —
+# NVML is loaded via runtime dlopen by github.com/NVIDIA/go-nvml; the
+# nvidia/cuda runtime base image provides libnvidia-ml.so. See DEP-01.)
 RUN apt-get update && apt-get install -y \
     libbpf-dev \
     libelf-dev \

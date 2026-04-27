@@ -59,11 +59,11 @@
 
 - [x] **DEP-01
 **: NVML CGO bridge (86 inline C wrapper functions) replaced with NVIDIA/go-nvml -- runtime dlopen, no build-time libnvidia-ml-dev dependency (NOTE: go-nvml still uses CGO internally for dlopen; `nvml.Init()` returns error at runtime when lib absent, which may make NVML stub files partially redundant — coordinate with STUB-01 in Phase 4)
-- [ ] **DEP-02**: logrus replaced with stdlib log/slog -- structured JSON logging, zero external dependency
+- [x] **DEP-02**: logrus replaced with stdlib log/slog -- structured JSON logging, zero external dependency
 - [x] **DEP-03
 **: Goroutine lifecycle managed via errgroup -- replaces time.Sleep(2s) shutdown with coordinated drain and timeout
-- [ ] **DEP-04**: Dockerfile updated to reflect removed bpftime dependencies and new go-nvml approach
-- [ ] **DEP-05**: Go toolchain minimum version ≥ 1.21 declared in `go.mod` (required by `log/slog` from DEP-02); documented in PROJECT.md and CONTRIBUTING notes
+- [x] **DEP-04**: Dockerfile updated to reflect removed bpftime dependencies and new go-nvml approach
+- [x] **DEP-05**: Go toolchain minimum version ≥ 1.21 declared in `go.mod` (required by `log/slog` from DEP-02); documented in PROJECT.md and CONTRIBUTING notes
 
 ### Dynamic Configuration
 
@@ -205,11 +205,11 @@
 | METRICS-01b | Phase 2.1: Kernel Metrics Recovery | Complete |
 | METRICS-01c | Phase 2.1: Kernel Metrics Recovery | Complete |
 | METRICS-01d | Phase 2.1: Kernel Metrics Recovery | Complete |
-| DEP-01 | Phase 3: Dependency Modernization | Pending |
-| DEP-02 | Phase 3: Dependency Modernization | Pending |
-| DEP-03 | Phase 3: Dependency Modernization | Pending |
-| DEP-04 | Phase 3: Dependency Modernization | Pending |
-| DEP-05 | Phase 3: Dependency Modernization | Pending |
+| DEP-01 | Phase 3: Dependency Modernization | Complete |
+| DEP-02 | Phase 3: Dependency Modernization | Complete |
+| DEP-03 | Phase 3: Dependency Modernization | Complete |
+| DEP-04 | Phase 3: Dependency Modernization | Complete |
+| DEP-05 | Phase 3: Dependency Modernization | Complete |
 | BUILD-01 | Phase 4: Build System & Stub Consistency | Pending |
 | BUILD-02 | Phase 4: Build System & Stub Consistency | Pending |
 | BUILD-03 | Phase 4: Build System & Stub Consistency | Pending |
@@ -281,4 +281,5 @@
 
 ---
 *Requirements defined: 2026-03-29*
-*Last updated: 2026-04-20 — Step 0 review additions: METRICS-01a-d (Phase 2.1), DEP-05 (Go ≥1.21), CONF-06 (SIGHUP hot-reload), SEC-01 (gRPC TLS), MON-01/02/03 (probe impls promoted from v2), K8S-07 (CAP_BPF), K8S-08 (auto-discovery promoted from v2 OPS-01), PKG-08 (release hosting + cosign + SBOM), SUPPORT-01 (kernel/K8s matrix). Wording fixes: BUG-01 TODO-comment note, BUG-04/STUB-01 scope disambiguation, CONF-03 namespace wording, CICD-03 60% threshold. Earlier (2026-03-30): BUG-01 corrected (ebpf.PossibleCPU), BUG-04 clarified, K8S-01/02 scoped down, CONF-04 security added, DEP-01/PKG-03 annotated, TEST-00 added, traceability phase numbers fixed.*
+*Last updated: 2026-04-26 — Phase 3 (DEP-01..05) closed; logrus removed; NVML on go-nvml; bounded errgroup shutdown.*
+*Previous: 2026-04-20 — Step 0 review additions: METRICS-01a-d (Phase 2.1), DEP-05 (Go ≥1.21), CONF-06 (SIGHUP hot-reload), SEC-01 (gRPC TLS), MON-01/02/03 (probe impls promoted from v2), K8S-07 (CAP_BPF), K8S-08 (auto-discovery promoted from v2 OPS-01), PKG-08 (release hosting + cosign + SBOM), SUPPORT-01 (kernel/K8s matrix). Wording fixes: BUG-01 TODO-comment note, BUG-04/STUB-01 scope disambiguation, CONF-03 namespace wording, CICD-03 60% threshold. Earlier (2026-03-30): BUG-01 corrected (ebpf.PossibleCPU), BUG-04 clarified, K8S-01/02 scoped down, CONF-04 security added, DEP-01/PKG-03 annotated, TEST-00 added, traceability phase numbers fixed.*
