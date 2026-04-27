@@ -25,7 +25,6 @@ import (
 	"time"
 
 	"github.com/cilium/ebpf"
-	"github.com/sirupsen/logrus"
 )
 
 // NetworkCollector processes network probe events
@@ -96,14 +95,14 @@ func (c *NetworkCollector) UpdateMetricsFromBPFMaps() error {
 	// Read from stats map
 	if c.statsMapFD >= 0 {
 		if err := c.readStatsMap(); err != nil {
-			logrus.WithError(err).Warn("[NetworkCollector] Failed to read stats map")
+			slog.Warn("network collector failed to read stats map", "error", err.Error())
 		}
 	}
 
 	// Read from connection tracker map
 	if c.connTrackerFD >= 0 {
 		if err := c.readConnTrackerMap(); err != nil {
-			logrus.WithError(err).Warn("[NetworkCollector] Failed to read connection tracker map")
+			slog.Warn("network collector failed to read connection tracker map", "error", err.Error())
 		}
 	}
 
@@ -118,18 +117,18 @@ func (c *NetworkCollector) readStatsMap() error {
 	// cached once at NewNetworkCollector construction (see field docstring).
 	perCPUData, err := reader.ReadPerCPUArray(0, 128, c.numCPUs)
 	if err != nil {
-		logrus.WithError(err).Warn("[NetworkCollector] Failed to read per-CPU stats array")
+		slog.Warn("network collector failed to read per-CPU stats array", "error", err.Error())
 		return fmt.Errorf("failed to read per-CPU stats: %w", err)
 	}
 
-	logrus.Debugf("[NetworkCollector] Read per-CPU data: %d CPUs", len(perCPUData))
+	slog.Debug("network collector read per-CPU data", "cpus", len(perCPUData))
 
 	// Aggregate stats across all CPUs
 	var totalStats Tier1Stats
 	for i, cpuData := range perCPUData {
 		stats, err := ParseTier1Stats(cpuData)
 		if err != nil {
-			logrus.WithError(err).Warnf("[NetworkCollector] Failed to parse stats for CPU %d", i)
+			slog.Warn("network collector failed to parse stats", "cpu", i, "error", err.Error())
 			continue
 		}
 		totalStats.EventsTotal += stats.EventsTotal
@@ -138,8 +137,10 @@ func (c *NetworkCollector) readStatsMap() error {
 		totalStats.BytesSubmitted += stats.BytesSubmitted
 	}
 
-	logrus.Debugf("[NetworkCollector] Aggregated stats: events=%d, dropped=%d, bytes=%d",
-		totalStats.EventsTotal, totalStats.EventsDropped, totalStats.BytesSubmitted)
+	slog.Debug("network collector aggregated stats",
+		"events", totalStats.EventsTotal,
+		"dropped", totalStats.EventsDropped,
+		"bytes", totalStats.BytesSubmitted)
 
 	// Calculate deltas since last read
 	deltaEvents := totalStats.EventsTotal - c.lastEventsTotal
@@ -156,7 +157,7 @@ func (c *NetworkCollector) readStatsMap() error {
 	// Update Prometheus metrics with deltas
 	if deltaEvents > 0 {
 		c.metrics.commonProbeEventsTotal.WithLabelValues("network").Add(float64(deltaEvents))
-		logrus.Debugf("[NetworkCollector] Added %d events to metric", deltaEvents)
+		slog.Debug("network collector added events to metric", "delta_events", deltaEvents)
 	}
 	if deltaDropped > 0 {
 		c.metrics.commonProbeEventsDropped.WithLabelValues().Add(float64(deltaDropped))
@@ -166,7 +167,7 @@ func (c *NetworkCollector) readStatsMap() error {
 	}
 	if deltaBytes > 0 {
 		c.metrics.commonProbeBytesSubmitted.WithLabelValues().Add(float64(deltaBytes))
-		logrus.Debugf("[NetworkCollector] Added %d bytes to metric", deltaBytes)
+		slog.Debug("network collector added bytes to metric", "delta_bytes", deltaBytes)
 	}
 
 	return nil
@@ -177,8 +178,11 @@ func (c *NetworkCollector) readConnTrackerMap() error {
 	// Get aggregated stats from the Go ConnectionTracker (not BPF map)
 	stats := c.connTracker.GetConnectionStats()
 
-	logrus.Debugf("[NetworkCollector] Connection tracker: connections=%d, sent=%d, recv=%d, retrans=%d",
-		stats.TotalConnections, stats.TotalBytesSent, stats.TotalBytesRecv, stats.TotalRetrans)
+	slog.Debug("network collector connection tracker stats",
+		"connections", stats.TotalConnections,
+		"sent", stats.TotalBytesSent,
+		"recv", stats.TotalBytesRecv,
+		"retrans", stats.TotalRetrans)
 
 	// Calculate deltas for cumulative counters
 	deltaSent := stats.TotalBytesSent - c.lastBytesSent
@@ -193,11 +197,11 @@ func (c *NetworkCollector) readConnTrackerMap() error {
 	// Update aggregate metrics with deltas
 	if deltaSent > 0 {
 		c.metrics.networkBytesSent.WithLabelValues(c.metrics.instanceID, "0").Add(float64(deltaSent))
-		logrus.Debugf("[NetworkCollector] Added %d bytes sent to metric", deltaSent)
+		slog.Debug("network collector added bytes sent to metric", "delta_sent", deltaSent)
 	}
 	if deltaRecv > 0 {
 		c.metrics.networkBytesReceived.WithLabelValues(c.metrics.instanceID, "0").Add(float64(deltaRecv))
-		logrus.Debugf("[NetworkCollector] Added %d bytes recv to metric", deltaRecv)
+		slog.Debug("network collector added bytes recv to metric", "delta_recv", deltaRecv)
 	}
 
 	// Set active connection count (gauge, not cumulative)
@@ -265,7 +269,7 @@ func (c *NetworkCollector) ProcessEvent(data []byte) error {
 		return c.processConnClosed(data)
 	default:
 		c.metrics.commonProbeEventsDropped.WithLabelValues().Inc()
-		logrus.Warnf("[NetworkCollector] Unknown network event type: 0x%02x", eventType)
+		slog.Warn("network collector unknown event type", "event_type", fmt.Sprintf("0x%02x", eventType))
 		return fmt.Errorf("unknown network event type: 0x%02x", eventType)
 	}
 }
@@ -274,7 +278,7 @@ func (c *NetworkCollector) processTCPSend(data []byte) error {
 	evt := &NetTCPEvent{}
 	if err := evt.Parse(data); err != nil {
 		c.metrics.commonProbeEventsDropped.WithLabelValues().Inc()
-		logrus.WithError(err).Warn("[NetworkCollector] Failed to parse TCP send event")
+		slog.Warn("network collector failed to parse TCP send event", "error", err.Error())
 		return err
 	}
 
@@ -288,10 +292,6 @@ func (c *NetworkCollector) processTCPSend(data []byte) error {
 		latencyMs := float64(evt.LatencyNs) / 1e6
 		sportStr := fmt.Sprintf("%d", evt.Sport)
 		dportStr := fmt.Sprintf("%d", evt.Dport)
-
-		// logrus.Debugf("[NetworkCollector] TCP Send RTT: %s:%d -> %s:%d, latency_ns=%d (%.3fms), bytes=%d",
-		// 	uint32ToIP(evt.Saddr), evt.Sport, uint32ToIP(evt.Daddr), evt.Dport,
-		// 	evt.LatencyNs, latencyMs, evt.Bytes)
 
 		// Update latency histogram (NEW: Correct implementation for percentiles)
 		latencySec := float64(evt.LatencyNs) / 1e9 // Convert to seconds for histogram
@@ -307,10 +307,6 @@ func (c *NetworkCollector) processTCPSend(data []byte) error {
 		c.metrics.networkRTTMinMs.WithLabelValues().Set(latencyMs)
 		c.metrics.networkRTTMaxMs.WithLabelValues().Set(latencyMs)
 	}
-	// } else {
-	// 	logrus.Debugf("[NetworkCollector] TCP Send: %s:%d -> %s:%d, bytes=%d (no latency - from kprobe entry)",
-	// 		uint32ToIP(evt.Saddr), evt.Sport, uint32ToIP(evt.Daddr), evt.Dport, evt.Bytes)
-	// }
 
 	return nil
 }
@@ -319,7 +315,7 @@ func (c *NetworkCollector) processTCPRecv(data []byte) error {
 	evt := &NetTCPEvent{}
 	if err := evt.Parse(data); err != nil {
 		c.metrics.commonProbeEventsDropped.WithLabelValues().Inc()
-		logrus.WithError(err).Warn("[NetworkCollector] Failed to parse TCP recv event")
+		slog.Warn("network collector failed to parse TCP recv event", "error", err.Error())
 		return err
 	}
 
@@ -334,9 +330,14 @@ func (c *NetworkCollector) processTCPRecv(data []byte) error {
 		sportStr := fmt.Sprintf("%d", evt.Sport)
 		dportStr := fmt.Sprintf("%d", evt.Dport)
 
-		logrus.Debugf("[NetworkCollector] TCP Recv RTT: %s:%d -> %s:%d, latency_ns=%d (%.3fms), bytes=%d",
-			uint32ToIP(evt.Saddr), evt.Sport, uint32ToIP(evt.Daddr), evt.Dport,
-			evt.LatencyNs, latencyMs, evt.Bytes)
+		slog.Debug("network collector TCP recv RTT",
+			"saddr", uint32ToIP(evt.Saddr),
+			"sport", evt.Sport,
+			"daddr", uint32ToIP(evt.Daddr),
+			"dport", evt.Dport,
+			"latency_ns", evt.LatencyNs,
+			"latency_ms", latencyMs,
+			"bytes", evt.Bytes)
 
 		// Update latency histogram (NEW: Correct implementation for percentiles)
 		latencySec := float64(evt.LatencyNs) / 1e9 // Convert to seconds for histogram
@@ -352,8 +353,12 @@ func (c *NetworkCollector) processTCPRecv(data []byte) error {
 		c.metrics.networkRTTMinMs.WithLabelValues().Set(latencyMs)
 		c.metrics.networkRTTMaxMs.WithLabelValues().Set(latencyMs)
 	} else {
-		logrus.Debugf("[NetworkCollector] TCP Recv: %s:%d -> %s:%d, bytes=%d (no latency - from kprobe entry)",
-			uint32ToIP(evt.Saddr), evt.Sport, uint32ToIP(evt.Daddr), evt.Dport, evt.Bytes)
+		slog.Debug("network collector TCP recv (no latency - kprobe entry)",
+			"saddr", uint32ToIP(evt.Saddr),
+			"sport", evt.Sport,
+			"daddr", uint32ToIP(evt.Daddr),
+			"dport", evt.Dport,
+			"bytes", evt.Bytes)
 	}
 
 	return nil
@@ -411,12 +416,11 @@ func (c *NetworkCollector) processRetransmit(data []byte) error {
 	c.connTracker.GetOrCreate(connKey) // Ensure connection exists
 	c.connTracker.RecordRetrans(connKey)
 
-	logrus.WithFields(logrus.Fields{
-		"connection":    connKey.String(),
-		"seq":           evt.Seq,
-		"retrans_count": evt.RetransCount,
-		"rto_us":        evt.RTOUs,
-	}).Debug("TCP retransmission detected")
+	slog.Debug("TCP retransmission detected",
+		"connection", connKey.String(),
+		"seq", evt.Seq,
+		"retrans_count", evt.RetransCount,
+		"rto_us", evt.RTOUs)
 
 	return nil
 }
@@ -432,11 +436,10 @@ func (c *NetworkCollector) processStateChange(data []byte) error {
 
 	connKey := FormatConnKeyFromUint32(evt.Saddr, evt.Daddr, evt.Sport, evt.Dport)
 
-	logrus.WithFields(logrus.Fields{
-		"connection": connKey.String(),
-		"old_state":  evt.OldState,
-		"new_state":  evt.NewState,
-	}).Debug("TCP state change")
+	slog.Debug("TCP state change",
+		"connection", connKey.String(),
+		"old_state", evt.OldState,
+		"new_state", evt.NewState)
 
 	return nil
 }
@@ -462,11 +465,10 @@ func (c *NetworkCollector) processConnEstablished(data []byte) error {
 	c.metrics.networkConnectionsActive.WithLabelValues(c.metrics.instanceID, "0", "tcp").Set(float64(len(c.activeConns)))
 	c.mu.Unlock()
 
-	logrus.WithFields(logrus.Fields{
-		"connection": connKey.String(),
-		"pid":        evt.PID,
-		"state":      evt.State,
-	}).Debug("Connection established")
+	slog.Debug("connection established",
+		"connection", connKey.String(),
+		"pid", evt.PID,
+		"state", evt.State)
 
 	return nil
 }
@@ -491,9 +493,8 @@ func (c *NetworkCollector) processConnClosed(data []byte) error {
 	c.metrics.networkConnectionsActive.WithLabelValues(c.metrics.instanceID, "0", "tcp").Set(float64(len(c.activeConns)))
 	c.mu.Unlock()
 
-	logrus.WithFields(logrus.Fields{
-		"connection": connKey.String(),
-	}).Debug("Connection closed")
+	slog.Debug("connection closed",
+		"connection", connKey.String())
 
 	return nil
 }

@@ -192,13 +192,13 @@ import "C"
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 	"unsafe"
 
 	"github.com/loxilb-io/loxilb-ebpf-agent/options"
 	"github.com/prometheus/client_golang/prometheus"
-	"github.com/sirupsen/logrus"
 )
 
 // Global handle registry for monitors (avoids CGO pointer issues)
@@ -390,7 +390,7 @@ func NewCommonMonitor(config *CommonMonitorConfig, opts *options.Options) (*Comm
 		m.thermalCollector = NewThermalCollector(metrics)
 	}
 
-	logrus.Info("[CommonMon] Tier 1 Common Monitor created successfully")
+	slog.Info("[CommonMon] Tier 1 Common Monitor created successfully")
 	return m, nil
 }
 
@@ -408,7 +408,7 @@ func (m *CommonMonitor) Start() error {
 	m.running = true
 	m.mu.Unlock()
 
-	logrus.Info("[CommonMon] Starting Tier 1 Common Monitor...")
+	slog.Info("[CommonMon] Starting Tier 1 Common Monitor...")
 
 	// Phase 2: Load eBPF programs
 	if m.config.EnableNetwork {
@@ -423,9 +423,9 @@ func (m *CommonMonitor) Start() error {
 
 	// Configure PID filter if specified
 	if len(m.config.TracePIDs) > 0 {
-		logrus.Infof("[CommonMon] Configuring PID filter for %d PIDs", len(m.config.TracePIDs))
+		slog.Info("[CommonMon] Configuring PID filter", "pid_count", len(m.config.TracePIDs))
 		if err := m.updatePIDFilterMap(); err != nil {
-			logrus.Warnf("[CommonMon] Failed to update PID filter: %v", err)
+			slog.Warn("[CommonMon] Failed to update PID filter", "error", err.Error())
 		}
 	}
 
@@ -437,13 +437,13 @@ func (m *CommonMonitor) Start() error {
 	m.wg.Add(1)
 	go m.safetyBreaker.Monitor(m.ctx, &m.wg)
 
-	logrus.Info("[CommonMon] Tier 1 Common Monitor started successfully")
+	slog.Info("[CommonMon] Tier 1 Common Monitor started successfully")
 	return nil
 }
 
 // loadNetworkProbes loads and attaches network eBPF programs
 func (m *CommonMonitor) loadNetworkProbes() error {
-	logrus.Info("[CommonMon] Loading network eBPF programs...")
+	slog.Info("[CommonMon] Loading network eBPF programs...")
 
 	// Default paths if not specified
 	if m.config.NetworkKprobePath == "" {
@@ -458,7 +458,7 @@ func (m *CommonMonitor) loadNetworkProbes() error {
 	if m.networkKprobeObj == nil {
 		return fmt.Errorf("failed to load network kprobe BPF object from %s", m.config.NetworkKprobePath)
 	}
-	logrus.Infof("[CommonMon] ✅ Loaded network kprobe BPF object: %s", m.config.NetworkKprobePath)
+	slog.Info("[CommonMon] ✅ Loaded network kprobe BPF object", "path", m.config.NetworkKprobePath)
 
 	// Attach kprobe to tcp_sendmsg
 	cProgSend := C.CString("tier1_tcp_sendmsg")
@@ -472,7 +472,7 @@ func (m *CommonMonitor) loadNetworkProbes() error {
 		m.networkKprobeObj = nil
 		return fmt.Errorf("failed to attach kprobe to tcp_sendmsg")
 	}
-	logrus.Info("[CommonMon] ✅ Attached kprobe to tcp_sendmsg")
+	slog.Info("[CommonMon] ✅ Attached kprobe to tcp_sendmsg")
 
 	// Attach kretprobe to tcp_sendmsg for latency measurement
 	cProgSendRet := C.CString("tier1_tcp_sendmsg_ret")
@@ -480,10 +480,10 @@ func (m *CommonMonitor) loadNetworkProbes() error {
 
 	m.kretprobeSendMsg = C.attach_kretprobe(m.networkKprobeObj, cProgSendRet, cFuncSend)
 	if m.kretprobeSendMsg == nil {
-		logrus.Warn("[CommonMon] ⚠️  Failed to attach kretprobe to tcp_sendmsg (latency tracking disabled)")
+		slog.Warn("[CommonMon] ⚠️  Failed to attach kretprobe to tcp_sendmsg (latency tracking disabled)")
 		// Don't fail - kretprobe is optional for latency tracking
 	} else {
-		logrus.Info("[CommonMon] ✅ Attached kretprobe to tcp_sendmsg (latency tracking enabled)")
+		slog.Info("[CommonMon] ✅ Attached kretprobe to tcp_sendmsg (latency tracking enabled)")
 	}
 
 	// Attach kprobe to tcp_recvmsg
@@ -500,7 +500,7 @@ func (m *CommonMonitor) loadNetworkProbes() error {
 		m.networkKprobeObj = nil
 		return fmt.Errorf("failed to attach kprobe to tcp_recvmsg")
 	}
-	logrus.Info("[CommonMon] ✅ Attached kprobe to tcp_recvmsg")
+	slog.Info("[CommonMon] ✅ Attached kprobe to tcp_recvmsg")
 
 	// Attach kprobe to tcp_retransmit_skb
 	cProgRetrans := C.CString("tier1_tcp_retransmit")
@@ -519,7 +519,7 @@ func (m *CommonMonitor) loadNetworkProbes() error {
 		m.networkKprobeObj = nil
 		return fmt.Errorf("failed to attach kprobe to tcp_retransmit_skb")
 	}
-	logrus.Info("[CommonMon] ✅ Attached kprobe to tcp_retransmit_skb")
+	slog.Info("[CommonMon] ✅ Attached kprobe to tcp_retransmit_skb")
 
 	// Attach kprobe to tcp_v4_connect for connection establishment
 	cProgConnect := C.CString("tier1_tcp_v4_connect")
@@ -529,10 +529,10 @@ func (m *CommonMonitor) loadNetworkProbes() error {
 
 	m.kprobeConnect = C.attach_kprobe(m.networkKprobeObj, cProgConnect, cFuncConnect)
 	if m.kprobeConnect == nil {
-		logrus.Warn("[CommonMon] ⚠️  Failed to attach kprobe to tcp_v4_connect (connection tracking limited)")
+		slog.Warn("[CommonMon] ⚠️  Failed to attach kprobe to tcp_v4_connect (connection tracking limited)")
 		// Don't fail - connection tracking is optional
 	} else {
-		logrus.Info("[CommonMon] ✅ Attached kprobe to tcp_v4_connect")
+		slog.Info("[CommonMon] ✅ Attached kprobe to tcp_v4_connect")
 
 		// Attach kretprobe for connection success
 		cProgConnectRet := C.CString("tier1_tcp_v4_connect_ret")
@@ -540,9 +540,9 @@ func (m *CommonMonitor) loadNetworkProbes() error {
 
 		m.kretprobeConnect = C.attach_kretprobe(m.networkKprobeObj, cProgConnectRet, cFuncConnect)
 		if m.kretprobeConnect == nil {
-			logrus.Warn("[CommonMon] ⚠️  Failed to attach kretprobe to tcp_v4_connect")
+			slog.Warn("[CommonMon] ⚠️  Failed to attach kretprobe to tcp_v4_connect")
 		} else {
-			logrus.Info("[CommonMon] ✅ Attached kretprobe to tcp_v4_connect (connection establishment tracking enabled)")
+			slog.Info("[CommonMon] ✅ Attached kretprobe to tcp_v4_connect (connection establishment tracking enabled)")
 		}
 	}
 
@@ -554,10 +554,10 @@ func (m *CommonMonitor) loadNetworkProbes() error {
 
 	m.kprobeClose = C.attach_kprobe(m.networkKprobeObj, cProgClose, cFuncClose)
 	if m.kprobeClose == nil {
-		logrus.Warn("[CommonMon] ⚠️  Failed to attach kprobe to tcp_close (connection termination tracking limited)")
+		slog.Warn("[CommonMon] ⚠️  Failed to attach kprobe to tcp_close (connection termination tracking limited)")
 		// Don't fail - connection tracking is optional
 	} else {
-		logrus.Info("[CommonMon] ✅ Attached kprobe to tcp_close")
+		slog.Info("[CommonMon] ✅ Attached kprobe to tcp_close")
 	}
 
 	// Get ring buffer FD
@@ -570,7 +570,7 @@ func (m *CommonMonitor) loadNetworkProbes() error {
 		return fmt.Errorf("failed to get ring buffer FD")
 	}
 	m.ringbufFD = int(ringbufFD)
-	logrus.Infof("[CommonMon] ✅ Ring buffer FD: %d", m.ringbufFD)
+	slog.Info("[CommonMon] ✅ Ring buffer FD acquired", "ringbuf_fd", m.ringbufFD)
 
 	// Register monitor and get handle (avoids CGO pointer issues)
 	m.handle = registerCommonMonitor(m)
@@ -582,7 +582,7 @@ func (m *CommonMonitor) loadNetworkProbes() error {
 		unregisterCommonMonitor(m.handle)
 		return fmt.Errorf("failed to create ring buffer reader")
 	}
-	logrus.Info("[CommonMon] ✅ Ring buffer reader created successfully")
+	slog.Info("[CommonMon] ✅ Ring buffer reader created successfully")
 
 	// Get BPF map FDs
 	cStatsMap := C.CString("tier1_stats_map")
@@ -599,10 +599,10 @@ func (m *CommonMonitor) loadNetworkProbes() error {
 	// Pass BPF map FDs to network collector for reading
 	if m.networkCollector != nil {
 		m.networkCollector.SetBPFMapFDs(m.statsMapFD, m.connTrackerFD)
-		logrus.Info("[CommonMon] ✅ BPF map FDs passed to NetworkCollector")
+		slog.Info("[CommonMon] ✅ BPF map FDs passed to NetworkCollector")
 	}
 
-	logrus.Info("[CommonMon] ✅ Network probes loaded and attached successfully")
+	slog.Info("[CommonMon] ✅ Network probes loaded and attached successfully")
 	return nil
 }
 
@@ -662,7 +662,7 @@ func (m *CommonMonitor) updatePIDFilterMap() error {
 
 	// Phase 2: BPF syscall to update map entries with PIDs — not yet implemented
 	// For now, log that it's not yet implemented
-	logrus.Warn("[CommonMon] PID filter map update not yet fully implemented")
+	slog.Warn("[CommonMon] PID filter map update not yet fully implemented")
 	return nil
 }
 
@@ -670,7 +670,7 @@ func (m *CommonMonitor) updatePIDFilterMap() error {
 func (m *CommonMonitor) processEvents() {
 	defer m.wg.Done()
 
-	logrus.Info("[CommonMon] Event processing loop started")
+	slog.Info("[CommonMon] Event processing loop started")
 
 	// Start a separate goroutine for periodic stats updates from BPF maps
 	m.wg.Add(1)
@@ -682,7 +682,7 @@ func (m *CommonMonitor) processEvents() {
 		for {
 			select {
 			case <-m.ctx.Done():
-				logrus.Debug("[CommonMon] Stats update loop stopped")
+				slog.Debug("[CommonMon] Stats update loop stopped")
 				return
 			case <-ticker.C:
 				m.updateStats()
@@ -692,25 +692,25 @@ func (m *CommonMonitor) processEvents() {
 
 	// Check if ring buffer is available
 	if m.ringbuf == nil {
-		logrus.Warn("[CommonMon] Ring buffer not available, stats-only mode")
+		slog.Warn("[CommonMon] Ring buffer not available, stats-only mode")
 		<-m.ctx.Done()
 		return
 	}
 
-	logrus.Info("[CommonMon] Ring buffer polling started (libbpf pattern)")
+	slog.Info("[CommonMon] Ring buffer polling started (libbpf pattern)")
 
 	// Main event polling loop using libbpf's ring_buffer__poll
 	for {
 		select {
 		case <-m.ctx.Done():
-			logrus.Info("[CommonMon] Event processing stopped")
+			slog.Info("[CommonMon] Event processing stopped")
 			return
 		default:
 			// Poll ring buffer with 100ms timeout
 			// Callback goHandleCommonProbeEvent will be invoked for each event
 			ret := C.poll_common_probe_ringbuf(m.ringbuf, 100)
 			if ret < 0 {
-				logrus.WithField("ret", ret).Debug("[CommonMon] Ring buffer poll error")
+				slog.Debug("[CommonMon] Ring buffer poll error", "ret", ret)
 			}
 		}
 	}
@@ -734,7 +734,7 @@ func goHandleCommonProbeEvent(handle C.uintptr_t, data unsafe.Pointer, size C.si
 
 	if collector != nil {
 		if err := collector.ProcessEvent(eventData); err != nil {
-			logrus.WithError(err).Debug("[CommonMon] Event processing error")
+			slog.Debug("[CommonMon] Event processing error", "error", err.Error())
 			return -1
 		}
 	}
@@ -757,12 +757,12 @@ func (m *CommonMonitor) updateStats() {
 	// Update network metrics from BPF maps
 	if networkCollector != nil {
 		if err := networkCollector.UpdateMetricsFromBPFMaps(); err != nil {
-			logrus.WithError(err).Debug("[CommonMon] Failed to update network metrics")
+			slog.Debug("[CommonMon] Failed to update network metrics", "error", err.Error())
 		}
 	}
 
 	// Phase 7 MON-01/02/03: Update scheduler, memory, thermal metrics when ProbeProvider plugins are implemented
-	logrus.Debug("[CommonMon] Statistics updated from BPF maps")
+	slog.Debug("[CommonMon] Statistics updated from BPF maps")
 }
 
 // Stop gracefully shuts down the monitor
@@ -775,7 +775,7 @@ func (m *CommonMonitor) Stop() error {
 	m.stopped = true
 	m.mu.Unlock()
 
-	logrus.Info("[CommonMon] Stopping Tier 1 Common Monitor...")
+	slog.Info("[CommonMon] Stopping Tier 1 Common Monitor...")
 
 	// Cancel context to signal goroutines
 	m.cancel()
@@ -790,7 +790,7 @@ func (m *CommonMonitor) Stop() error {
 	m.running = false
 	m.mu.Unlock()
 
-	logrus.Info("[CommonMon] Tier 1 Common Monitor stopped successfully")
+	slog.Info("[CommonMon] Tier 1 Common Monitor stopped successfully")
 	return nil
 }
 
@@ -799,12 +799,12 @@ func (m *CommonMonitor) cleanup() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	logrus.Info("[CommonMon] Cleaning up eBPF resources...")
+	slog.Info("[CommonMon] Cleaning up eBPF resources...")
 
 	// Detach network probes
 	if m.config.EnableNetwork {
 		m.detachNetworkProbes()
-		logrus.Info("[CommonMon] ✅ Network probes detached")
+		slog.Info("[CommonMon] ✅ Network probes detached")
 	}
 
 	// Reset FDs
@@ -813,12 +813,12 @@ func (m *CommonMonitor) cleanup() {
 	m.connTrackerFD = -1
 	m.pidFilterFD = -1
 
-	logrus.Info("[CommonMon] Cleanup complete")
+	slog.Info("[CommonMon] Cleanup complete")
 }
 
 // detachAllProbes is called by safety breaker when limits exceeded
 func (m *CommonMonitor) detachAllProbes() {
-	logrus.Warn("[CommonMon] Safety breaker triggered - detaching all probes!")
+	slog.Warn("[CommonMon] Safety breaker triggered - detaching all probes!")
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -831,7 +831,7 @@ func (m *CommonMonitor) detachAllProbes() {
 	// Phase 7 MON-01/02/03: Detach scheduler, memory, thermal probes when ProbeProvider plugins are implemented
 
 	m.metrics.safetyBreakerTriggered.WithLabelValues().Inc()
-	logrus.Error("[CommonMon] All common probes detached due to safety limits")
+	slog.Error("[CommonMon] All common probes detached due to safety limits")
 }
 
 // Metrics returns the Prometheus metrics registry
@@ -899,7 +899,7 @@ func (m *CommonMonitor) UpdatePIDFilter(pids []uint32) error {
 	m.config.TracePIDs = pids
 
 	// Phase 2: Update BPF map with new PID filter — not yet implemented
-	logrus.Infof("[CommonMon] Updated PID filter to %d PIDs", len(pids))
+	slog.Info("[CommonMon] Updated PID filter", "pid_count", len(pids))
 
 	return nil
 }
@@ -916,16 +916,16 @@ func (m *CommonMonitor) EnableProbeCategory(category string) error {
 	switch category {
 	case "network":
 		m.config.EnableNetwork = true
-		logrus.Info("[CommonMon] Enabled network probes")
+		slog.Info("[CommonMon] Enabled network probes")
 	case "sched":
 		m.config.EnableSched = true
-		logrus.Info("[CommonMon] Enabled scheduler probes")
+		slog.Info("[CommonMon] Enabled scheduler probes")
 	case "memory":
 		m.config.EnableMemory = true
-		logrus.Info("[CommonMon] Enabled memory probes")
+		slog.Info("[CommonMon] Enabled memory probes")
 	case "thermal":
 		m.config.EnableThermal = true
-		logrus.Info("[CommonMon] Enabled thermal probes")
+		slog.Info("[CommonMon] Enabled thermal probes")
 	default:
 		return fmt.Errorf("unknown probe category: %s", category)
 	}
@@ -947,16 +947,16 @@ func (m *CommonMonitor) DisableProbeCategory(category string) error {
 	switch category {
 	case "network":
 		m.config.EnableNetwork = false
-		logrus.Info("[CommonMon] Disabled network probes")
+		slog.Info("[CommonMon] Disabled network probes")
 	case "sched":
 		m.config.EnableSched = false
-		logrus.Info("[CommonMon] Disabled scheduler probes")
+		slog.Info("[CommonMon] Disabled scheduler probes")
 	case "memory":
 		m.config.EnableMemory = false
-		logrus.Info("[CommonMon] Disabled memory probes")
+		slog.Info("[CommonMon] Disabled memory probes")
 	case "thermal":
 		m.config.EnableThermal = false
-		logrus.Info("[CommonMon] Disabled thermal probes")
+		slog.Info("[CommonMon] Disabled thermal probes")
 	default:
 		return fmt.Errorf("unknown probe category: %s", category)
 	}

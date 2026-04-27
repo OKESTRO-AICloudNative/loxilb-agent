@@ -18,10 +18,9 @@ package commonmon
 
 import (
 	"context"
+	"log/slog"
 	"sync"
 	"time"
-
-	"github.com/sirupsen/logrus"
 )
 
 // SafetyBreaker implements runtime safety mechanisms for eBPF probes
@@ -62,12 +61,12 @@ func (sb *SafetyBreaker) Monitor(ctx context.Context, wg *sync.WaitGroup) {
 	ticker := time.NewTicker(1 * time.Second)
 	defer ticker.Stop()
 
-	logrus.Info("[SafetyBreaker] Monitoring started")
+	slog.Info("safety breaker monitoring started")
 
 	for {
 		select {
 		case <-ctx.Done():
-			logrus.Info("[SafetyBreaker] Monitoring stopped")
+			slog.Info("safety breaker monitoring stopped")
 			return
 		case <-ticker.C:
 			sb.check()
@@ -88,8 +87,9 @@ func (sb *SafetyBreaker) check() {
 
 	// Check if threshold exceeded
 	if eventsPerSec > float64(sb.maxEventsPerSec) {
-		logrus.Warnf("[SafetyBreaker] Event rate exceeded: %.0f events/sec (limit: %d)",
-			eventsPerSec, sb.maxEventsPerSec)
+		slog.Warn("safety breaker event rate exceeded",
+			"events_per_sec", eventsPerSec,
+			"limit", sb.maxEventsPerSec)
 		sb.trigger()
 	}
 
@@ -101,7 +101,7 @@ func (sb *SafetyBreaker) check() {
 // trigger activates the safety mechanism
 func (sb *SafetyBreaker) trigger() {
 	sb.triggerCount++
-	logrus.Errorf("[SafetyBreaker] SAFETY LIMIT EXCEEDED - Triggering detach (count: %d)", sb.triggerCount)
+	slog.Error("safety breaker limit exceeded — triggering detach", "trigger_count", sb.triggerCount)
 
 	if sb.detachCallback != nil {
 		sb.detachCallback()
