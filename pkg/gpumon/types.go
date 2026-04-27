@@ -141,7 +141,7 @@ type EBPFMonitorConfig struct {
 	DebugLevel         int           // Debug logging level
 
 	// Production probe strategy configuration
-	ProbeStrategy      string // auto, kprobe-only, uprobe-only, hybrid
+	ProbeStrategy      string // auto, kprobe-only, uprobe-only
 	EnableKprobes      bool   // Enable kernel probes
 	EnableUprobes      bool   // Enable userspace probes
 	FallbackEnabled    bool   // Enable automatic fallback

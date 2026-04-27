@@ -21,7 +21,7 @@ data:
     dev_mode: false
 
     # eBPF probe strategy
-    probe_strategy: auto      # auto, kprobe-only, uprobe-only, hybrid
+    probe_strategy: auto      # auto, kprobe-only, uprobe-only
     health_check: true         # Enable probe health monitoring
     trace_level: warn          # eBPF trace level (error, warn, info, debug)
 

@@ -156,6 +156,7 @@ spec:
             limits:
               memory: "512Mi"
               cpu: "500m"
+          # TODO PROD-02 (Phase 6): switch livenessProbe to /healthz + readinessProbe to /readyz
           livenessProbe:
             httpGet:
               path: /health

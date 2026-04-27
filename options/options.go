@@ -43,7 +43,7 @@ type Options struct {
 	DevMode         bool          `yaml:"dev_mode"`
 
 	// Production monitoring options
-	ProbeStrategy string `yaml:"probe_strategy"` // auto, kprobe-only, uprobe-only, hybrid
+	ProbeStrategy string `yaml:"probe_strategy"` // auto, kprobe-only, uprobe-only
 	HealthCheck   bool   `yaml:"health_check"`   // Enable probe health monitoring
 	TraceLevel    string `yaml:"trace_level"`    // eBPF trace level (error, warn, info, debug)
 
@@ -410,10 +410,9 @@ func (o *Options) Validate() error {
 		"auto":        true,
 		"kprobe-only": true,
 		"uprobe-only": true,
-		"hybrid":      true,
 	}
 	if !validStrategies[o.ProbeStrategy] {
-		return fmt.Errorf("probe_strategy must be one of: auto, kprobe-only, uprobe-only, hybrid")
+		return fmt.Errorf("probe_strategy must be one of: auto, kprobe-only, uprobe-only")
 	}
 
 	// Validate trace level

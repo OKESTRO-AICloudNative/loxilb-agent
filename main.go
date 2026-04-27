@@ -76,7 +76,7 @@ Provides real-time GPU resource monitoring and intelligent endpoint health manag
 	rootCmd.PersistentFlags().StringSliceVar(&opts.ProbeCategories, "probe-categories", []string{"network"}, "Probe categories: network, scheduler, memory, thermal (comma-separated)")
 
 	// Production monitoring flags
-	rootCmd.PersistentFlags().StringVar(&opts.ProbeStrategy, "probe-strategy", "auto", "eBPF probe strategy (auto, kprobe-only, uprobe-only, hybrid)")
+	rootCmd.PersistentFlags().StringVar(&opts.ProbeStrategy, "probe-strategy", "auto", "eBPF probe strategy (auto, kprobe-only, uprobe-only)")
 	rootCmd.PersistentFlags().BoolVar(&opts.HealthCheck, "health-check", true, "Enable probe health monitoring")
 	rootCmd.PersistentFlags().StringVar(&opts.TraceLevel, "trace-level", "warn", "eBPF trace level (error, warn, info, debug)")
 
