@@ -1,3 +1,18 @@
+# loxilb-ebpf-agent build system
+# Targets:
+#   build (default)  Compile loxilb-agent binary; runs generate-ebpf + subsys
+#   generate-ebpf    Run bpf2go on cuda_runtime_trace.bpf.c -> pkg/gpumon/cudaTrace_bpfel.go
+#   subsys           Build gpu-ebpf/{kernel,programs} via gpu-ebpf/Makefile
+#   check-deps       Validate toolchain (run once on a fresh build host before build)
+#   clean            Remove binary + bpf2go-generated files + subsys artifacts
+#   docker           Build container image (multi-stage; see Dockerfile)
+#   test             go test ./... (use 'sudo make test-ebpf' for kernel-loading tests)
+#   deps             Install Ubuntu 22.04 system dependencies
+#
+# Build-discipline (PROJECT.md §Constraints D-07): commits touching pkg/gpumon/,
+# pkg/commonmon/, pkg/aimon/, or any cgo file MUST run
+# './scripts/remote-gate.sh "make build"' as a Linux-build gate before commit.
+
 .DEFAULT_GOAL := build
 bin=loxilb-agent
 dock=loxilb-ebpf-agent
@@ -22,20 +37,7 @@ subsys:
 		git submodule update --init --recursive gpu-ebpf/libbpf; \
 	fi
 	cd gpu-ebpf && $(MAKE)
-	@echo ""
-	@echo "✅ eBPF subsystem built:"
-	@if [ "$$(uname -s)" = "Darwin" ]; then \
-		echo "   - Tier 1 common probe programs (gpu-ebpf/programs/)"; \
-		echo "     * network_kprobe.bpf.o (TCP/IP monitoring)"; \
-		echo "     * network_sockops.bpf.o (socket operations)"; \
-		echo "   ℹ️  GPU kernel module skipped on macOS (build on Ubuntu 22.04)"; \
-	else \
-		echo "   - GPU monitoring programs (gpu-ebpf/kernel/)"; \
-		echo "   - Tier 1 common probe programs (gpu-ebpf/programs/)"; \
-		echo "     * network_kprobe.bpf.o (TCP/IP monitoring)"; \
-		echo "     * network_sockops.bpf.o (socket operations)"; \
-	fi
-	@echo ""
+	@echo "✅ eBPF subsystem built ($(shell uname -s))"
 
 # Generate eBPF Go bindings using bpf2go
 # Output: pkg/gpumon/cudaTrace_bpfel.go — NOT committed to git; must exist before go build.
@@ -153,30 +155,4 @@ test-scenarios: test-workloads
 	@echo "Running comprehensive test scenarios..."
 	cd test-workloads && ./test_scenarios.sh
 
-.PHONY: build clean test run docker subsys subsys-clean generate-ebpf test-ebpf test-nvml test-commonmon api-gen deps build-markers lint test-workloads test-basic test-scenarios check-phase1
-
-# Phase 1 closing gate: chains all 6 success-criterion checks for Dead Code Removal.
-# Plan 08 invokes this as the phase-close verification.
-check-phase1:
-	@echo "==> Phase 1 Success Criterion gates"
-	@echo "[1/6] Grep term union (D-04/D-05/D-16)..."
-	@bash tests/phase1/check_no_bpftime.sh
-	@echo "[2/6] Duplicate type audit (DEAD-06)..."
-	@bash tests/phase1/check_no_dup_types.sh
-	@echo "[3/6] Makefile zero-token check (success criterion #5)..."
-	@# Only the build section of the Makefile is checked — the check-phase1 target
-	@# itself names the verification script and the grep pattern, so including it
-	@# would always self-match.
-	@BUILD_SECTION=$$(sed -n '/^check-phase1:$$/q;p' Makefile); \
-	if printf '%s\n' "$$BUILD_SECTION" | grep -nE "bpftime|BPFTIME|ENABLE_GPU_DEVICE|LLVM_CONFIG|BPFTIME_DIR" >/dev/null 2>&1; then \
-		echo "FAIL: Makefile build section still contains bpftime/BPFTIME/ENABLE_GPU_DEVICE/LLVM_CONFIG/BPFTIME_DIR tokens" >&2; \
-		printf '%s\n' "$$BUILD_SECTION" | grep -nE "bpftime|BPFTIME|ENABLE_GPU_DEVICE|LLVM_CONFIG|BPFTIME_DIR" >&2; \
-		exit 1; \
-	fi
-	@echo "[4/6] Go build clean (darwin cross-compile)..."
-	@GOOS=darwin go build ./...
-	@echo "[5/6] TEST-00 gRPC golden fixtures exist (D-19: prometheus_*.txt fixtures dropped)..."
-	@test -s testdata/golden/grpc_GetEndpointHealth.json || { echo "FAIL: testdata/golden/grpc_GetEndpointHealth.json missing or empty (captured at Plan 01-08 close)" >&2; exit 1; }
-	@test -s testdata/golden/grpc_QueryCapacity.json || { echo "FAIL: testdata/golden/grpc_QueryCapacity.json missing or empty (captured at Plan 01-08 close)" >&2; exit 1; }
-	@echo "[6/6] Linux build (delegated — run via ./scripts/remote-gate.sh 'make build')"
-	@echo "OK: all Phase 1 checks passed (criterion 6 delegated to remote-gate.sh)"
+.PHONY: build clean test run docker subsys subsys-clean generate-ebpf test-ebpf test-nvml test-commonmon api-gen deps build-markers lint test-workloads test-basic test-scenarios
