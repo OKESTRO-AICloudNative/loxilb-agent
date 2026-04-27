@@ -1,5 +1,4 @@
 //go:build linux
-// +build linux
 
 /*
  * vllm_marker_monitor_wrapper.go: Wrapper for vLLM Production Marker Monitor

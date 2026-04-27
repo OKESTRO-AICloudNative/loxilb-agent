@@ -1,5 +1,4 @@
 //go:build linux
-// +build linux
 
 /*
  * vllm_marker_monitor.go: vLLM Marker Uprobe Event Monitor

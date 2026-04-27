@@ -1,5 +1,4 @@
 //go:build linux
-// +build linux
 
 /*
  * common_probe_monitor_wrapper.go: Wrapper for Tier 1 Common Probe Monitor

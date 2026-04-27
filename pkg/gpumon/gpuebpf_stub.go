@@ -1,5 +1,4 @@
 //go:build !linux
-// +build !linux
 
 /*
  * Copyright (c) 2024-2025 loxilb-io

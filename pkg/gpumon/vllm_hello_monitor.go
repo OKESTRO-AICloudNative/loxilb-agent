@@ -1,5 +1,4 @@
 //go:build linux
-// +build linux
 
 /*
  * vllm_hello_monitor.go: vLLM Hello World Uprobe Monitor

@@ -1,5 +1,4 @@
 //go:build linux
-// +build linux
 
 //go:generate go run github.com/cilium/ebpf/cmd/bpf2go -target amd64 cudaTrace ../../gpu-ebpf/programs/cuda_runtime_trace.bpf.c -- -I../../gpu-ebpf/programs -I../../gpu-ebpf/headers -I../../gpu-ebpf/libbpf/src/build/usr/include
 
