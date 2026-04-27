@@ -136,6 +136,30 @@ deps:
 	@echo ""
 	@echo "✅ All dependencies installed successfully!"
 
+# Validate build toolchain. Run this once on a fresh build host before 'make build'.
+# Mandatory tools fail-fast with a one-line remediation hint; informational tools warn-only.
+check-deps:
+	@echo "==> Validating build toolchain..."
+	@FAIL=0; \
+	command -v clang >/dev/null 2>&1 || command -v clang-14 >/dev/null 2>&1 || { echo "  ✗ missing: clang or clang-14 (sudo apt install clang)"; FAIL=1; }; \
+	command -v llc >/dev/null 2>&1 || command -v llc-14 >/dev/null 2>&1 || { echo "  ✗ missing: llc or llc-14 (sudo apt install llvm)"; FAIL=1; }; \
+	{ pkg-config --exists libbpf 2>/dev/null || test -f /usr/include/bpf/bpf.h; } || { echo "  ✗ missing: libbpf-dev (sudo apt install libbpf-dev)"; FAIL=1; }; \
+	{ pkg-config --exists libelf 2>/dev/null || test -f /usr/include/libelf.h; } || { echo "  ✗ missing: libelf-dev (sudo apt install libelf-dev)"; FAIL=1; }; \
+	{ pkg-config --exists zlib 2>/dev/null || test -f /usr/include/zlib.h; } || { echo "  ✗ missing: zlib1g-dev (sudo apt install zlib1g-dev)"; FAIL=1; }; \
+	command -v bpftool >/dev/null 2>&1 || { echo "  ✗ missing: bpftool (./scripts/install-bpftool.sh)"; FAIL=1; }; \
+	command -v go >/dev/null 2>&1 || { echo "  ✗ missing: go (https://go.dev/dl/)"; FAIL=1; }; \
+	if command -v go >/dev/null 2>&1; then \
+		GOVER=$$(go version | awk '{print $$3}' | sed 's/go//'); \
+		MAJOR=$$(echo $$GOVER | cut -d. -f1); MINOR=$$(echo $$GOVER | cut -d. -f2); \
+		if [ "$$MAJOR" -lt 1 ] || { [ "$$MAJOR" -eq 1 ] && [ "$$MINOR" -lt 21 ]; }; then \
+			echo "  ✗ go version $$GOVER < 1.21 (required by log/slog; PROJECT.md §Constraints)"; FAIL=1; \
+		fi; \
+	fi; \
+	command -v bpf2go >/dev/null 2>&1 || echo "  ℹ bpf2go not found (auto-installed by 'make generate-ebpf')"; \
+	{ test -d /usr/local/cuda 2>/dev/null || test -f /usr/include/cuda.h 2>/dev/null; } || echo "  ℹ cuda dev headers not found (only required if linking -lcuda -lcudart directly; runtime base ships these)"; \
+	test -f /usr/include/nvidia-ml.h 2>/dev/null && echo "  ℹ libnvidia-ml-dev found (no longer required after DEP-01 go-nvml runtime dlopen)"; \
+	if [ "$$FAIL" -eq 0 ]; then echo "✅ all mandatory build dependencies satisfied"; else echo "✗ missing dependencies — install above then retry"; exit 1; fi
+
 # Generate API code from protobuf/swagger
 api-gen:
 	cd api && ./build_api.sh
@@ -155,4 +179,4 @@ test-scenarios: test-workloads
 	@echo "Running comprehensive test scenarios..."
 	cd test-workloads && ./test_scenarios.sh
 
-.PHONY: build clean test run docker subsys subsys-clean generate-ebpf test-ebpf test-nvml test-commonmon api-gen deps build-markers lint test-workloads test-basic test-scenarios
+.PHONY: build clean test run docker subsys subsys-clean generate-ebpf test-ebpf test-nvml test-commonmon api-gen deps check-deps build-markers lint test-workloads test-basic test-scenarios
