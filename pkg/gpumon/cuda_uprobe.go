@@ -63,6 +63,8 @@ import (
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/link"
 	"github.com/cilium/ebpf/ringbuf"
+
+	"github.com/loxilb-io/loxilb-ebpf-agent/options"
 )
 
 // min returns the minimum of two integers
@@ -241,15 +243,25 @@ type CUDAUprobeConfig struct {
 	RingBufSize        int           // Ring buffer size (default: 256KB)
 	EventChanSize      int           // Event channel buffer size
 	PollInterval       time.Duration // Ring buffer poll interval
+	// LibSearchPaths is the Tier-2 (built-in) search list used by
+	// findCUDARuntimeLibrary when CUDARTPath is empty. Sourced from
+	// options.PathsConfig.CUDALibSearchPaths via gpuebpf_linux.go (Phase 5
+	// CONF-01). When empty, NewCUDAUprobeMonitor falls back to
+	// options.DefaultOptions().Paths.CUDALibSearchPaths.
+	LibSearchPaths []string
 }
 
-// DefaultCUDAUprobeConfig returns default configuration
+// DefaultCUDAUprobeConfig returns default configuration. Path defaults are
+// sourced from options.DefaultOptions().Paths so the CONF-01 PathsConfig is the
+// single source of truth (Phase 5 D-04 + D-19 backward-compat).
 func DefaultCUDAUprobeConfig() *CUDAUprobeConfig {
+	defaults := options.DefaultOptions()
 	return &CUDAUprobeConfig{
-		BPFObjectPath: "/opt/loxilb/cuda_runtime_trace.bpf.o",
-		RingBufSize:   256 * 1024,
-		EventChanSize: 4096,
-		PollInterval:  10 * time.Millisecond,
+		BPFObjectPath:  defaults.Paths.CUDAUprobeBPFPath,
+		LibSearchPaths: defaults.Paths.CUDALibSearchPaths,
+		RingBufSize:    256 * 1024,
+		EventChanSize:  4096,
+		PollInterval:   10 * time.Millisecond,
 	}
 }
 
@@ -306,11 +318,13 @@ func NewCUDAUprobeMonitor(config *CUDAUprobeConfig) (*CUDAUprobeMonitor, error) 
 		config = DefaultCUDAUprobeConfig()
 	}
 
-	// Find CUDA runtime library (Critical Lesson #4)
+	// Find CUDA runtime library (Critical Lesson #4). Phase 5 CONF-01:
+	// Tier-2 search list is sourced from config.LibSearchPaths (which the
+	// Linux EBPF monitor populates from options.PathsConfig.CUDALibSearchPaths).
 	cudartPath := config.CUDARTPath
 	if cudartPath == "" {
 		var err error
-		cudartPath, err = findCUDARuntimeLibrary()
+		cudartPath, err = findCUDARuntimeLibrary(config.LibSearchPaths)
 		if err != nil {
 			return nil, fmt.Errorf("CUDA runtime not found: %v", err)
 		}
@@ -954,22 +968,20 @@ func (m *CUDAUprobeMonitor) Close() error {
 	return nil
 }
 
-// findCUDARuntimeLibrary locates libcudart.so
-func findCUDARuntimeLibrary() (string, error) {
-	// Check CUDA toolkit paths first (prioritize newer versions)
-	// Use version-specific paths BEFORE generic /usr/local/cuda to avoid wrong symlinks
-	standardPaths := []string{
-		"/usr/local/cuda-12.6/lib64/libcudart.so", // CUDA 12.6 primary
-		"/usr/local/cuda-12.6/lib64/libcudart.so.12",
-		"/usr/local/cuda-12/lib64/libcudart.so", // CUDA 12.x generic
-		"/usr/local/cuda-12/lib64/libcudart.so.12",
-		"/usr/local/cuda-11/lib64/libcudart.so",  // CUDA 11.x
-		"/usr/local/cuda/lib64/libcudart.so",     // Generic symlink (may point to old version)
-		"/usr/lib/x86_64-linux-gnu/libcudart.so", // System library
-		"/usr/lib64/libcudart.so",
+// findCUDARuntimeLibrary locates libcudart.so. The searchPaths argument is the
+// Tier-2 built-in list (Phase 5 CONF-01: sourced from options.PathsConfig);
+// when empty, falls back to options.DefaultOptions().Paths.CUDALibSearchPaths
+// so callers without an opts handle still get the verbatim D-19 default list.
+// Tier-3 /proc/<pid>/maps scan (scanProcMapsForCUDART) is unchanged.
+func findCUDARuntimeLibrary(searchPaths []string) (string, error) {
+	// Check CUDA toolkit paths first (prioritize newer versions). The list
+	// order is meaningful — version-specific paths come BEFORE generic
+	// /usr/local/cuda to avoid wrong symlinks.
+	if len(searchPaths) == 0 {
+		searchPaths = options.DefaultOptions().Paths.CUDALibSearchPaths
 	}
 
-	for _, path := range standardPaths {
+	for _, path := range searchPaths {
 		if _, err := os.Stat(path); err == nil {
 			slog.Info("[CUDA-UPROBE] Found CUDA runtime at standard path", "path", path)
 			return path, nil

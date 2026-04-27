@@ -19,6 +19,8 @@ package gpumon
 import (
 	"context"
 	"time"
+
+	"github.com/loxilb-io/loxilb-ebpf-agent/options"
 )
 
 // GPUMetrics represents device-level GPU metrics
@@ -149,9 +151,10 @@ type EBPFMonitorConfig struct {
 	TraceLevel         int    // eBPF trace level
 
 	// CUDA Uprobe Monitoring (kernel uprobes with ring buffer)
-	EnableCUDAUprobe  bool   // Enable CUDA Runtime API monitoring via kernel uprobes
-	CUDAUprobeBPFPath string // Path to cuda_runtime_trace.bpf.o
-	CUDAUprobeMode    string // "auto" or "kernel-only" - default "auto"
+	EnableCUDAUprobe         bool     // Enable CUDA Runtime API monitoring via kernel uprobes
+	CUDAUprobeBPFPath        string   // Path to cuda_runtime_trace.bpf.o
+	CUDAUprobeLibSearchPaths []string // Phase 5 CONF-01: Tier-2 search list propagated to CUDAUprobeConfig.LibSearchPaths
+	CUDAUprobeMode           string   // "auto" or "kernel-only" - default "auto"
 
 	// Phase 2.1 METRICS-01 tunables (env-var override only per D-15; full
 	// config lifecycle owned by Phase 5 CONF).
@@ -159,8 +162,11 @@ type EBPFMonitorConfig struct {
 	PendingTTL     time.Duration // D-04: pending_launches drain TTL; env LOXILB_AGENT_KERNEL_PENDING_TTL. Default 30s.
 }
 
-// DefaultEBPFConfig returns default eBPF configuration
+// DefaultEBPFConfig returns default eBPF configuration. Path defaults are
+// sourced from options.DefaultOptions().Paths so the CONF-01 PathsConfig is the
+// single source of truth (Phase 5 D-04 + D-19 backward-compat).
 func DefaultEBPFConfig() *EBPFMonitorConfig {
+	defaults := options.DefaultOptions()
 	return &EBPFMonitorConfig{
 		SamplingRate:          1,
 		RingBufEnabled:        true,
@@ -175,9 +181,10 @@ func DefaultEBPFConfig() *EBPFMonitorConfig {
 		HealthCheckEnabled:    true,
 		TraceLevel:            0,
 		// CUDA Uprobe defaults - auto mode tries kernel uprobes first
-		EnableCUDAUprobe:  true,
-		CUDAUprobeBPFPath: "gpu-ebpf/programs/.output/cuda_runtime_trace.bpf.o",
-		CUDAUprobeMode:    "auto", // auto, kernel-only
+		EnableCUDAUprobe:         true,
+		CUDAUprobeBPFPath:        defaults.Paths.CUDAUprobeBPFPath,
+		CUDAUprobeLibSearchPaths: defaults.Paths.CUDALibSearchPaths,
+		CUDAUprobeMode:           "auto", // auto, kernel-only
 		// Phase 2.1 defaults
 		KernelNameTopK: 128,
 		PendingTTL:     30 * time.Second,

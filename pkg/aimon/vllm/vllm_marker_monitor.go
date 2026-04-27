@@ -38,6 +38,7 @@ import (
 	"github.com/cilium/ebpf/ringbuf"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/loxilb-io/loxilb-ebpf-agent/options"
 	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/aimon/common"
 )
 
@@ -165,10 +166,16 @@ type VLLMMarkerMonitorConfig struct {
 	MaxReconnectAttempts int           // Max retries before ring buffer reconnect (default: 3)
 }
 
-// NewVLLMMarkerMonitor creates a new vLLM marker monitor
+// NewVLLMMarkerMonitor creates a new vLLM marker monitor.
+// Phase 5 CONF-01: defaults for markerLibPath / bpfObjPath are sourced from
+// options.DefaultOptions().Paths.{MarkerLibPath, VLLMMarkerBPFPath} so
+// PathsConfig is the single source of truth (D-03 + D-04 + D-19
+// backward-compat). Operator-supplied cfg fields still win per the existing
+// precedence rules below.
 func NewVLLMMarkerMonitor(cfg *VLLMMarkerMonitorConfig) *VLLMMarkerMonitor {
-	markerLibPath := "/usr/local/lib/libvllm_markers.so"
-	bpfObjPath := "/etc/loxilb/ebpf/vllm_marker_uprobe.bpf.o"
+	defaults := options.DefaultOptions()
+	markerLibPath := defaults.Paths.MarkerLibPath
+	bpfObjPath := defaults.Paths.VLLMMarkerBPFPath
 	eventChanSize := 10000
 	cleanupInterval := 60 * time.Second
 	maxReconnectAttempts := 3

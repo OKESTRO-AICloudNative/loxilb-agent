@@ -66,24 +66,27 @@ func NewEBPFMonitorReal(opts interface{}) (EBPFMonitor, error) {
 	// Handle both options.Options and direct EBPFMonitorConfig (same pattern as existing code)
 	switch v := opts.(type) {
 	case *options.Options:
-		// Convert application options to monitor config
+		// Convert application options to monitor config. Phase 5 CONF-01:
+		// CUDA uprobe BPF object path and Tier-2 lib search list flow from
+		// v.Paths (operator-overridable, defaults preserve today's literals).
 		config = &EBPFMonitorConfig{
-			CUDALibPath:        "",             // Auto-discover system CUDA
-			AdditionalCUDALibs: v.CUDALibPaths, // Additional CUDA library paths
-			SamplingRate:       uint32(v.EBPF.SamplingRate * 100),
-			RingBufEnabled:     true,
-			PollInterval:       100 * time.Millisecond,
-			CleanupInterval:    30 * time.Second,
-			AgingThresholdSec:  300,
-			DebugLevel:         0,
-			ProbeStrategy:      v.ProbeStrategy,
-			EnableKprobes:      v.EBPF.EnableKprobes,
-			EnableUprobes:      v.EBPF.EnableUprobes,
-			FallbackEnabled:    v.EBPF.FallbackEnabled,
-			HealthCheckEnabled: v.HealthCheck,
-			EnableCUDAUprobe:   true,
-			CUDAUprobeBPFPath:  "gpu-ebpf/programs/.output/cuda_runtime_trace.bpf.o",
-			CUDAUprobeMode:     "auto",
+			CUDALibPath:              "",             // Auto-discover system CUDA
+			AdditionalCUDALibs:       v.CUDALibPaths, // Additional CUDA library paths
+			SamplingRate:             uint32(v.EBPF.SamplingRate * 100),
+			RingBufEnabled:           true,
+			PollInterval:             100 * time.Millisecond,
+			CleanupInterval:          30 * time.Second,
+			AgingThresholdSec:        300,
+			DebugLevel:               0,
+			ProbeStrategy:            v.ProbeStrategy,
+			EnableKprobes:            v.EBPF.EnableKprobes,
+			EnableUprobes:            v.EBPF.EnableUprobes,
+			FallbackEnabled:          v.EBPF.FallbackEnabled,
+			HealthCheckEnabled:       v.HealthCheck,
+			EnableCUDAUprobe:         true,
+			CUDAUprobeBPFPath:        v.Paths.CUDAUprobeBPFPath,
+			CUDAUprobeLibSearchPaths: v.Paths.CUDALibSearchPaths,
+			CUDAUprobeMode:           "auto",
 		}
 		slog.Debug("ebpf monitor config created",
 			"additional_cuda_libs", config.AdditionalCUDALibs,
@@ -506,8 +509,9 @@ func (e *ebpfMonitorImpl) initCUDAUprobeMonitor(ctx context.Context) error {
 	config := &CUDAUprobeConfig{
 		BPFObjectPath:      e.config.CUDAUprobeBPFPath,
 		CUDARTPath:         e.config.CUDALibPath,
-		AdditionalLibPaths: e.config.AdditionalCUDALibs, // Pass configured additional paths
-		RingBufSize:        256 * 1024,                  // 256KB ring buffer
+		AdditionalLibPaths: e.config.AdditionalCUDALibs,        // Pass configured additional paths
+		LibSearchPaths:     e.config.CUDAUprobeLibSearchPaths,  // Phase 5 CONF-01: Tier-2 search list
+		RingBufSize:        256 * 1024,                         // 256KB ring buffer
 		EventChanSize:      4096,
 		PollInterval:       10 * time.Millisecond,
 	}

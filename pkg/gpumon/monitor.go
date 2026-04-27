@@ -98,9 +98,11 @@ func NewGPUMonitor(opts *options.Options) (*GPUMonitor, error) {
 
 	if opts.EnableVLLMMonitoring {
 		slog.Info("[GPU-Monitor] Creating vLLM production marker monitor...")
+		// Phase 5 CONF-01: BPF object + marker library paths come from
+		// opts.Paths (operator-overridable; defaults preserve today's literals).
 		vllmMarkerMon, err := NewVLLMMarkerMonitor(&VLLMMarkerMonitorConfig{
-			BPFObjectPath: "gpu-ebpf/programs/vllm_marker_uprobe.o",
-			LibraryPath:   "/usr/local/lib/libvllm_markers.so",
+			BPFObjectPath: opts.Paths.VLLMMarkerBPFPath,
+			LibraryPath:   opts.Paths.MarkerLibPath,
 			EnableMetrics: true,
 			InstanceID:    opts.InstanceID,
 		})
@@ -129,9 +131,11 @@ func NewGPUMonitor(opts *options.Options) (*GPUMonitor, error) {
 		}
 	} else if opts.EnableVLLMHelloTracing {
 		slog.Info("[GPU-Monitor] Creating vLLM hello monitor...")
+		// Phase 5 CONF-01: BPF object + marker library paths come from
+		// opts.Paths (operator-overridable; defaults preserve today's literals).
 		vllmHelloMon, err := NewVLLMHelloMonitor(&VLLMHelloMonitorConfig{
-			BPFObjectPath: "gpu-ebpf/programs/vllm_hello_trace.o",
-			LibraryPath:   "/usr/local/lib/libvllm_markers.so", // Use full path for ELF parsing
+			BPFObjectPath: opts.Paths.VLLMHelloBPFPath,
+			LibraryPath:   opts.Paths.MarkerLibPath, // Use full path for ELF parsing
 			EnableMetrics: true,
 		})
 		if err != nil {

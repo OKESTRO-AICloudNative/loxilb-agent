@@ -269,6 +269,8 @@ import (
 	"unsafe"
 
 	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/loxilb-io/loxilb-ebpf-agent/options"
 )
 
 // Global handle registry for monitors (avoids CGO pointer issues)
@@ -341,12 +343,16 @@ type VLLMHelloMonitorConfig struct {
 	EnableMetrics bool
 }
 
-// NewVLLMHelloMonitor creates a new vLLM hello trace monitor
+// NewVLLMHelloMonitor creates a new vLLM hello trace monitor.
+// Phase 5 CONF-01: when config is nil, defaults are sourced from
+// options.DefaultOptions().Paths.{VLLMHelloBPFPath, MarkerLibPath} so the
+// PathsConfig is the single source of truth (D-04 + D-19 backward-compat).
 func NewVLLMHelloMonitor(config *VLLMHelloMonitorConfig) (*VLLMHelloMonitor, error) {
 	if config == nil {
+		defaults := options.DefaultOptions()
 		config = &VLLMHelloMonitorConfig{
-			BPFObjectPath: "gpu-ebpf/programs/.output/vllm_hello_trace.bpf.o",
-			LibraryPath:   "/usr/local/lib/libvllm_markers.so",
+			BPFObjectPath: defaults.Paths.VLLMHelloBPFPath,
+			LibraryPath:   defaults.Paths.MarkerLibPath,
 			EnableMetrics: true,
 		}
 	}

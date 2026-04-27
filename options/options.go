@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -75,7 +76,69 @@ type Options struct {
 
 	// loxilb integration
 	Loxilb LoxilbConfig `yaml:"loxilb"`
+
+	// Paths holds operator-overridable library and BPF object paths.
+	// Phase 5 CONF-01 — see PathsConfig docs. Defaults preserve the pre-Phase-5
+	// hardcoded literals verbatim per D-19 backward-compat.
+	Paths PathsConfig `yaml:"paths"`
 }
+
+// PathsConfig groups operator-overridable library and BPF object paths.
+// Defaults match the pre-Phase-5 hardcoded literals verbatim (D-19); operators
+// override via YAML/CLI. The runtime three-tier discovery (config → built-in
+// defaults → /proc/<pid>/maps scan) is preserved unchanged: only the source of
+// tiers 1 + 2 moves from hardcoded literals to these fields.
+type PathsConfig struct {
+	// CUDALibSearchPaths is the Tier-2 (built-in) library search list used by
+	// findCUDARuntimeLibrary. Defaults match pkg/gpumon/cuda_uprobe.go on-disk
+	// 8-element list (CUDA 12.6 → 12.x → 11.x → generic → system fallbacks).
+	// Operators override; Tier-3 /proc/maps fallback is unchanged regardless.
+	CUDALibSearchPaths []string `yaml:"cuda_lib_search_paths"`
+
+	// MarkerLibPath is the absolute path to libvllm_markers.so used by the
+	// four ELF-parser sites (monitor.go:103, monitor.go:134,
+	// vllm_hello_monitor.go:349, vllm_marker_monitor.go:170).
+	// Default /usr/local/lib/libvllm_markers.so.
+	MarkerLibPath string `yaml:"marker_lib_path"`
+
+	// CUDAUprobeBPFPath points at the cuda_runtime_trace.bpf.o object loaded by
+	// the CUDA uprobe monitor. Default gpu-ebpf/programs/.output/cuda_runtime_trace.bpf.o
+	// (preserves the on-disk default in types.go + gpuebpf_linux.go; the prod
+	// /opt/loxilb/... path becomes operator-set via YAML).
+	CUDAUprobeBPFPath string `yaml:"cuda_uprobe_bpf_path"`
+
+	// VLLMMarkerBPFPath points at the vllm_marker_uprobe.bpf.o object loaded by
+	// the vLLM production marker monitor (pkg/aimon/vllm).
+	// Default /etc/loxilb/ebpf/vllm_marker_uprobe.bpf.o (matches the absolute
+	// prod path inherited from vllm_marker_monitor.go:171).
+	VLLMMarkerBPFPath string `yaml:"vllm_marker_bpf_path"`
+
+	// VLLMHelloBPFPath points at the vllm_hello_trace.bpf.o object loaded by
+	// the vLLM hello-trace verification monitor (pkg/gpumon/vllm_hello_monitor).
+	// Default gpu-ebpf/programs/.output/vllm_hello_trace.bpf.o.
+	VLLMHelloBPFPath string `yaml:"vllm_hello_bpf_path"`
+}
+
+// liveOptions holds the current effective configuration. SetLive is called
+// by main.go after LoadConfigWithOverrides + Validate at boot, and by the
+// Phase 5 Plan 07 SIGHUP reload. Cfg() returns the snapshot pointer; readers
+// MUST treat the returned *Options as read-only (no mutation).
+//
+// Plan 02 ships the primitive WITHOUT calling SetLive from main.go — the
+// canonical install site is the Plan 06 banner-emit task. Plan 03 is the
+// first reader (HealthScoreMin); Plan 07 is the second (SIGHUP swap).
+//
+// A nil return from Cfg() means SetLive has not yet been called; callers
+// MUST handle this (e.g., fall back to DefaultOptions or a struct field).
+var liveOptions atomic.Pointer[Options]
+
+// SetLive atomically publishes opts as the current effective configuration.
+// Subsequent Cfg() calls observe the new value.
+func SetLive(opts *Options) { liveOptions.Store(opts) }
+
+// Cfg returns the current effective configuration snapshot, or nil if
+// SetLive has not been called yet. Callers MUST handle the nil case.
+func Cfg() *Options { return liveOptions.Load() }
 
 // EBPFConfig holds eBPF-specific configuration
 type EBPFConfig struct {
@@ -154,6 +217,30 @@ func DefaultOptions() *Options {
 			GRPCEndpoint:        "loxilb.kube-system.svc.cluster.local:50051",
 			HealthCheckInterval: 100 * time.Millisecond,
 			Enabled:             true,
+		},
+
+		// Phase 5 CONF-01 — paths default block. Values copied verbatim from
+		// the on-disk literals (cuda_uprobe.go:961-970 for CUDALibSearchPaths;
+		// monitor.go:103,134 + vllm_hello_monitor.go:349 + vllm_marker_monitor.go:170
+		// for MarkerLibPath; vllm_marker_monitor.go:171 for VLLMMarkerBPFPath;
+		// types.go:179 + gpuebpf_linux.go:85 for CUDAUprobeBPFPath;
+		// vllm_hello_monitor.go:348 for VLLMHelloBPFPath). D-19 backward-compat
+		// requires these to match TODAY's effective behavior byte-for-byte.
+		Paths: PathsConfig{
+			CUDALibSearchPaths: []string{
+				"/usr/local/cuda-12.6/lib64/libcudart.so", // CUDA 12.6 primary
+				"/usr/local/cuda-12.6/lib64/libcudart.so.12",
+				"/usr/local/cuda-12/lib64/libcudart.so", // CUDA 12.x generic
+				"/usr/local/cuda-12/lib64/libcudart.so.12",
+				"/usr/local/cuda-11/lib64/libcudart.so",  // CUDA 11.x
+				"/usr/local/cuda/lib64/libcudart.so",     // Generic symlink
+				"/usr/lib/x86_64-linux-gnu/libcudart.so", // System library
+				"/usr/lib64/libcudart.so",
+			},
+			MarkerLibPath:     "/usr/local/lib/libvllm_markers.so",
+			CUDAUprobeBPFPath: "gpu-ebpf/programs/.output/cuda_runtime_trace.bpf.o",
+			VLLMMarkerBPFPath: "/etc/loxilb/ebpf/vllm_marker_uprobe.bpf.o",
+			VLLMHelloBPFPath:  "gpu-ebpf/programs/.output/vllm_hello_trace.bpf.o",
 		},
 
 		// Common Probe (Tier 1) defaults
