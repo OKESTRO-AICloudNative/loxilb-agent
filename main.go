@@ -30,7 +30,6 @@ import (
 	"github.com/loxilb-io/loxilb-ebpf-agent/options"
 	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/gpumon"
 	mcpserver "github.com/loxilb-io/loxilb-ebpf-agent/pkg/mcp"
-	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -86,7 +85,8 @@ Provides real-time GPU resource monitoring and intelligent endpoint health manag
 	rootCmd.PersistentFlags().StringVar(&opts.MCPTransport, "mcp-transport", "http", "MCP transport type (http or stdio)")
 
 	if err := rootCmd.Execute(); err != nil {
-		logrus.Fatal(err)
+		slog.Error("rootCmd execute failed", "error", err.Error())
+		os.Exit(1)
 	}
 }
 
@@ -97,27 +97,19 @@ func runAgent(opts *options.Options, cmd *cobra.Command) error {
 		cliOverrides[f.Name] = true
 	})
 
-	// Set up logging
-	logLevel, err := logrus.ParseLevel(opts.LogLevel)
-	if err != nil {
-		return fmt.Errorf("invalid log level: %v", err)
-	}
-	logrus.SetLevel(logLevel)
+	// Set up logging — Phase 3 DEP-02 D-08: the legacy SetLevel + SetFormatter
+	// block (using the prior third-party structured logger) is removed. The
+	// Phase 2 D-05 slog handler install below (after LoadConfigWithOverrides)
+	// is the sole logger init site and reads opts.LogLevel + opts.LogFormat to
+	// configure level + format. Early log lines here use the default slog
+	// handler (text, INFO) until the install runs.
 
-	if opts.DevMode {
-		logrus.SetFormatter(&logrus.TextFormatter{
-			FullTimestamp: true,
-			ForceColors:   true,
-		})
-	}
+	// Debug: log CUDA lib paths from command line (filtered at default INFO).
+	slog.Debug("command-line CUDA lib paths parsed",
+		"cuda_lib_paths", opts.CUDALibPaths,
+		"count", len(opts.CUDALibPaths))
 
-	// Debug: Log CUDA lib paths from command line
-	logrus.WithFields(logrus.Fields{
-		"cuda_lib_paths": opts.CUDALibPaths,
-		"count":          len(opts.CUDALibPaths),
-	}).Debug("Command-line CUDA lib paths parsed")
-
-	logrus.WithField("version", BuildInfo).Info("Starting loxilb eBPF GPU agent")
+	slog.Info("starting loxilb eBPF GPU agent", "version", BuildInfo)
 
 	// Load configuration with CLI overrides
 	if err := opts.LoadConfigWithOverrides(cliOverrides); err != nil {
@@ -143,9 +135,9 @@ func runAgent(opts *options.Options, cmd *cobra.Command) error {
 	// Auto-detect instance ID if not specified
 	if opts.InstanceID == "" {
 		opts.InstanceID = detectInstanceID()
-		logrus.WithField("instance_id", opts.InstanceID).Info("Auto-detected instance identifier")
+		slog.Info("auto-detected instance identifier", "instance_id", opts.InstanceID)
 	} else {
-		logrus.WithField("instance_id", opts.InstanceID).Info("Using specified instance identifier")
+		slog.Info("using specified instance identifier", "instance_id", opts.InstanceID)
 	}
 
 	// Create GPU monitor
@@ -189,14 +181,14 @@ func runAgent(opts *options.Options, cmd *cobra.Command) error {
 		if err := mcpSrv.Start(ctx); err != nil {
 			return fmt.Errorf("failed to start MCP server: %v", err)
 		}
-		logrus.WithField("addr", opts.MCPAddr).Info("MCP server started")
+		slog.Info("MCP server started", "addr", opts.MCPAddr)
 	}
 
-	logrus.Info("GPU agent started successfully")
+	slog.Info("GPU agent started successfully")
 
 	// Wait for shutdown signal
 	<-sigCh
-	logrus.Info("Shutdown signal received, stopping agent...")
+	slog.Info("shutdown signal received, stopping agent")
 
 	// Stop MCP server
 	if mcpSrv != nil {
@@ -207,7 +199,7 @@ func runAgent(opts *options.Options, cmd *cobra.Command) error {
 	cancel()
 	time.Sleep(2 * time.Second)
 
-	logrus.Info("GPU agent stopped")
+	slog.Info("GPU agent stopped")
 	return nil
 }
 
