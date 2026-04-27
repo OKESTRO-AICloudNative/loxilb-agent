@@ -69,15 +69,15 @@
 
 - [x] **CONF-01
 **: All hardcoded library paths (CUDA search paths, libvllm_markers.so, eBPF .o paths) moved to configuration with intelligent discovery fallback
-- [x] **CONF-02
+- [ ] **CONF-02
 **: All hardcoded constants (health score threshold 0.4, shared memory sizes, consumer lag thresholds) made configurable with validated defaults
-- [x] **CONF-03
+- [ ] **CONF-03
 **: K8s service endpoints configurable via config file and environment variables (default: `loxilb.kube-system.svc.cluster.local:50051`; operators can override both namespace and hostname)
-- [x] **CONF-04
+- [ ] **CONF-04
 **: Configuration validation expanded -- port format, URL format, duration bounds, file path existence checks, MCP transport enum, library path traversal validation (prevent `../` and absolute path escapes in CUDA/vLLM marker library paths)
-- [x] **CONF-05
+- [ ] **CONF-05
 **: Startup banner logs all effective configuration values (redacting secrets) for operator verification
-- [x] **CONF-06
+- [ ] **CONF-06
 **: Config hot-reload via SIGHUP — reload config file without restart; only safely-reloadable keys apply live (log level, thresholds, feature flags); unsafe keys (listen addresses, eBPF program paths) log a warning and require restart
 
 ### Production Hardening
@@ -223,7 +223,7 @@
 | STUB-01 | Phase 4: Build System & Stub Consistency | Complete |
 | STUB-02 | Phase 4: Build System & Stub Consistency | Complete |
 | STUB-03 | Phase 4: Build System & Stub Consistency | Complete |
-| CONF-01 | Phase 5: Dynamic Configuration | Pending |
+| CONF-01 | Phase 5: Dynamic Configuration | Complete |
 | CONF-02 | Phase 5: Dynamic Configuration | Pending |
 | CONF-03 | Phase 5: Dynamic Configuration | Pending |
 | CONF-04 | Phase 5: Dynamic Configuration | Pending |
