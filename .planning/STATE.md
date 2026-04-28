@@ -2,17 +2,17 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-current_plan: 5
+current_plan: 6
 status: executing
-stopped_at: Plan 05-04 complete (CONF-03 K8s endpoints)
-last_updated: "2026-04-28T00:17:11.149Z"
-last_activity: 2026-04-28 — Plan 05-04 complete (CONF-03 K8s endpoints)
+stopped_at: Plan 05-05 complete (CONF-04 expanded validation + errors.Join)
+last_updated: "2026-04-28T03:55:13.511Z"
+last_activity: 2026-04-28 — Plan 05-05 complete (CONF-04 expanded validation + errors.Join)
 progress:
   total_phases: 13
   completed_phases: 4
   total_plans: 44
-  completed_plans: 27
-  percent: 61
+  completed_plans: 28
+  percent: 64
 ---
 
 # Project State
@@ -27,12 +27,12 @@ See: .planning/PROJECT.md (updated 2026-03-29)
 ## Current Position
 
 Phase: 05-dynamic-configuration — EXECUTING
-Current Plan: 5
+Current Plan: 6
 Total Plans: 7
 Status: Executing Phase 05
-Last activity: 2026-04-28 — Plan 05-04 complete (CONF-03 K8s endpoints)
+Last activity: 2026-04-28 — Plan 05-05 complete (CONF-04 expanded validation + errors.Join)
 
-Progress: [██████░░░░] 61%
+Progress: [██████░░░░] 64%
 
 ## Performance Metrics
 
@@ -77,6 +77,7 @@ Progress: [██████░░░░] 61%
 | Phase 05-dynamic-configuration P05-03 | 31min | 2 tasks | 8 files |
 | Phase 05-dynamic-configuration P05-03 | 31min | 2 tasks tasks | 8 files files |
 | Phase 05-dynamic-configuration P05-04 | 12min | 2 tasks tasks | 3 files files |
+| Phase 05-dynamic-configuration PP05-05 | 17min | 2 tasks tasks | 5 files files |
 
 ## Accumulated Context
 
@@ -139,6 +140,7 @@ Recent decisions affecting current work:
 - [05-03]: Defensive nil-guard accessor pattern (Rule 1 — anticipated by plan): TestGoldenFixtures panicked on first remote-gate run because golden_test.go constructs grpcServerImpl directly, bypassing NewGPUMonitor → options.Cfg() returns nil → SIGSEGV. Plan explicitly approved fallback: applied `defaultVal := 0.4; if c := options.Cfg(); c != nil { defaultVal = c.Thresholds.HealthScoreMin }` at all 4 reader sites. Strict literal-grep counts (4/0/0 for `\b0\.4\b`) become 5/1/1 because each defensive guard adds an inline 0.4 default — semantic intent (4 band-edge coefficients preserved) intact.
 - [05-03]: CONF-02 grep audit returned zero matches for "consumer lag thresholds" — REQUIREMENTS.md wording was forward-looking. CONF-02-AUDIT.md created (mirrors Phase 4 STUB-01-AUDIT.md template); CONF-02 closes with HealthScoreMin + MCPAnalysisMemoryMB only.
 - [05-04]: CONF-03 K8s endpoint overrides shipped — --loxilb-grpc-endpoint cobra flag + LOXILB_AGENT_LOXILB_GRPC_ENDPOINT env var (CLI > env > YAML > default precedence) + Kubernetes.Kubeconfig default flipped from /etc/kubernetes/admin.conf to '' (in-cluster, aligns with manifests/configmap.yaml:71). D-13 narrow scope: env-var read covers Loxilb.GRPCEndpoint ONLY; generic env-layering deferred to v2. D-19 backward-compat preserved (configmap already shipped kubeconfig: ''). Single atomic commit 4f139c8. Loxilb/Kubernetes config groups remain dormant — first real consumers in Phase 6 SEC-01 + Phase 8 K8S.
+- [05-05]: CONF-04 expanded validation + errors.Join shipped — Validate refactored to errors.Join aggregation with per-failure structured slog.Error; 5 helpers (port/URL/transport/path-existence/library-traversal) in options/validators.go per D-18 600-line split; 6-root allowlist {/usr,/opt,/var/lib/loxilb-agent,/etc/loxilb-agent,/lib,/lib64} with /lib+/lib64 RESEARCH defensive amendment; 9 tests un-gated; T-5-01 + T-5-02 mitigated. Rule-1 fix: Plan 02 BPF/marker path defaults flipped to empty (discovery fallback) since on-disk literals fail strict validators on clean host; D-19 backward-compat preserved (configmap.yaml does not set those keys).
 
 ### Roadmap Evolution
 
@@ -168,8 +170,8 @@ Recent decisions affecting current work:
 
 ## Session Continuity
 
-Last session: 2026-04-28T00:17:11.135Z
-Stopped at: Plan 05-04 complete (CONF-03 K8s endpoints)
+Last session: 2026-04-28T03:55:13.334Z
+Stopped at: Plan 05-05 complete (CONF-04 expanded validation + errors.Join)
 Resume file: None
 
 **Planned Phase:** 5 (Dynamic Configuration) — 7 plans — 2026-04-27T10:30:45.968Z

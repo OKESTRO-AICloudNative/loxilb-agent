@@ -75,7 +75,8 @@
 - [x] **CONF-03
 
 **: K8s service endpoints configurable via config file and environment variables (default: `loxilb.kube-system.svc.cluster.local:50051`; operators can override both namespace and hostname)
-- [ ] **CONF-04
+- [x] **CONF-04
+
 **: Configuration validation expanded -- port format, URL format, duration bounds, file path existence checks, MCP transport enum, library path traversal validation (prevent `../` and absolute path escapes in CUDA/vLLM marker library paths)
 - [ ] **CONF-05
 **: Startup banner logs all effective configuration values (redacting secrets) for operator verification
@@ -228,7 +229,7 @@
 | CONF-01 | Phase 5: Dynamic Configuration | Complete |
 | CONF-02 | Phase 5: Dynamic Configuration | Pending |
 | CONF-03 | Phase 5: Dynamic Configuration | Pending |
-| CONF-04 | Phase 5: Dynamic Configuration | Pending |
+| CONF-04 | Phase 5: Dynamic Configuration | Complete |
 | CONF-05 | Phase 5: Dynamic Configuration | Pending |
 | CONF-06 | Phase 5: Dynamic Configuration | Pending |
 | PROD-01 | Phase 6: Production Hardening | Pending |
