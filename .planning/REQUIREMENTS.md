@@ -229,11 +229,11 @@
 | STUB-02 | Phase 4: Build System & Stub Consistency | Complete |
 | STUB-03 | Phase 4: Build System & Stub Consistency | Complete |
 | CONF-01 | Phase 5: Dynamic Configuration | Complete |
-| CONF-02 | Phase 5: Dynamic Configuration | Pending |
-| CONF-03 | Phase 5: Dynamic Configuration | Pending |
+| CONF-02 | Phase 5: Dynamic Configuration | Complete |
+| CONF-03 | Phase 5: Dynamic Configuration | Complete |
 | CONF-04 | Phase 5: Dynamic Configuration | Complete |
-| CONF-05 | Phase 5: Dynamic Configuration | Pending |
-| CONF-06 | Phase 5: Dynamic Configuration | Pending |
+| CONF-05 | Phase 5: Dynamic Configuration | Complete |
+| CONF-06 | Phase 5: Dynamic Configuration | Complete |
 | PROD-01 | Phase 6: Production Hardening | Pending |
 | PROD-02 | Phase 6: Production Hardening | Pending |
 | PROD-03 | Phase 6: Production Hardening | Pending |

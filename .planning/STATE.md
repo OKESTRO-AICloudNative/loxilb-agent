@@ -3,16 +3,16 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 current_plan: 7 / 7
-status: completed
+status: ready_to_plan
 stopped_at: Plan 05-07 complete — CONF-06 SIGHUP hot-reload landed atomically
 last_updated: "2026-04-28T06:03:25.462Z"
 last_activity: 2026-04-28 — Plan 05-07 complete (CONF-06 SIGHUP hot-reload of allow-listed keys)
 progress:
   total_phases: 13
-  completed_phases: 5
+  completed_phases: 6
   total_plans: 44
   completed_plans: 30
-  percent: 68
+  percent: 46
 ---
 
 # Project State
@@ -26,11 +26,11 @@ See: .planning/PROJECT.md (updated 2026-03-29)
 
 ## Current Position
 
-Phase: 05-dynamic-configuration — COMPLETE (feature work — pending phase-close docs alignment per D-25)
-Current Plan: 7 / 7
+Phase: 6
+Current Plan: Not started
 Total Plans: 7
-Status: Phase 5 feature-complete; awaiting phase-close docs (Plan 05-08 if planned)
-Last activity: 2026-04-28 — Plan 05-07 complete (CONF-06 SIGHUP hot-reload of allow-listed keys)
+Status: Ready to plan
+Last activity: 2026-04-28
 
 Progress: [███████░░░] 68%
 
@@ -38,7 +38,7 @@ Progress: [███████░░░] 68%
 
 **Velocity:**
 
-- Total plans completed: 10
+- Total plans completed: 17
 - Average duration: -
 - Total execution time: 0 hours
 
@@ -49,6 +49,7 @@ Progress: [███████░░░] 68%
 | 01 | 1 | - | - |
 | 02 | 7 | - | - |
 | 02.0.5 | 2 | - | - |
+| 5 | 7 | - | - |
 
 **Recent Trend:**
 
