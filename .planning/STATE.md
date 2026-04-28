@@ -2,17 +2,17 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-current_plan: 6
+current_plan: 7
 status: executing
-stopped_at: Plan 05-05 complete (CONF-04 expanded validation + errors.Join)
-last_updated: "2026-04-28T03:55:13.511Z"
-last_activity: 2026-04-28 — Plan 05-05 complete (CONF-04 expanded validation + errors.Join)
+stopped_at: Plan 05-06 complete (CONF-05 effective configuration banner)
+last_updated: "2026-04-28T04:14:21.273Z"
+last_activity: 2026-04-28 — Plan 05-06 complete (CONF-05 effective configuration banner)
 progress:
   total_phases: 13
   completed_phases: 4
   total_plans: 44
-  completed_plans: 28
-  percent: 64
+  completed_plans: 29
+  percent: 66
 ---
 
 # Project State
@@ -27,12 +27,12 @@ See: .planning/PROJECT.md (updated 2026-03-29)
 ## Current Position
 
 Phase: 05-dynamic-configuration — EXECUTING
-Current Plan: 6
+Current Plan: 7
 Total Plans: 7
 Status: Executing Phase 05
-Last activity: 2026-04-28 — Plan 05-05 complete (CONF-04 expanded validation + errors.Join)
+Last activity: 2026-04-28 — Plan 05-06 complete (CONF-05 effective configuration banner)
 
-Progress: [██████░░░░] 64%
+Progress: [███████░░░] 66%
 
 ## Performance Metrics
 
@@ -78,6 +78,7 @@ Progress: [██████░░░░] 64%
 | Phase 05-dynamic-configuration P05-03 | 31min | 2 tasks tasks | 8 files files |
 | Phase 05-dynamic-configuration P05-04 | 12min | 2 tasks tasks | 3 files files |
 | Phase 05-dynamic-configuration PP05-05 | 17min | 2 tasks tasks | 5 files files |
+| Phase 05-dynamic-configuration PP05-06 | 12min | 2 tasks tasks | 5 files files |
 
 ## Accumulated Context
 
@@ -141,6 +142,7 @@ Recent decisions affecting current work:
 - [05-03]: CONF-02 grep audit returned zero matches for "consumer lag thresholds" — REQUIREMENTS.md wording was forward-looking. CONF-02-AUDIT.md created (mirrors Phase 4 STUB-01-AUDIT.md template); CONF-02 closes with HealthScoreMin + MCPAnalysisMemoryMB only.
 - [05-04]: CONF-03 K8s endpoint overrides shipped — --loxilb-grpc-endpoint cobra flag + LOXILB_AGENT_LOXILB_GRPC_ENDPOINT env var (CLI > env > YAML > default precedence) + Kubernetes.Kubeconfig default flipped from /etc/kubernetes/admin.conf to '' (in-cluster, aligns with manifests/configmap.yaml:71). D-13 narrow scope: env-var read covers Loxilb.GRPCEndpoint ONLY; generic env-layering deferred to v2. D-19 backward-compat preserved (configmap already shipped kubeconfig: ''). Single atomic commit 4f139c8. Loxilb/Kubernetes config groups remain dormant — first real consumers in Phase 6 SEC-01 + Phase 8 K8S.
 - [05-05]: CONF-04 expanded validation + errors.Join shipped — Validate refactored to errors.Join aggregation with per-failure structured slog.Error; 5 helpers (port/URL/transport/path-existence/library-traversal) in options/validators.go per D-18 600-line split; 6-root allowlist {/usr,/opt,/var/lib/loxilb-agent,/etc/loxilb-agent,/lib,/lib64} with /lib+/lib64 RESEARCH defensive amendment; 9 tests un-gated; T-5-01 + T-5-02 mitigated. Rule-1 fix: Plan 02 BPF/marker path defaults flipped to empty (discovery fallback) since on-disk literals fail strict validators on clean host; D-19 backward-compat preserved (configmap.yaml does not set those keys).
+- [05-06]: CONF-05 effective configuration banner shipped — single slog.Info("effective_configuration", attrs...) emit with 44 alphabetically-ordered Options leaf fields via hand-written explicit pair list (RESEARCH choice over reflection); empty redactedKeys allow-list shipped as Phase 6 SEC-01 hook (D-12); canonical options.SetLive install relocated from pkg/gpumon/monitor.go (Plan 03 bootstrap) to main.go between slog.SetDefault and detectInstanceID per D-11 single-install discipline; TestBannerCoversAllFields reflection-based safety net catches future schema-vs-banner drift; single atomic commit bfb0249. D-07 BINDING remote-gate green (touches pkg/gpumon/monitor.go); D-24 regression baseline (TestGoldenFixtures + kernel + NVML + decode-error tests) preserved.
 
 ### Roadmap Evolution
 
@@ -170,8 +172,8 @@ Recent decisions affecting current work:
 
 ## Session Continuity
 
-Last session: 2026-04-28T03:55:13.334Z
-Stopped at: Plan 05-05 complete (CONF-04 expanded validation + errors.Join)
+Last session: 2026-04-28T04:14:21.241Z
+Stopped at: Plan 05-06 complete (CONF-05 effective configuration banner)
 Resume file: None
 
 **Planned Phase:** 5 (Dynamic Configuration) — 7 plans — 2026-04-27T10:30:45.968Z

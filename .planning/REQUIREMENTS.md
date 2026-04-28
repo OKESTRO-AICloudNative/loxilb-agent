@@ -78,7 +78,8 @@
 - [x] **CONF-04
 
 **: Configuration validation expanded -- port format, URL format, duration bounds, file path existence checks, MCP transport enum, library path traversal validation (prevent `../` and absolute path escapes in CUDA/vLLM marker library paths)
-- [ ] **CONF-05
+- [x] **CONF-05
+
 **: Startup banner logs all effective configuration values (redacting secrets) for operator verification
 - [ ] **CONF-06
 **: Config hot-reload via SIGHUP — reload config file without restart; only safely-reloadable keys apply live (log level, thresholds, feature flags); unsafe keys (listen addresses, eBPF program paths) log a warning and require restart
