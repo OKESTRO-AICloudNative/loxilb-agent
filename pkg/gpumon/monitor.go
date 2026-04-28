@@ -51,6 +51,12 @@ type GPUMonitor struct {
 	lastGPUMetrics     map[int]*GPUMetrics
 	lastProcessMetrics map[uint32]*ProcessMetrics
 	lastUpdate         time.Time
+
+	// metricsTicker is the metrics-collection ticker. Promoted from a local
+	// variable in monitorLoop so SetMetricsInterval (CONF-06 SIGHUP) can call
+	// ticker.Reset(d) at runtime. nil before monitorLoop starts; SetMetricsInterval
+	// is a no-op until then.
+	metricsTicker *time.Ticker
 }
 
 // NewGPUMonitor creates a new GPU monitor instance
@@ -343,8 +349,8 @@ func (g *GPUMonitor) Close() error {
 
 // monitorLoop runs the main monitoring cycle
 func (g *GPUMonitor) monitorLoop(ctx context.Context) {
-	ticker := time.NewTicker(g.opts.MetricsInterval)
-	defer ticker.Stop()
+	g.metricsTicker = time.NewTicker(g.opts.MetricsInterval)
+	defer g.metricsTicker.Stop()
 
 	for {
 		select {
@@ -352,9 +358,30 @@ func (g *GPUMonitor) monitorLoop(ctx context.Context) {
 			return
 		case <-g.stopCh:
 			return
-		case <-ticker.C:
+		case <-g.metricsTicker.C:
 			g.collectAndProcess()
 		}
+	}
+}
+
+// SetMetricsInterval updates the metrics-collection ticker interval at runtime.
+// Called by the CONF-06 SIGHUP reload path via options.SetReloadHooks. No-op
+// if monitorLoop has not yet run (ticker is nil before the collection loop
+// initializes).
+func (g *GPUMonitor) SetMetricsInterval(d time.Duration) {
+	if g.metricsTicker != nil {
+		g.metricsTicker.Reset(d)
+	}
+}
+
+// SetNVMLPollingInterval pass-through that delegates to the embedded
+// NVMLMonitor. Wired by main.go via options.SetReloadHooks to apply
+// nvml.polling_interval changes from SIGHUP without exposing the NVML
+// implementation pointer outside pkg/gpumon (D-17 lineage — keep the
+// monitor surface narrow).
+func (g *GPUMonitor) SetNVMLPollingInterval(d time.Duration) {
+	if g.nvmlMon != nil {
+		g.nvmlMon.SetPollingInterval(d)
 	}
 }
 
@@ -519,7 +546,14 @@ func (g *GPUMonitor) collectAndProcess() {
 	}
 
 	duration := time.Since(start)
-	if duration > g.opts.MetricsInterval/2 {
+	// CONF-06 SIGHUP: read metrics_interval via options.Cfg() so the warn
+	// threshold tracks the live (post-reload) value rather than the boot-time
+	// snapshot. Falls back to g.opts when Cfg() returns nil (early-boot tests).
+	intervalForWarn := g.opts.MetricsInterval
+	if live := options.Cfg(); live != nil {
+		intervalForWarn = live.MetricsInterval
+	}
+	if duration > intervalForWarn/2 {
 		slog.Warn("Monitoring cycle took longer than expected",
 			"duration", duration,
 			"gpu_devices", len(gpuMetrics),

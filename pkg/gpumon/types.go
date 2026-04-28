@@ -219,6 +219,9 @@ type NVMLMonitor interface {
 	GetDeviceStats() map[int]*GPUMetrics
 	GetDeviceCount() int
 	GetProcessMetrics() map[uint32]*ProcessMetrics // Per-process GPU memory from NVML
+	// SetPollingInterval updates the NVML polling ticker interval at runtime.
+	// CONF-06 SIGHUP reload path. No-op if pollLoop has not started yet.
+	SetPollingInterval(d time.Duration)
 }
 
 // PrometheusExporter interface for metrics export
@@ -283,6 +286,9 @@ func (m *mockNVMLMonitor) GetProcessMetrics() map[uint32]*ProcessMetrics {
 func (m *mockNVMLMonitor) GetDeviceCount() int {
 	return 0
 }
+
+// SetPollingInterval is a no-op for the mock; CONF-06 SIGHUP reload contract.
+func (m *mockNVMLMonitor) SetPollingInterval(d time.Duration) {}
 
 type mockPrometheusExporter struct{}
 

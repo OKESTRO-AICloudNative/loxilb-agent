@@ -126,17 +126,9 @@ func runAgent(opts *options.Options, cmd *cobra.Command) error {
 	// Level: parsed from opts.LogLevel ("debug"/"info"/"warn"/"error").
 	// Format: opts.LogFormat ("text" default, "json" for structured ops output).
 	// Single install site per D-05; must run BEFORE detectInstanceID so BUG-03's
-	// slog.Warn has a live sink.
-	slogLevel := parseSlogLevel(opts.LogLevel)
-	handlerOpts := &slog.HandlerOptions{Level: slogLevel}
-	var slogHandler slog.Handler
-	switch strings.ToLower(opts.LogFormat) {
-	case "json":
-		slogHandler = slog.NewJSONHandler(os.Stderr, handlerOpts)
-	default:
-		slogHandler = slog.NewTextHandler(os.Stderr, handlerOpts)
-	}
-	slog.SetDefault(slog.New(slogHandler))
+	// slog.Warn has a live sink. Phase 5 Plan 07 (CONF-06) extracted this into
+	// installSlogHandler so the SIGHUP reload path reuses the same install.
+	installSlogHandler(opts)
 
 	// Phase 5 CONF-05 (D-11) — single canonical install + banner emit site.
 	// The first call publishes the validated *Options as the live snapshot
@@ -175,7 +167,20 @@ func runAgent(opts *options.Options, cmd *cobra.Command) error {
 	defer cancel()
 
 	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	// CONF-06: SIGHUP added so the SIGHUP-loop case in the first select
+	// below can re-read the config file without taking down the agent.
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+
+	// CONF-06: register lifecycle-coordinated reload sinks. The SIGHUP
+	// handler calls these via options/reload.go so log-handler / interval
+	// changes apply live. Registration runs AFTER NewGPUMonitor so monitor
+	// is non-nil when hooks are invoked; before workers start so hooks are
+	// available the moment the first SIGHUP could arrive.
+	options.SetReloadHooks(options.RuntimeHooks{
+		SetSlogHandler:         installSlogHandler,
+		SetMetricsInterval:     monitor.SetMetricsInterval,
+		SetNVMLPollingInterval: monitor.SetNVMLPollingInterval,
+	})
 
 	eg, gctx := errgroup.WithContext(ctx)
 
@@ -241,12 +246,33 @@ func runAgent(opts *options.Options, cmd *cobra.Command) error {
 	// First select: signal OR first-error. Two-select discipline per
 	// RESEARCH.md Pattern 2 — a single fused select would conflate signal
 	// handling with worker error propagation.
-	select {
-	case sig := <-sigCh:
-		slog.Info("shutdown signal received", "signal", sig.String())
-		cancel()
-	case <-gctx.Done():
-		slog.Warn("worker error triggered shutdown")
+	//
+	// CONF-06 SIGHUP loop (D-17 two-select discipline preserved): SIGHUP
+	// triggers a config reload and continues the loop; SIGINT/SIGTERM and
+	// worker errors break out and fall through to the bounded shutdown
+	// wait below. The second select stays UNTOUCHED.
+sigLoop:
+	for {
+		select {
+		case sig := <-sigCh:
+			if sig == syscall.SIGHUP {
+				slog.Info("SIGHUP received — reloading config",
+					"config_file", opts.ConfigFile)
+				if err := opts.Reload(opts.ConfigFile, slog.Default()); err != nil {
+					// Reload already structured-logged the error; the
+					// SIGHUP loop continues so the agent stays alive on
+					// a bad reload.
+					_ = err
+				}
+				continue
+			}
+			slog.Info("shutdown signal received", "signal", sig.String())
+			cancel()
+			break sigLoop
+		case <-gctx.Done():
+			slog.Warn("worker error triggered shutdown")
+			break sigLoop
+		}
 	}
 
 	// Bounded shutdown wait. shutdownCtx is built from context.Background()
@@ -269,6 +295,25 @@ func runAgent(opts *options.Options, cmd *cobra.Command) error {
 
 	slog.Info("agent stopped")
 	return nil
+}
+
+// installSlogHandler builds and installs the slog default handler from
+// opts.LogLevel + opts.LogFormat. Called from runAgent at startup AND from
+// the CONF-06 SIGHUP reload path (via options.SetReloadHooks) so log
+// level/format changes apply live without restart. Single-install
+// discipline (BUG-06 D-05) preserved: every slog handler install routes
+// through this helper.
+func installSlogHandler(opts *options.Options) {
+	slogLevel := parseSlogLevel(opts.LogLevel)
+	handlerOpts := &slog.HandlerOptions{Level: slogLevel}
+	var slogHandler slog.Handler
+	switch strings.ToLower(opts.LogFormat) {
+	case "json":
+		slogHandler = slog.NewJSONHandler(os.Stderr, handlerOpts)
+	default:
+		slogHandler = slog.NewTextHandler(os.Stderr, handlerOpts)
+	}
+	slog.SetDefault(slog.New(slogHandler))
 }
 
 // parseSlogLevel maps the opts.LogLevel string to a slog.Level. Unrecognized

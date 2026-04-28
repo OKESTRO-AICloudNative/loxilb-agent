@@ -73,6 +73,12 @@ type nvmlMonitorImpl struct {
 	deviceStats  map[int]*GPUMetrics
 	processStats map[uint32]*ProcessMetrics // Per-process memory from NVML
 	statsMu      sync.RWMutex
+
+	// pollingTicker is the NVML polling ticker. Promoted from a local in
+	// pollLoop so SetPollingInterval (CONF-06 SIGHUP) can call ticker.Reset(d)
+	// at runtime. nil before pollLoop runs; SetPollingInterval is a no-op
+	// until then.
+	pollingTicker *time.Ticker
 }
 
 // NewNVMLMonitorReal creates a real NVML monitor implementation
@@ -199,8 +205,8 @@ func (n *nvmlMonitorImpl) GetDeviceCount() int {
 func (n *nvmlMonitorImpl) pollLoop() {
 	defer n.wg.Done()
 
-	ticker := time.NewTicker(n.config.PollingInterval)
-	defer ticker.Stop()
+	n.pollingTicker = time.NewTicker(n.config.PollingInterval)
+	defer n.pollingTicker.Stop()
 
 	// Initial collection
 	n.collectDeviceStats()
@@ -210,10 +216,20 @@ func (n *nvmlMonitorImpl) pollLoop() {
 		select {
 		case <-n.ctx.Done():
 			return
-		case <-ticker.C:
+		case <-n.pollingTicker.C:
 			n.collectDeviceStats()
 			n.collectProcessStats()
 		}
+	}
+}
+
+// SetPollingInterval updates the NVML polling ticker interval at runtime.
+// CONF-06 SIGHUP reload path. No-op if pollLoop has not yet started (ticker
+// is nil) — this matches the DEP-01 D-02 graceful path where libnvidia-ml.so
+// is absent and pollLoop never spawned.
+func (n *nvmlMonitorImpl) SetPollingInterval(d time.Duration) {
+	if n.pollingTicker != nil {
+		n.pollingTicker.Reset(d)
 	}
 }
 
