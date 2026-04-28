@@ -61,6 +61,10 @@ Provides real-time GPU resource monitoring and intelligent endpoint health manag
 	rootCmd.PersistentFlags().DurationVar(&opts.MetricsInterval, "metrics-interval", 5*time.Second, "Metrics collection interval")
 	rootCmd.PersistentFlags().StringVar(&opts.PrometheusAddr, "prometheus-addr", ":9090", "Prometheus metrics server address")
 	rootCmd.PersistentFlags().StringVar(&opts.GRPCAddr, "grpc-addr", ":50051", "gRPC API server address")
+	// Phase 5 CONF-03: loxilb load balancer gRPC endpoint operator override.
+	// Pairs with the LOXILB_AGENT_LOXILB_GRPC_ENDPOINT env var read in
+	// LoadConfigWithOverrides; precedence is CLI > env > YAML > default.
+	rootCmd.PersistentFlags().StringVar(&opts.Loxilb.GRPCEndpoint, "loxilb-grpc-endpoint", "loxilb.kube-system.svc.cluster.local:50051", "loxilb load balancer gRPC endpoint (host:port)")
 	rootCmd.PersistentFlags().BoolVar(&opts.TestMode, "test-mode", false, "Run in test mode (collect but don't send to loxilb)")
 	rootCmd.PersistentFlags().BoolVar(&opts.DevMode, "dev-mode", false, "Enable development mode features")
 

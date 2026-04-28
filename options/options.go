@@ -246,8 +246,11 @@ func DefaultOptions() *Options {
 		},
 
 		Kubernetes: KubernetesConfig{
-			Enabled:    false,
-			Kubeconfig: "/etc/kubernetes/admin.conf",
+			Enabled: false,
+			// Phase 5 CONF-03 D-08: in-cluster default. Aligns with the shipped
+			// manifests/configmap.yaml:71 (`kubeconfig: ""`). Operators with an
+			// out-of-cluster kubeconfig set this via YAML or env.
+			Kubeconfig: "",
 		},
 
 		Loxilb: LoxilbConfig{
@@ -333,6 +336,8 @@ func (o *Options) LoadConfigWithOverrides(cliOverrides map[string]bool) error {
 	cmdLineMCPAddr := o.MCPAddr
 	cmdLineMCPPrometheusURL := o.MCPPrometheusURL
 	cmdLineMCPTransport := o.MCPTransport
+	// Phase 5 CONF-03 — loxilb gRPC endpoint operator override.
+	cmdLineLoxilbGRPCEndpoint := o.Loxilb.GRPCEndpoint
 
 	// Start with defaults
 	defaults := DefaultOptions()
@@ -413,6 +418,9 @@ func (o *Options) LoadConfigWithOverrides(cliOverrides map[string]bool) error {
 	if wasSet("mcp-transport") {
 		o.MCPTransport = cmdLineMCPTransport
 	}
+	if wasSet("loxilb-grpc-endpoint") {
+		o.Loxilb.GRPCEndpoint = cmdLineLoxilbGRPCEndpoint
+	}
 
 	// Load from config file if exists
 	if o.ConfigFile != "" {
@@ -490,6 +498,9 @@ func (o *Options) LoadConfigWithOverrides(cliOverrides map[string]bool) error {
 			if wasSet("mcp-transport") {
 				o.MCPTransport = cmdLineMCPTransport
 			}
+			if wasSet("loxilb-grpc-endpoint") {
+				o.Loxilb.GRPCEndpoint = cmdLineLoxilbGRPCEndpoint
+			}
 		}
 	}
 
@@ -511,6 +522,17 @@ func (o *Options) LoadConfigWithOverrides(cliOverrides map[string]bool) error {
 	// (Assumes default is true for both)
 	if !o.HealthCheck && o.EBPF.HealthCheck {
 		o.EBPF.HealthCheck = false
+	}
+
+	// Phase 5 CONF-03 (D-13): narrow env-var support — Loxilb.GRPCEndpoint only.
+	// Precedence (highest→lowest): CLI > env-var > YAML > default. The env-var
+	// read MUST run AFTER both YAML load and CLI re-apply blocks, otherwise YAML
+	// or CLI could overwrite the env value. Generic env-var layering over
+	// Options is deferred to v2 per D-13 narrow scope.
+	if !wasSet("loxilb-grpc-endpoint") {
+		if v, ok := os.LookupEnv("LOXILB_AGENT_LOXILB_GRPC_ENDPOINT"); ok {
+			o.Loxilb.GRPCEndpoint = v
+		}
 	}
 
 	// Validate configuration
