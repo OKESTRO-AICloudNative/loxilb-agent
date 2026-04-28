@@ -72,7 +72,8 @@
 - [x] **CONF-02
 
 **: All hardcoded constants (health score threshold 0.4, shared memory sizes, consumer lag thresholds) made configurable with validated defaults
-- [ ] **CONF-03
+- [x] **CONF-03
+
 **: K8s service endpoints configurable via config file and environment variables (default: `loxilb.kube-system.svc.cluster.local:50051`; operators can override both namespace and hostname)
 - [ ] **CONF-04
 **: Configuration validation expanded -- port format, URL format, duration bounds, file path existence checks, MCP transport enum, library path traversal validation (prevent `../` and absolute path escapes in CUDA/vLLM marker library paths)

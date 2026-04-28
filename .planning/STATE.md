@@ -2,17 +2,17 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-current_plan: 4
+current_plan: 5
 status: executing
-stopped_at: Plan 05-03 complete (CONF-02 ThresholdsConfig + bounds validation)
-last_updated: "2026-04-27T23:55:20Z"
-last_activity: 2026-04-27 — Plan 05-03 complete (CONF-02 ThresholdsConfig)
+stopped_at: Plan 05-04 complete (CONF-03 K8s endpoints)
+last_updated: "2026-04-28T00:17:11.149Z"
+last_activity: 2026-04-28 — Plan 05-04 complete (CONF-03 K8s endpoints)
 progress:
   total_phases: 13
   completed_phases: 4
   total_plans: 44
-  completed_plans: 26
-  percent: 59
+  completed_plans: 27
+  percent: 61
 ---
 
 # Project State
@@ -27,12 +27,12 @@ See: .planning/PROJECT.md (updated 2026-03-29)
 ## Current Position
 
 Phase: 05-dynamic-configuration — EXECUTING
-Current Plan: 4
+Current Plan: 5
 Total Plans: 7
 Status: Executing Phase 05
-Last activity: 2026-04-27 — Plan 05-03 complete (CONF-02 ThresholdsConfig)
+Last activity: 2026-04-28 — Plan 05-04 complete (CONF-03 K8s endpoints)
 
-Progress: [██████░░░░] 59%
+Progress: [██████░░░░] 61%
 
 ## Performance Metrics
 
@@ -76,6 +76,7 @@ Progress: [██████░░░░] 59%
 | Phase 05-dynamic-configuration P05-02 | 19min | 2 tasks tasks | 9 files files |
 | Phase 05-dynamic-configuration P05-03 | 31min | 2 tasks | 8 files |
 | Phase 05-dynamic-configuration P05-03 | 31min | 2 tasks tasks | 8 files files |
+| Phase 05-dynamic-configuration P05-04 | 12min | 2 tasks tasks | 3 files files |
 
 ## Accumulated Context
 
@@ -137,6 +138,7 @@ Recent decisions affecting current work:
 - [05-03]: ThresholdsConfig schema landed (CONF-02) — 2-field group (HealthScoreMin=0.4, MCPAnalysisMemoryMB=100) with verbatim D-19 defaults; 3 health-score CUTOFF sites (health_score.go:242, nvml_linux.go:470, grpc.go:258) + 1 MCP analysis default (analysis.go:379) accessor-swapped to options.Cfg().Thresholds.*; 4 band-edge coefficients (health_score.go:119/154/182/230) PRESERVED per D-05; SetLive bootstrap in pkg/gpumon/monitor.go (Plan 06 will relocate to main.go); Validate() expanded with 8 bounds checks per D-06.
 - [05-03]: Defensive nil-guard accessor pattern (Rule 1 — anticipated by plan): TestGoldenFixtures panicked on first remote-gate run because golden_test.go constructs grpcServerImpl directly, bypassing NewGPUMonitor → options.Cfg() returns nil → SIGSEGV. Plan explicitly approved fallback: applied `defaultVal := 0.4; if c := options.Cfg(); c != nil { defaultVal = c.Thresholds.HealthScoreMin }` at all 4 reader sites. Strict literal-grep counts (4/0/0 for `\b0\.4\b`) become 5/1/1 because each defensive guard adds an inline 0.4 default — semantic intent (4 band-edge coefficients preserved) intact.
 - [05-03]: CONF-02 grep audit returned zero matches for "consumer lag thresholds" — REQUIREMENTS.md wording was forward-looking. CONF-02-AUDIT.md created (mirrors Phase 4 STUB-01-AUDIT.md template); CONF-02 closes with HealthScoreMin + MCPAnalysisMemoryMB only.
+- [05-04]: CONF-03 K8s endpoint overrides shipped — --loxilb-grpc-endpoint cobra flag + LOXILB_AGENT_LOXILB_GRPC_ENDPOINT env var (CLI > env > YAML > default precedence) + Kubernetes.Kubeconfig default flipped from /etc/kubernetes/admin.conf to '' (in-cluster, aligns with manifests/configmap.yaml:71). D-13 narrow scope: env-var read covers Loxilb.GRPCEndpoint ONLY; generic env-layering deferred to v2. D-19 backward-compat preserved (configmap already shipped kubeconfig: ''). Single atomic commit 4f139c8. Loxilb/Kubernetes config groups remain dormant — first real consumers in Phase 6 SEC-01 + Phase 8 K8S.
 
 ### Roadmap Evolution
 
@@ -166,8 +168,8 @@ Recent decisions affecting current work:
 
 ## Session Continuity
 
-Last session: 2026-04-27T23:55:20Z
-Stopped at: Plan 05-03 complete (CONF-02 ThresholdsConfig + bounds validation)
+Last session: 2026-04-28T00:17:11.135Z
+Stopped at: Plan 05-04 complete (CONF-03 K8s endpoints)
 Resume file: None
 
 **Planned Phase:** 5 (Dynamic Configuration) — 7 plans — 2026-04-27T10:30:45.968Z
