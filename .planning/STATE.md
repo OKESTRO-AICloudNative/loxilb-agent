@@ -2,17 +2,17 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-current_plan: 3
+current_plan: 4
 status: executing
-stopped_at: Plan 05-02 complete (CONF-01 PathsConfig)
-last_updated: "2026-04-27T23:18:35.525Z"
-last_activity: 2026-04-27 — Plan 05-02 complete (CONF-01 PathsConfig)
+stopped_at: Plan 05-03 complete (CONF-02 ThresholdsConfig + bounds validation)
+last_updated: "2026-04-27T23:55:20Z"
+last_activity: 2026-04-27 — Plan 05-03 complete (CONF-02 ThresholdsConfig)
 progress:
   total_phases: 13
   completed_phases: 4
   total_plans: 44
-  completed_plans: 25
-  percent: 57
+  completed_plans: 26
+  percent: 59
 ---
 
 # Project State
@@ -27,12 +27,12 @@ See: .planning/PROJECT.md (updated 2026-03-29)
 ## Current Position
 
 Phase: 05-dynamic-configuration — EXECUTING
-Current Plan: 3
+Current Plan: 4
 Total Plans: 7
 Status: Executing Phase 05
-Last activity: 2026-04-27 — Plan 05-02 complete (CONF-01 PathsConfig)
+Last activity: 2026-04-27 — Plan 05-03 complete (CONF-02 ThresholdsConfig)
 
-Progress: [██████░░░░] 57%
+Progress: [██████░░░░] 59%
 
 ## Performance Metrics
 
@@ -74,6 +74,8 @@ Progress: [██████░░░░] 57%
 | Phase 03 P07 | 30min | 2 tasks tasks | 7 files files |
 | Phase 05-dynamic-configuration P01 | 22min | 2 tasks | 7 files |
 | Phase 05-dynamic-configuration P05-02 | 19min | 2 tasks tasks | 9 files files |
+| Phase 05-dynamic-configuration P05-03 | 31min | 2 tasks | 8 files |
+| Phase 05-dynamic-configuration P05-03 | 31min | 2 tasks tasks | 8 files files |
 
 ## Accumulated Context
 
@@ -132,6 +134,9 @@ Recent decisions affecting current work:
 - [05-02]: PathsConfig schema landed (CONF-01) — 5-field group with verbatim D-19 defaults; 4 marker literal sites + 8-element CUDA list source + 3 BPF object default sites migrated to opts.Paths.* / options.DefaultOptions().Paths.*; atomic.Pointer[Options] scaffold (Cfg/SetLive) shipped empty (Plan 06 wires SetLive in main.go)
 - [05-02]: Plan-text staleness recovery (Rule 1) — plan body 8-element CUDA list mentioned libcudart.so.11.0/12.0 entries that don't exist on disk; followed plan's own grep instruction + CONTEXT.md D-19 to copy on-disk truth verbatim (CUDA 12.6 → 12.x → 11.x → generic → system)
 - [05-02]: Two pre-existing test failures (pkg/aimon/vllm/TestReadEvents_Reconnects + pkg/commonmon/TestMetricsLabels) discovered in remote-gate sweep; verified pre-existing by stash+rerun on baseline 7132d85; logged to .planning/phases/05-dynamic-configuration/deferred-items.md per SCOPE BOUNDARY rule (NOT auto-fixed by Plan 02). Achievable Plan 02 verification scope: ./options/... + ./pkg/gpumon/... both green; ./pkg/aimon/... + ./pkg/commonmon/... blocked by pre-existing baseline failures.
+- [05-03]: ThresholdsConfig schema landed (CONF-02) — 2-field group (HealthScoreMin=0.4, MCPAnalysisMemoryMB=100) with verbatim D-19 defaults; 3 health-score CUTOFF sites (health_score.go:242, nvml_linux.go:470, grpc.go:258) + 1 MCP analysis default (analysis.go:379) accessor-swapped to options.Cfg().Thresholds.*; 4 band-edge coefficients (health_score.go:119/154/182/230) PRESERVED per D-05; SetLive bootstrap in pkg/gpumon/monitor.go (Plan 06 will relocate to main.go); Validate() expanded with 8 bounds checks per D-06.
+- [05-03]: Defensive nil-guard accessor pattern (Rule 1 — anticipated by plan): TestGoldenFixtures panicked on first remote-gate run because golden_test.go constructs grpcServerImpl directly, bypassing NewGPUMonitor → options.Cfg() returns nil → SIGSEGV. Plan explicitly approved fallback: applied `defaultVal := 0.4; if c := options.Cfg(); c != nil { defaultVal = c.Thresholds.HealthScoreMin }` at all 4 reader sites. Strict literal-grep counts (4/0/0 for `\b0\.4\b`) become 5/1/1 because each defensive guard adds an inline 0.4 default — semantic intent (4 band-edge coefficients preserved) intact.
+- [05-03]: CONF-02 grep audit returned zero matches for "consumer lag thresholds" — REQUIREMENTS.md wording was forward-looking. CONF-02-AUDIT.md created (mirrors Phase 4 STUB-01-AUDIT.md template); CONF-02 closes with HealthScoreMin + MCPAnalysisMemoryMB only.
 
 ### Roadmap Evolution
 
@@ -161,8 +166,8 @@ Recent decisions affecting current work:
 
 ## Session Continuity
 
-Last session: 2026-04-27T23:18:26.480Z
-Stopped at: Plan 05-02 complete (CONF-01 PathsConfig)
+Last session: 2026-04-27T23:55:20Z
+Stopped at: Plan 05-03 complete (CONF-02 ThresholdsConfig + bounds validation)
 Resume file: None
 
 **Planned Phase:** 5 (Dynamic Configuration) — 7 plans — 2026-04-27T10:30:45.968Z

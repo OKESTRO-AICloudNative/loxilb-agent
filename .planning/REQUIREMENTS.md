@@ -69,7 +69,8 @@
 
 - [x] **CONF-01
 **: All hardcoded library paths (CUDA search paths, libvllm_markers.so, eBPF .o paths) moved to configuration with intelligent discovery fallback
-- [ ] **CONF-02
+- [x] **CONF-02
+
 **: All hardcoded constants (health score threshold 0.4, shared memory sizes, consumer lag thresholds) made configurable with validated defaults
 - [ ] **CONF-03
 **: K8s service endpoints configurable via config file and environment variables (default: `loxilb.kube-system.svc.cluster.local:50051`; operators can override both namespace and hostname)

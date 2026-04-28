@@ -247,7 +247,7 @@ Phases execute in numeric order: 1 -> 2 -> 2.0.5 -> 2.1 -> 3 -> 4 -> 5 -> 6 -> 7
 | 2.1. Kernel Metrics Recovery | 5/5 | Complete | 2026-04-26 |
 | 3. Dependency Modernization | 8/8 | Complete | 2026-04-26 |
 | 4. Build System & Stub Consistency | 7/7 | Complete | 2026-04-27 |
-| 5. Dynamic Configuration | 2/7 | In progress | - |
+| 5. Dynamic Configuration | 3/7 | In progress | - |
 | 6. Production Hardening | 0/TBD | Not started | - |
 | 7. Plugin Architecture | 0/TBD | Not started | - |
 | 8. Kubernetes Integration | 0/TBD | Not started | - |
