@@ -18,7 +18,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 2.1: Kernel Metrics Recovery** - INSERTED: Re-implement 4 bpftime-only Prometheus metrics via kernel eBPF uprobes
 - [x] **Phase 3: Dependency Modernization** - Replace CGO NVML with go-nvml, logrus with slog, add errgroup for lifecycle
 - [x] **Phase 4: Build System & Stub Consistency** - Simplify Makefile/Dockerfile and normalize platform stub patterns
-- [ ] **Phase 5: Dynamic Configuration** - Move all hardcoded paths and constants to validated configuration
+- [x] **Phase 5: Dynamic Configuration** - Move all hardcoded paths and constants to validated configuration (feature work complete 2026-04-28; phase-close docs alignment per D-25 pending)
 - [ ] **Phase 6: Production Hardening** - Add health endpoints, graceful shutdown, self-metrics, and error handling
 - [ ] **Phase 7: Plugin Architecture** - Define driver/probe interfaces and refactor NVIDIA as first plugin
 - [ ] **Phase 8: Kubernetes Integration** - Auto-detect vLLM pods, marker injection, pod labels, fleet controller
@@ -144,17 +144,17 @@ Plans:
 - [x] 04-06-PLAN.md — STUB-02 legacy build-tag sweep: 28 files repo-wide (commit #6, D-07 remote-gate binding)
 - [x] 04-07-PLAN.md — Phase-close docs alignment: REQUIREMENTS/ROADMAP/PROJECT checkboxes (commit #7)
 
-### Phase 5: Dynamic Configuration
+### Phase 5: Dynamic Configuration ✅ COMPLETE (feature work)
 **Goal**: Operators can configure all runtime parameters without recompiling, with validation that catches mistakes at startup
 **Depends on**: Phase 4
-**Requirements**: CONF-01, CONF-02, CONF-03, CONF-04, CONF-05, CONF-06
+**Requirements**: CONF-01 ✅, CONF-02 ✅, CONF-03 ✅, CONF-04 ✅, CONF-05 ✅, CONF-06 ✅
 **Success Criteria** (what must be TRUE):
-  1. All library paths (CUDA, libvllm_markers.so, eBPF .o files) are configurable with intelligent discovery fallback
-  2. All numeric constants (health thresholds, buffer sizes, lag thresholds) are configurable with documented defaults
-  3. Agent startup fails fast with a clear error message when given an invalid port, malformed URL, or nonexistent file path
-  4. Startup banner logs all effective configuration values (with secrets redacted) so operators can verify what the agent is using
-  5. Sending `SIGHUP` to the agent reloads safely-reloadable config keys without restart; unsafe keys log a warning and are ignored until restart; startup banner is re-logged after a reload
-**Plans**: TBD
+  1. ✅ All library paths (CUDA, libvllm_markers.so, eBPF .o files) are configurable with intelligent discovery fallback (Plan 05-01, 05-04)
+  2. ✅ All numeric constants (health thresholds, buffer sizes, lag thresholds) are configurable with documented defaults (Plan 05-03)
+  3. ✅ Agent startup fails fast with a clear error message when given an invalid port, malformed URL, or nonexistent file path (Plan 05-05 — errors.Join aggregation)
+  4. ✅ Startup banner logs all effective configuration values (with secrets redacted) so operators can verify what the agent is using (Plan 05-06)
+  5. ✅ Sending `SIGHUP` to the agent reloads safely-reloadable config keys without restart; unsafe keys log a warning and are ignored until restart; startup banner is re-logged after a reload (Plan 05-07 — 8-key allow-list, deferred trace_level + ebpf.Enable* per RESEARCH Open Questions #1-3)
+**Plans**: 7 plans complete (05-01 through 05-07); phase-close docs alignment (D-25) pending
 
 ### Phase 6: Production Hardening
 **Goal**: The agent is operationally trustworthy -- it reports its own health, shuts down cleanly, and handles errors gracefully

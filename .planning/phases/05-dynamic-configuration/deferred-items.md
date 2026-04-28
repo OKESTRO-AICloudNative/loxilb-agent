@@ -34,3 +34,7 @@ The achievable scope of Plan 05-02 verification:
 - `go test ./pkg/commonmon/...` on Linux remote-gate: ❌ pre-existing TestMetricsLabels cardinality panic (NOT a Plan 05-02 regression)
 
 These should be addressed before Plan 05-03 if the remote-gate criterion remains binding for downstream plans, OR the criterion should be narrowed to `./pkg/gpumon/... ./options/...` (the actually-passing baseline) until the deferred items are fixed.
+
+## Plan 07 Discoveries (2026-04-28)
+
+- pkg/commonmon/metrics_test.go:72 TestMetricsLabels — pre-existing failure unrelated to Plan 07 (panic: inconsistent label cardinality, expected 4 got 3). Reproduced on plan-baseline (`git stash && go test`) — not introduced by SIGHUP wiring. Out of scope for Plan 07; track in Phase 6 PROD-01 hardening or filed as separate bug.
