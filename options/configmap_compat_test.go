@@ -50,8 +50,8 @@ func TestConfigMapBackwardCompat(t *testing.T) {
 	// test does NOT assert on that field.
 	require.GreaterOrEqual(t, len(o.Paths.CUDALibSearchPaths), 8,
 		"Paths default has the verbatim 8-element CUDA search list")
-	require.Equal(t, "/usr/local/lib/libvllm_markers.so", o.Paths.MarkerLibPath,
-		"Paths.MarkerLibPath default matches today's four hardcoded literal sites")
+	require.Equal(t, "", o.Paths.MarkerLibPath,
+		"Plan 05-05 Rule-1: MarkerLibPath default flipped to \"\" (discovery fallback); see options.go DefaultOptions Paths block + paths_test.go")
 
 	// Phase 5 CONF-02 NEW field defaults — values come from DefaultOptions
 	// since the ConfigMap doesn't include the thresholds section yet (D-20

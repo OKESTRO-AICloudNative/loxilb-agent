@@ -7,13 +7,23 @@ import (
 )
 
 // TestPathsDefaultsMatchHardcoded asserts that DefaultOptions().Paths
-// ships the verbatim 8-element CUDA search list, /usr/local/lib/libvllm_markers.so
-// marker default, and the three on-disk BPF object defaults. Backward-compat
-// anchor for D-19 — un-gated by Plan 02 (CONF-01 paths).
+// ships the verbatim 8-element CUDA search list and the four BPF/marker path
+// fields default to "" (discovery fallback). Anchored by Plan 02 (CONF-01
+// paths) and amended by Plan 05-05 (CONF-04) Rule-1 fix:
 //
-// The expected CUDA list is the byte-for-byte literal at
-// pkg/gpumon/cuda_uprobe.go:961-970 (post-Plan-02 the literal moves into
-// DefaultOptions; this test enforces the verbatim copy).
+// The original Plan 02 defaults shipped on-disk literals for the 4 BPF/marker
+// fields, but three of those literals fail Plan 05-05's expanded Validate()
+// (file-existence on /usr/local/lib/libvllm_markers.so on a clean host;
+// traversal-validator-rejects-relative on the two gpu-ebpf/programs/.output
+// paths; allowlist-rejects-/etc/loxilb on /etc/loxilb/ebpf/...). The fix
+// flips the four defaults to empty so DefaultOptions().Validate() returns
+// nil; operators set explicit absolute paths via YAML/CLI, and the runtime
+// three-tier discovery (explicit > built-in > /proc/maps probe) preserves
+// production semantics. The CUDA search list (all under /usr) passes the
+// traversal validator unchanged and stays as the verbatim 8-element literal.
+//
+// D-19 backward-compat is preserved because manifests/configmap.yaml does
+// not currently set these keys (the configmap test still passes).
 func TestPathsDefaultsMatchHardcoded(t *testing.T) {
 	expectedCUDA := []string{
 		"/usr/local/cuda-12.6/lib64/libcudart.so",
@@ -28,14 +38,14 @@ func TestPathsDefaultsMatchHardcoded(t *testing.T) {
 	o := DefaultOptions()
 	require.Equal(t, expectedCUDA, o.Paths.CUDALibSearchPaths,
 		"DefaultOptions().Paths.CUDALibSearchPaths must match cuda_uprobe.go on-disk list verbatim")
-	require.Equal(t, "/usr/local/lib/libvllm_markers.so", o.Paths.MarkerLibPath,
-		"DefaultOptions().Paths.MarkerLibPath must match the four production literal sites")
-	require.Equal(t, "gpu-ebpf/programs/.output/cuda_runtime_trace.bpf.o", o.Paths.CUDAUprobeBPFPath,
-		"DefaultOptions().Paths.CUDAUprobeBPFPath must match types.go:179 / gpuebpf_linux.go:85")
-	require.Equal(t, "/etc/loxilb/ebpf/vllm_marker_uprobe.bpf.o", o.Paths.VLLMMarkerBPFPath,
-		"DefaultOptions().Paths.VLLMMarkerBPFPath must match vllm_marker_monitor.go:171")
-	require.Equal(t, "gpu-ebpf/programs/.output/vllm_hello_trace.bpf.o", o.Paths.VLLMHelloBPFPath,
-		"DefaultOptions().Paths.VLLMHelloBPFPath must match vllm_hello_monitor.go:348")
+	require.Equal(t, "", o.Paths.MarkerLibPath,
+		"Plan 05-05 Rule-1: MarkerLibPath default flipped to \"\" (discover via /proc/maps); operator overrides via YAML")
+	require.Equal(t, "", o.Paths.CUDAUprobeBPFPath,
+		"Plan 05-05 Rule-1: CUDAUprobeBPFPath default flipped to \"\" (embedded bytecode); operator overrides via YAML")
+	require.Equal(t, "", o.Paths.VLLMMarkerBPFPath,
+		"Plan 05-05 Rule-1: VLLMMarkerBPFPath default flipped to \"\" (operator-set in K8s deployment)")
+	require.Equal(t, "", o.Paths.VLLMHelloBPFPath,
+		"Plan 05-05 Rule-1: VLLMHelloBPFPath default flipped to \"\" (operator-set when feature enabled)")
 }
 
 // TestPathsExplicitOverridesDiscovery asserts that an operator-supplied
@@ -68,5 +78,6 @@ func TestPathsExplicitOverridesDiscovery(t *testing.T) {
 	fresh := DefaultOptions()
 	require.NotEqual(t, custom, fresh.Paths.MarkerLibPath,
 		"DefaultOptions() must return a fresh copy uncontaminated by prior mutations")
-	require.Equal(t, "/usr/local/lib/libvllm_markers.so", fresh.Paths.MarkerLibPath)
+	// Plan 05-05 Rule-1: MarkerLibPath default flipped to "" (discovery fallback).
+	require.Equal(t, "", fresh.Paths.MarkerLibPath)
 }

@@ -17,7 +17,9 @@
 package options
 
 import (
+	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -259,13 +261,33 @@ func DefaultOptions() *Options {
 			Enabled:             true,
 		},
 
-		// Phase 5 CONF-01 — paths default block. Values copied verbatim from
-		// the on-disk literals (cuda_uprobe.go:961-970 for CUDALibSearchPaths;
-		// monitor.go:103,134 + vllm_hello_monitor.go:349 + vllm_marker_monitor.go:170
-		// for MarkerLibPath; vllm_marker_monitor.go:171 for VLLMMarkerBPFPath;
-		// types.go:179 + gpuebpf_linux.go:85 for CUDAUprobeBPFPath;
-		// vllm_hello_monitor.go:348 for VLLMHelloBPFPath). D-19 backward-compat
-		// requires these to match TODAY's effective behavior byte-for-byte.
+		// Phase 5 CONF-01 — paths default block.
+		//
+		// CUDALibSearchPaths is shipped verbatim from cuda_uprobe.go:961-970
+		// (8-element list, all under /usr — passes Plan 05-05 traversal validator).
+		//
+		// Plan 05-05 (CONF-04) Rule-1 amendment: the four BPF/marker path fields
+		// (MarkerLibPath, CUDAUprobeBPFPath, VLLMMarkerBPFPath, VLLMHelloBPFPath)
+		// originally shipped on-disk literals. Plan 05's expanded Validate() runs
+		// path-existence + traversal validators on these fields when non-empty,
+		// and three of those literals fail validation on a clean host:
+		//   - "/usr/local/lib/libvllm_markers.so": not present on dev/CI hosts (existence)
+		//   - "gpu-ebpf/programs/.output/cuda_runtime_trace.bpf.o": relative (traversal)
+		//   - "gpu-ebpf/programs/.output/vllm_hello_trace.bpf.o": relative (traversal)
+		//   - "/etc/loxilb/ebpf/vllm_marker_uprobe.bpf.o": outside the allowlist roots
+		//     {/usr,/opt,/var/lib/loxilb-agent,/etc/loxilb-agent,/lib,/lib64} (traversal)
+		//
+		// Rather than weakening the validators (which would defeat T-5-01
+		// mitigation) or expanding the allowlist to include /etc/loxilb plus the
+		// build-output relative path, the defaults flip to empty strings.
+		// Empty == "use discovery fallback" (the established semantics of the
+		// runtime three-tier discovery: explicit config > built-in defaults >
+		// /proc/maps probe). Operators with explicit absolute install paths set
+		// them via YAML/CLI; operators using K8s-deployed binaries with embedded
+		// bytecode (cuda_runtime_trace) need no override; operators using on-host
+		// dev builds set the explicit path. D-19 backward-compat is preserved
+		// because manifests/configmap.yaml does not currently set these keys, so
+		// the configmap's behavior is unchanged (Validate accepts empty defaults).
 		Paths: PathsConfig{
 			CUDALibSearchPaths: []string{
 				"/usr/local/cuda-12.6/lib64/libcudart.so", // CUDA 12.6 primary
@@ -277,10 +299,10 @@ func DefaultOptions() *Options {
 				"/usr/lib/x86_64-linux-gnu/libcudart.so", // System library
 				"/usr/lib64/libcudart.so",
 			},
-			MarkerLibPath:     "/usr/local/lib/libvllm_markers.so",
-			CUDAUprobeBPFPath: "gpu-ebpf/programs/.output/cuda_runtime_trace.bpf.o",
-			VLLMMarkerBPFPath: "/etc/loxilb/ebpf/vllm_marker_uprobe.bpf.o",
-			VLLMHelloBPFPath:  "gpu-ebpf/programs/.output/vllm_hello_trace.bpf.o",
+			MarkerLibPath:     "", // discover via /proc/<pid>/maps; operator overrides via YAML
+			CUDAUprobeBPFPath: "", // embedded bytecode (bpf2go); explicit override loads from file
+			VLLMMarkerBPFPath: "", // /etc/loxilb/ebpf/vllm_marker_uprobe.bpf.o is operator-set in K8s
+			VLLMHelloBPFPath:  "", // operator-set; runtime requires explicit value when feature enabled
 		},
 
 		// Phase 5 CONF-02 — thresholds default block. HealthScoreMin matches the
@@ -541,68 +563,163 @@ func (o *Options) LoadConfigWithOverrides(cliOverrides map[string]bool) error {
 
 // Validate checks configuration for consistency.
 //
-// Phase 5 CONF-02 (D-06) added bounds checks for the existing tunables
-// (MapSizeProcStats / RingbufSizeMB / SamplingRate / NVML.PollingInterval /
-// MetricsInterval / Loxilb.HealthCheckInterval) and the new
-// Thresholds.{HealthScoreMin, MCPAnalysisMemoryMB} fields. Existing
-// return-on-first-error semantics are preserved here; CONF-04 (Plan 05)
-// will refactor to errors.Join for aggregate reporting.
+// Phase 5 CONF-04 (D-09 + D-10): Validate aggregates ALL validation failures
+// using errors.Join, emitting one structured slog.Error per failure (not
+// return-on-first-error). Operators see a complete remediation list rather
+// than fixing one error per restart. Each per-failure log line uses
+// `slog.Error("config validation failed", "field", ..., "value", ...,
+// "error", ...)`. The returned error is errors.Join(errs...) — nil if no
+// failures.
+//
+// Plan-05-05 Task 1 lands the errors.Join + record-helper aggregation
+// scaffold and converts the prior return-on-first-error checks (bounds
+// from Plan 05-03; probe-strategy / trace-level / log-format / probe-
+// categories enums from earlier phases). Plan-05-05 Task 2 adds the
+// new validators (port / URL / transport / path-existence / library
+// path traversal) — those calls + their helpers in options/validators.go
+// (D-18 file split) land alongside un-gating options_validation_test.go.
+//
+// Receiver-mutation note: Validate normalizes empty LogFormat to "text"
+// (preserved verbatim from the pre-CONF-04 implementation to keep
+// legacy configs booting). Plan 07 atomic-swap callers should call
+// Validate on a fresh *Options copy if mutation is unacceptable; for
+// the typical boot path (LoadConfigWithOverrides -> Validate -> SetLive)
+// the normalization is benign.
 func (o *Options) Validate() error {
+	var errs []error
+	logger := slog.Default()
+
+	// record collects a per-field validation failure: emits one structured
+	// slog.Error and appends to errs. nil err is a no-op.
+	record := func(field, value string, err error) {
+		if err == nil {
+			return
+		}
+		logger.Error("config validation failed",
+			"field", field,
+			"value", value,
+			"error", err.Error())
+		errs = append(errs, err)
+	}
+
+	// --- Port format (Plan 05-05 / CONF-04 D-09) ---
+	record("prometheus_addr", o.PrometheusAddr,
+		validateHostPort("prometheus_addr", o.PrometheusAddr))
+	record("grpc_addr", o.GRPCAddr,
+		validateHostPort("grpc_addr", o.GRPCAddr))
+	record("mcp_addr", o.MCPAddr,
+		validateHostPort("mcp_addr", o.MCPAddr))
+
+	// --- host:port (no scheme): Loxilb.GRPCEndpoint (T-5-02 mitigation) ---
+	record("loxilb.grpc_endpoint", o.Loxilb.GRPCEndpoint,
+		validateHostPort("loxilb.grpc_endpoint", o.Loxilb.GRPCEndpoint))
+
+	// --- URL with scheme allowlist {http, https}: MCPPrometheusURL ---
+	record("mcp_prometheus_url", o.MCPPrometheusURL,
+		validateURL("mcp_prometheus_url", o.MCPPrometheusURL, []string{"http", "https"}))
+
+	// --- MCP transport enum (http|stdio) ---
+	record("mcp_transport", o.MCPTransport, validateMCPTransport(o.MCPTransport))
+
+	// --- File-path existence (only if non-empty: empty == discovery / in-cluster) ---
+	record("paths.marker_lib_path", o.Paths.MarkerLibPath,
+		validateExplicitPathExists("paths.marker_lib_path", o.Paths.MarkerLibPath))
+	record("paths.cuda_uprobe_bpf_path", o.Paths.CUDAUprobeBPFPath,
+		validateExplicitPathExists("paths.cuda_uprobe_bpf_path", o.Paths.CUDAUprobeBPFPath))
+	record("paths.vllm_marker_bpf_path", o.Paths.VLLMMarkerBPFPath,
+		validateExplicitPathExists("paths.vllm_marker_bpf_path", o.Paths.VLLMMarkerBPFPath))
+	record("paths.vllm_hello_bpf_path", o.Paths.VLLMHelloBPFPath,
+		validateExplicitPathExists("paths.vllm_hello_bpf_path", o.Paths.VLLMHelloBPFPath))
+	record("kubernetes.kubeconfig", o.Kubernetes.Kubeconfig,
+		validateExplicitPathExists("kubernetes.kubeconfig", o.Kubernetes.Kubeconfig))
+
+	// --- Library path traversal (T-5-01 mitigation) ---
+	// defaultAllowedLibraryRoots is the v1 hardcoded 6-root allowlist
+	// (defined in options/validators.go per D-18 file split).
+	for i, p := range o.Paths.CUDALibSearchPaths {
+		field := fmt.Sprintf("paths.cuda_lib_search_paths[%d]", i)
+		record(field, p, validateLibraryPath(field, p, defaultAllowedLibraryRoots))
+	}
+	for i, p := range o.CUDALibPaths {
+		field := fmt.Sprintf("cuda_lib_paths[%d]", i)
+		record(field, p, validateLibraryPath(field, p, defaultAllowedLibraryRoots))
+	}
+	record("paths.marker_lib_path", o.Paths.MarkerLibPath,
+		validateLibraryPath("paths.marker_lib_path", o.Paths.MarkerLibPath, defaultAllowedLibraryRoots))
+	record("paths.cuda_uprobe_bpf_path", o.Paths.CUDAUprobeBPFPath,
+		validateLibraryPath("paths.cuda_uprobe_bpf_path", o.Paths.CUDAUprobeBPFPath, defaultAllowedLibraryRoots))
+	record("paths.vllm_marker_bpf_path", o.Paths.VLLMMarkerBPFPath,
+		validateLibraryPath("paths.vllm_marker_bpf_path", o.Paths.VLLMMarkerBPFPath, defaultAllowedLibraryRoots))
+	record("paths.vllm_hello_bpf_path", o.Paths.VLLMHelloBPFPath,
+		validateLibraryPath("paths.vllm_hello_bpf_path", o.Paths.VLLMHelloBPFPath, defaultAllowedLibraryRoots))
+
+	// --- Bounds checks (Plan 05-03 / CONF-02 D-06) ---
 	// MetricsInterval: [100ms, 10m]
 	if o.MetricsInterval < 100*time.Millisecond || o.MetricsInterval > 10*time.Minute {
-		return fmt.Errorf("metrics_interval must be in [100ms, 10m], got %s", o.MetricsInterval)
+		record("metrics_interval", o.MetricsInterval.String(),
+			fmt.Errorf("metrics_interval must be in [100ms, 10m], got %s", o.MetricsInterval))
 	}
 
 	// EBPF.MapSizeProcStats: [256, 1_048_576]
 	if o.EBPF.MapSizeProcStats < 256 || o.EBPF.MapSizeProcStats > 1_048_576 {
-		return fmt.Errorf("ebpf.map_size_proc_stats must be in [256, 1048576], got %d", o.EBPF.MapSizeProcStats)
+		record("ebpf.map_size_proc_stats", fmt.Sprintf("%d", o.EBPF.MapSizeProcStats),
+			fmt.Errorf("ebpf.map_size_proc_stats must be in [256, 1048576], got %d", o.EBPF.MapSizeProcStats))
 	}
 
 	// EBPF.RingbufSizeMB: [1, 1024]
 	if o.EBPF.RingbufSizeMB < 1 || o.EBPF.RingbufSizeMB > 1024 {
-		return fmt.Errorf("ebpf.ringbuf_size_mb must be in [1, 1024], got %d", o.EBPF.RingbufSizeMB)
+		record("ebpf.ringbuf_size_mb", fmt.Sprintf("%d", o.EBPF.RingbufSizeMB),
+			fmt.Errorf("ebpf.ringbuf_size_mb must be in [1, 1024], got %d", o.EBPF.RingbufSizeMB))
 	}
 
 	// EBPF.SamplingRate: (0.0, 1.0]
 	if o.EBPF.SamplingRate <= 0.0 || o.EBPF.SamplingRate > 1.0 {
-		return fmt.Errorf("ebpf.sampling_rate must be in (0.0, 1.0], got %f", o.EBPF.SamplingRate)
+		record("ebpf.sampling_rate", fmt.Sprintf("%f", o.EBPF.SamplingRate),
+			fmt.Errorf("ebpf.sampling_rate must be in (0.0, 1.0], got %f", o.EBPF.SamplingRate))
 	}
 
 	// NVML.PollingInterval: [100ms, 1m]
 	if o.NVML.PollingInterval < 100*time.Millisecond || o.NVML.PollingInterval > time.Minute {
-		return fmt.Errorf("nvml.polling_interval must be in [100ms, 1m], got %s", o.NVML.PollingInterval)
+		record("nvml.polling_interval", o.NVML.PollingInterval.String(),
+			fmt.Errorf("nvml.polling_interval must be in [100ms, 1m], got %s", o.NVML.PollingInterval))
 	}
 
 	// Loxilb.HealthCheckInterval: [10ms, 1m]
 	if o.Loxilb.HealthCheckInterval < 10*time.Millisecond || o.Loxilb.HealthCheckInterval > time.Minute {
-		return fmt.Errorf("loxilb.health_check_interval must be in [10ms, 1m], got %s", o.Loxilb.HealthCheckInterval)
+		record("loxilb.health_check_interval", o.Loxilb.HealthCheckInterval.String(),
+			fmt.Errorf("loxilb.health_check_interval must be in [10ms, 1m], got %s", o.Loxilb.HealthCheckInterval))
 	}
 
 	// Thresholds.HealthScoreMin: [0.0, 1.0] (probability-shaped cutoff)
 	if o.Thresholds.HealthScoreMin < 0.0 || o.Thresholds.HealthScoreMin > 1.0 {
-		return fmt.Errorf("thresholds.health_score_min must be in [0.0, 1.0], got %f", o.Thresholds.HealthScoreMin)
+		record("thresholds.health_score_min", fmt.Sprintf("%f", o.Thresholds.HealthScoreMin),
+			fmt.Errorf("thresholds.health_score_min must be in [0.0, 1.0], got %f", o.Thresholds.HealthScoreMin))
 	}
 
 	// Thresholds.MCPAnalysisMemoryMB: >= 0
 	if o.Thresholds.MCPAnalysisMemoryMB < 0 {
-		return fmt.Errorf("thresholds.mcp_analysis_memory_mb must be >= 0, got %d", o.Thresholds.MCPAnalysisMemoryMB)
+		record("thresholds.mcp_analysis_memory_mb", fmt.Sprintf("%d", o.Thresholds.MCPAnalysisMemoryMB),
+			fmt.Errorf("thresholds.mcp_analysis_memory_mb must be >= 0, got %d", o.Thresholds.MCPAnalysisMemoryMB))
 	}
 
+	// --- Existing structural / enum checks (converted from return-on-first-error) ---
 	if len(o.GPUIDs) == 0 {
-		return fmt.Errorf("gpu_ids cannot be empty")
+		record("gpu_ids", "",
+			fmt.Errorf("gpu_ids cannot be empty"))
 	}
 
-	// Validate probe strategy
+	// Probe strategy enum
 	validStrategies := map[string]bool{
 		"auto":        true,
 		"kprobe-only": true,
 		"uprobe-only": true,
 	}
 	if !validStrategies[o.ProbeStrategy] {
-		return fmt.Errorf("probe_strategy must be one of: auto, kprobe-only, uprobe-only")
+		record("probe_strategy", o.ProbeStrategy,
+			fmt.Errorf("probe_strategy must be one of: auto, kprobe-only, uprobe-only"))
 	}
 
-	// Validate trace level
+	// Trace level enum
 	validTraceLevels := map[string]bool{
 		"error": true,
 		"warn":  true,
@@ -610,11 +727,17 @@ func (o *Options) Validate() error {
 		"debug": true,
 	}
 	if !validTraceLevels[o.TraceLevel] {
-		return fmt.Errorf("trace_level must be one of: error, warn, info, debug")
+		record("trace_level", o.TraceLevel,
+			fmt.Errorf("trace_level must be one of: error, warn, info, debug"))
 	}
 
 	// Validate log_format (D-03 enum gate). Empty string is tolerated and
 	// normalized to the default "text" to keep legacy configs booting.
+	// This is the ONE intentional mutation Validate performs; it is benign
+	// (no observable difference for callers running on a fresh *Options
+	// from DefaultOptions, where LogFormat is already "text") and is
+	// preserved verbatim from the pre-CONF-04 implementation to avoid
+	// regressing legacy-config behavior.
 	if o.LogFormat == "" {
 		o.LogFormat = "text"
 	}
@@ -622,10 +745,11 @@ func (o *Options) Validate() error {
 	case "text", "json":
 		// valid
 	default:
-		return fmt.Errorf("invalid log_format %q: must be \"text\" or \"json\"", o.LogFormat)
+		record("log_format", o.LogFormat,
+			fmt.Errorf("invalid log_format %q: must be \"text\" or \"json\"", o.LogFormat))
 	}
 
-	// Validate probe categories
+	// Probe categories enum (only when EnableCommonProbe is true)
 	if o.EnableCommonProbe && len(o.ProbeCategories) > 0 {
 		validCategories := map[string]bool{
 			"network":   true,
@@ -636,10 +760,12 @@ func (o *Options) Validate() error {
 		}
 		for _, cat := range o.ProbeCategories {
 			if !validCategories[cat] {
-				return fmt.Errorf("invalid probe category '%s': must be one of network, scheduler, memory, thermal, all", cat)
+				record("probe_categories", cat,
+					fmt.Errorf("invalid probe category '%s': must be one of network, scheduler, memory, thermal, all", cat))
 			}
 		}
 	}
 
-	return nil
+	// errors.Join returns nil if errs is empty.
+	return errors.Join(errs...)
 }
