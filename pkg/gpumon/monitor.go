@@ -58,15 +58,13 @@ func NewGPUMonitor(opts *options.Options) (*GPUMonitor, error) {
 	slog.Debug("[GPU-Monitor] NewGPUMonitor called")
 	slog.Debug("[GPU-Monitor] EnableVLLMHelloTracing flag value", "enable_vllm_hello_tracing", opts.EnableVLLMHelloTracing)
 
-	// Phase 5 Plan 03 bootstrap: install opts as the live config so threshold
-	// accessor reads in pkg/gpumon/{health_score,nvml_linux,grpc}.go and
-	// pkg/mcp/tools/analysis.go resolve via options.Cfg().
-	//
-	// Plan 06 (CONF-05 banner) moves the canonical SetLive call to main.go
-	// after LoadConfigWithOverrides + Validate; this site becomes redundant
-	// and is removed there.
-	options.SetLive(opts)
-
+	// Phase 5 Plan 06 (CONF-05 banner) D-11: the canonical live-config install
+	// site lives in main.go (between slog.SetDefault and detectInstanceID),
+	// so accessor reads in pkg/gpumon/{health_score,nvml_linux,grpc}.go and
+	// pkg/mcp/tools/analysis.go always resolve via options.Cfg() before any
+	// goroutine started by NewGPUMonitor runs. The Plan 03 bootstrap call that
+	// previously lived here was removed in Plan 06 — single-install discipline
+	// (D-11) ensures one source of truth for the live config snapshot.
 	monitor := &GPUMonitor{
 		opts:   opts,
 		stopCh: make(chan struct{}),

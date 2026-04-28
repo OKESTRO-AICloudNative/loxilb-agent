@@ -138,6 +138,19 @@ func runAgent(opts *options.Options, cmd *cobra.Command) error {
 	}
 	slog.SetDefault(slog.New(slogHandler))
 
+	// Phase 5 CONF-05 (D-11) — single canonical install + banner emit site.
+	// The first call publishes the validated *Options as the live snapshot
+	// read by options.Cfg() consumers (health_score / nvml / grpc / mcp
+	// analysis); Plan 03's bootstrap call in pkg/gpumon/monitor.go was
+	// removed in Plan 06 so this is the ONLY install site (D-11
+	// single-install discipline, BUG-06 D-05 lineage).
+	//
+	// The second call emits the startup banner exactly once, AFTER
+	// slog.SetDefault so the operator's configured handler/level/format
+	// applies (CONTEXT.md "Known Landmines" #4). Plan 07 SIGHUP re-emits.
+	options.SetLive(opts)
+	opts.LogEffectiveConfig(slog.Default())
+
 	// Auto-detect instance ID if not specified
 	if opts.InstanceID == "" {
 		opts.InstanceID = detectInstanceID()
