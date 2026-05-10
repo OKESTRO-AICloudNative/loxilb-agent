@@ -169,7 +169,7 @@ Plans:
   6. With `tls.enabled: true` the gRPC server accepts only TLS connections using the configured cert/key; with `tls.require_client_cert: true` it additionally verifies client certs against the configured CA; plaintext connections are refused in either mode
 **Plans**: 9 plans
 Plans:
-- [ ] 06-01-PLAN.md — Wave 0 t.Skip scaffolds for PROD-01..06 + SEC-01 (commit #1)
+- [x] 06-01-PLAN.md — Wave 0 t.Skip scaffolds for PROD-01..06 + SEC-01 (commit #1)
 - [ ] 06-02-PLAN.md — PROD-02 /healthz + /readyz endpoints (commit #2)
 - [ ] 06-03-PLAN.md — PROD-03 build_info + uptime + errors_total self-metrics (commit #3)
 - [ ] 06-04-PLAN.md — PROD-04 cardinality cap-with-counter guard on kernel/process metrics (commit #4)
