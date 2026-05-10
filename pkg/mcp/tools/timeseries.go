@@ -69,7 +69,7 @@ func HandleQueryTimeseries(deps *TimeseriesToolDeps) func(ctx context.Context, r
 	return func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		queryInput, err := request.RequireString("query")
 		if err != nil {
-			return mcp.NewToolResultError("'query' parameter is required"), nil
+			return mcp.NewToolResultError("[invalid_argument] 'query' parameter is required"), nil
 		}
 
 		// Parse natural language or pass through PromQL
@@ -81,7 +81,7 @@ func HandleQueryTimeseries(deps *TimeseriesToolDeps) func(ctx context.Context, r
 		if node != "" {
 			agent, ok := deps.Registry.GetAgent(node)
 			if !ok {
-				return mcp.NewToolResultError(fmt.Sprintf("agent node '%s' not found in registry", node)), nil
+				return mcp.NewToolResultError(fmt.Sprintf("[agent_unreachable] agent node '%s' not found in registry", node)), nil
 			}
 			query = nlp.AddNodeFilter(query, escapePromQLLabel(agent.Address))
 		}
@@ -94,24 +94,31 @@ func HandleQueryTimeseries(deps *TimeseriesToolDeps) func(ctx context.Context, r
 		now := time.Now()
 		start, err := parseTime(startStr, now)
 		if err != nil {
-			return mcp.NewToolResultError(fmt.Sprintf("invalid start_time '%s': %v", startStr, err)), nil
+			return mcp.NewToolResultError(fmt.Sprintf("[invalid_argument] invalid start_time '%s': %v", startStr, err)), nil
 		}
 		end, err := parseTime(endStr, now)
 		if err != nil {
-			return mcp.NewToolResultError(fmt.Sprintf("invalid end_time '%s': %v", endStr, err)), nil
+			return mcp.NewToolResultError(fmt.Sprintf("[invalid_argument] invalid end_time '%s': %v", endStr, err)), nil
 		}
 		step, err := time.ParseDuration(stepStr)
 		if err != nil {
-			return mcp.NewToolResultError(fmt.Sprintf("invalid step '%s': %v", stepStr, err)), nil
+			return mcp.NewToolResultError(fmt.Sprintf("[invalid_argument] invalid step '%s': %v", stepStr, err)), nil
 		}
 		if step < time.Second {
 			step = time.Second
 		}
 
+		// PROD-06 D-17: bounds check. validateTimeRange enforces max_range=30d
+		// (inclusive per Pitfall 8), max_points=10000, min_step=1s. boundsError
+		// surfaces as [code] message per D-20 structured-error convention.
+		if be := validateTimeRange(start, end, step); be != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("[%s] %s", be.Code, be.Message)), nil
+		}
+
 		// Execute range query
 		resp, err := deps.PromClient.QueryRange(ctx, query, start, end, step)
 		if err != nil {
-			return mcp.NewToolResultError(fmt.Sprintf("prometheus query failed: %v", err)), nil
+			return mcp.NewToolResultError(fmt.Sprintf("[prometheus_error] prometheus query failed: %v", err)), nil
 		}
 
 		// Compute summary statistics for each result series
@@ -151,7 +158,7 @@ func HandleQueryTimeseries(deps *TimeseriesToolDeps) func(ctx context.Context, r
 
 		jsonBytes, err := json.MarshalIndent(response, "", "  ")
 		if err != nil {
-			return mcp.NewToolResultError(fmt.Sprintf("failed to marshal response: %v", err)), nil
+			return mcp.NewToolResultError(fmt.Sprintf("[internal] failed to marshal response: %v", err)), nil
 		}
 
 		return mcp.NewToolResultText(string(jsonBytes)), nil

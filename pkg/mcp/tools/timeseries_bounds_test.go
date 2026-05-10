@@ -18,28 +18,52 @@ package tools
 
 import (
 	"testing"
+	"time"
 )
 
-// Wave 0 (Plan 06-01) scaffolds for PROD-06 (CONTEXT.md D-25).
-// Un-gated by Plan 06-06 (PROD-06 MCP time-range bounds + Stop idempotency).
-// Plan 06-06 adds validateTimeRange(start, end, step) *boundsError and
-// makes MCPServer.Stop idempotent (see Pitfall 7), then replaces these
-// t.Skip calls with full assertions. TestMCPStopIdempotent may be relocated
-// to pkg/mcp/server_test.go if reaching unexported cancelFn requires
-// same-package placement — that's a Plan 06-06 implementation detail.
+// PROD-06 boundary tests for validateTimeRange. Wave 0 scaffolds (Plan
+// 06-01) un-gated by Plan 06-06 implementation of validateTimeRange in
+// pkg/mcp/tools/bounds.go. TestMCPStopIdempotent moved to
+// pkg/mcp/server_test.go (same-package access required for the unexported
+// cancelFn field — see Plan 06-06 Task 4).
 
+// TestTimeseriesRejectsRangeTooWide pins D-17 max_range = 30d. A 31-day
+// range must reject with Code = "range_too_wide".
 func TestTimeseriesRejectsRangeTooWide(t *testing.T) {
-	t.Skip("Wave 0 scaffold — un-gated by Plan 06-06 (PROD-06 MCP time-range bounds)")
+	end := time.Now()
+	start := end.Add(-31 * 24 * time.Hour)
+	be := validateTimeRange(start, end, time.Minute)
+	if be == nil {
+		t.Fatal("31-day range must be rejected")
+	}
+	if be.Code != "range_too_wide" {
+		t.Fatalf("want code 'range_too_wide', got %q", be.Code)
+	}
 }
 
+// TestTimeseriesRejectsTooManyPoints pins D-17 max_points = 10000. A
+// 10001-second range at 1s step yields 10001 points — must reject.
 func TestTimeseriesRejectsTooManyPoints(t *testing.T) {
-	t.Skip("Wave 0 scaffold — un-gated by Plan 06-06 (PROD-06 MCP time-range bounds)")
+	end := time.Now()
+	start := end.Add(-10001 * time.Second)
+	be := validateTimeRange(start, end, time.Second)
+	if be == nil {
+		t.Fatal("10001 points must be rejected")
+	}
+	if be.Code != "range_too_wide" {
+		t.Fatalf("want code 'range_too_wide', got %q", be.Code)
+	}
 }
 
+// TestTimeseriesAcceptsExactly30d pins Pitfall 8 inclusive boundary:
+// exactly 30 days must accept. 30*24*60 = 43200 minutes; with step = 5m
+// the points budget is 8640, well under 10000.
 func TestTimeseriesAcceptsExactly30d(t *testing.T) {
-	t.Skip("Wave 0 scaffold — un-gated by Plan 06-06 (PROD-06 MCP time-range bounds)")
-}
-
-func TestMCPStopIdempotent(t *testing.T) {
-	t.Skip("Wave 0 scaffold — un-gated by Plan 06-06 (PROD-06 MCPServer.Stop idempotency — see Pitfall 7)")
+	end := time.Now()
+	start := end.Add(-30 * 24 * time.Hour)
+	be := validateTimeRange(start, end, 5*time.Minute)
+	if be != nil {
+		t.Fatalf("exact 30-day boundary must accept, got code=%q msg=%q",
+			be.Code, be.Message)
+	}
 }

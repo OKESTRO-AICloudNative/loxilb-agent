@@ -213,12 +213,25 @@ func (s *MCPServer) Start(ctx context.Context) error {
 	return nil
 }
 
-// Stop gracefully shuts down the MCP server
+// Stop performs an ordered shutdown of the MCP server. Idempotent per
+// PROD-06 D-18 + Pitfall 7: a second call (e.g., once from the errgroup
+// worker, once from a deferred cleanup) is a safe no-op.
+//
+// PATTERNS.md finding #1 (Open Question 3 RESOLVED): pkg/mcp/discovery
+// .AgentRegistry exposes no explicit Stop() method — its refreshAgents
+// goroutine exits on the parent context cancel propagated here via
+// s.cancelFn(). The slog.Debug trace below makes that path visible in
+// the agent shutdown log.
 func (s *MCPServer) Stop() {
 	s.log.Info("stopping MCP server")
 	if s.cancelFn != nil {
 		s.cancelFn()
+		s.cancelFn = nil // PROD-06 D-18 / Pitfall 7: idempotency
 	}
+	// AgentRegistry shutdown is purely ctx-cancel-driven. The cancelFn()
+	// above propagates ctx.Done() to refreshAgents at
+	// pkg/mcp/discovery/registry.go:91-98.
+	s.log.Debug("mcp_registry_stopping_via_ctx")
 	if s.httpServer != nil {
 		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer shutdownCancel()
