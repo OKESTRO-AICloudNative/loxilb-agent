@@ -263,6 +263,16 @@ func diffOptions(live, proposed *Options) []string {
 		{"test_mode", live.TestMode, proposed.TestMode},
 		{"thresholds.health_score_min", live.Thresholds.HealthScoreMin, proposed.Thresholds.HealthScoreMin},
 		{"thresholds.mcp_analysis_memory_mb", live.Thresholds.MCPAnalysisMemoryMB, proposed.Thresholds.MCPAnalysisMemoryMB},
+		// Phase 6 SEC-01 D-08 — tls.* keys are deliberately ABSENT from
+		// reloadableKeys, so any change here falls through to the existing
+		// "config key requires restart — change ignored" UNSAFE warn handler
+		// (line 173-178). cert-manager + K8s rolling-update is the v1
+		// rotation lifecycle for cert hot-swap.
+		{"tls.ca_path", live.TLS.CAPath, proposed.TLS.CAPath},
+		{"tls.cert_path", live.TLS.CertPath, proposed.TLS.CertPath},
+		{"tls.enabled", live.TLS.Enabled, proposed.TLS.Enabled},
+		{"tls.key_path", live.TLS.KeyPath, proposed.TLS.KeyPath},
+		{"tls.require_client_cert", live.TLS.RequireClientCert, proposed.TLS.RequireClientCert},
 		{"trace_level", live.TraceLevel, proposed.TraceLevel},
 	}
 	out := make([]string, 0, 4)

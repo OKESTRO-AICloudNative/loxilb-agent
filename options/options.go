@@ -88,6 +88,11 @@ type Options struct {
 	// Phase 5 CONF-02 — see ThresholdsConfig docs. Defaults preserve the
 	// pre-Phase-5 hardcoded literals verbatim per D-19 backward-compat.
 	Thresholds ThresholdsConfig `yaml:"thresholds"`
+
+	// TLS holds optional gRPC TLS/mTLS configuration (Phase 6 SEC-01 D-06).
+	// Defaults preserve plaintext mode (Phase 5 D-19 / D-23 backward compat).
+	// See TLSConfig docs.
+	TLS TLSConfig `yaml:"tls"`
 }
 
 // PathsConfig groups operator-overridable library and BPF object paths.
@@ -212,6 +217,22 @@ type LoxilbConfig struct {
 	Enabled             bool          `yaml:"enabled"`
 }
 
+// TLSConfig groups optional gRPC TLS/mTLS configuration. Defaults to disabled.
+// Plain-text-when-TLS-on is refused by go-grpc transport layer (Phase 6 D-09).
+//
+// IMPORTANT (Pitfall 3 / Landmine #3): cert/key/CA paths are PATHS, NOT
+// SECRETS. They MUST NOT be added to options/banner.go redactedKeys —
+// operators expect them visible in the effective_configuration banner so
+// they can verify which file the agent loaded. The Phase 5 CONF-05 D-12
+// redactedKeys map stays EMPTY after SEC-01.
+type TLSConfig struct {
+	Enabled           bool   `yaml:"enabled"`             // default false (plaintext)
+	CertPath          string `yaml:"cert_path"`           // server cert PEM (required when Enabled=true)
+	KeyPath           string `yaml:"key_path"`            // server key PEM  (required when Enabled=true)
+	CAPath            string `yaml:"ca_path"`             // CA bundle      (required when RequireClientCert=true)
+	RequireClientCert bool   `yaml:"require_client_cert"` // mTLS gate; default false
+}
+
 // DefaultOptions returns default configuration
 func DefaultOptions() *Options {
 	return &Options{
@@ -313,6 +334,18 @@ func DefaultOptions() *Options {
 		Thresholds: ThresholdsConfig{
 			HealthScoreMin:      0.4,
 			MCPAnalysisMemoryMB: 100,
+		},
+
+		// Phase 6 SEC-01 D-06 — TLS default block. All zero-value so existing
+		// operator deployments boot plaintext exactly as today (D-19 / D-23
+		// backward compat). Operators flip Enabled=true + supply cert/key paths
+		// (and optionally CA + RequireClientCert) to opt into TLS/mTLS.
+		TLS: TLSConfig{
+			Enabled:           false,
+			CertPath:          "",
+			KeyPath:           "",
+			CAPath:            "",
+			RequireClientCert: false,
 		},
 
 		// Common Probe (Tier 1) defaults
@@ -763,6 +796,42 @@ func (o *Options) Validate() error {
 				record("probe_categories", cat,
 					fmt.Errorf("invalid probe category '%s': must be one of network, scheduler, memory, thermal, all", cat))
 			}
+		}
+	}
+
+	// --- Phase 6 SEC-01 D-07 cross-field TLS rules ---
+	//
+	// The existing Phase 5 CONF-04 path-existence + library-path-traversal
+	// validators do NOT apply to tls.* paths (those validators are wired only
+	// to Paths.* and Kubernetes.Kubeconfig). SEC-01 adds explicit
+	// validateExplicitPathExists calls here so a malformed/missing cert/key/CA
+	// path is rejected at Validate time, alongside the cross-field presence
+	// rules (Enabled=true requires cert + key; RequireClientCert=true requires
+	// CA). BuildTLSConfig defends in depth at startup via tls.LoadX509KeyPair
+	// (catches PEM that exists but doesn't parse).
+	if o.TLS.Enabled {
+		if o.TLS.CertPath == "" {
+			record("tls.cert_path", "",
+				fmt.Errorf("tls.enabled=true requires tls.cert_path"))
+		} else {
+			record("tls.cert_path", o.TLS.CertPath,
+				validateExplicitPathExists("tls.cert_path", o.TLS.CertPath))
+		}
+		if o.TLS.KeyPath == "" {
+			record("tls.key_path", "",
+				fmt.Errorf("tls.enabled=true requires tls.key_path"))
+		} else {
+			record("tls.key_path", o.TLS.KeyPath,
+				validateExplicitPathExists("tls.key_path", o.TLS.KeyPath))
+		}
+	}
+	if o.TLS.RequireClientCert {
+		if o.TLS.CAPath == "" {
+			record("tls.ca_path", "",
+				fmt.Errorf("tls.require_client_cert=true requires tls.ca_path"))
+		} else {
+			record("tls.ca_path", o.TLS.CAPath,
+				validateExplicitPathExists("tls.ca_path", o.TLS.CAPath))
 		}
 	}
 

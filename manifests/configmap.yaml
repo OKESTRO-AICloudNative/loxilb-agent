@@ -75,3 +75,21 @@ data:
       enabled: true
       grpc_endpoint: "loxilb.kube-system.svc.cluster.local:50051"
       health_check_interval: 100ms
+
+    # Optional gRPC TLS/mTLS configuration (Phase 6 SEC-01).
+    #
+    # Defaults preserve plaintext gRPC for backward compatibility (Phase 5 D-19).
+    # Cert/key/CA paths are PATHS, not secrets — operators expect them visible
+    # in the effective_configuration banner so they can verify which file the
+    # agent loaded. Mount your secrets via projected volumes / cert-manager /
+    # SPIRE.
+    #
+    # Cert rotation triggers a pod restart (D-08 UNSAFE-on-SIGHUP — SIGHUP that
+    # mutates any tls.* key logs a warn and keeps the live config; the K8s
+    # rolling-update lifecycle picks up the new cert via cert-manager).
+    tls:
+      enabled: false               # default; set true to enable TLS on :50051
+      cert_path: ""                # required when enabled=true (server cert PEM)
+      key_path: ""                 # required when enabled=true (server key PEM)
+      ca_path: ""                  # required when require_client_cert=true (CA bundle PEM)
+      require_client_cert: false   # default; set true for mTLS (verifies client cert against ca_path)

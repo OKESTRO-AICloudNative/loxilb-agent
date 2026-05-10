@@ -22,16 +22,16 @@ import (
 )
 
 // redactedKeys lists keys whose values must be replaced with "[REDACTED]" in
-// the banner output. Empty in Phase 5 because Options has zero secret fields
-// today (cert/key paths are NOT secrets — only their byte contents would be).
+// the banner output. STAYS EMPTY after Phase 6 SEC-01 (Pitfall 3 / Landmine
+// #3): tls.cert_path / tls.key_path / tls.ca_path are PATHS, NOT secrets —
+// operators expect them visible in the effective_configuration banner so
+// they can verify which file the agent loaded. The v1 TLS schema has NO
+// password / bearer-token / private-key-bytes fields. Future contributors:
+// do NOT add tls.* paths here.
 //
-// Phase 6 SEC-01 fills this map: when TLS cert/key password fields and any
-// future bearer-token / mTLS-private-key bytes fields land, those keys are
-// added here and the banner emits the literal string "[REDACTED]" in their
-// place. This hook ensures SEC-01 lands without re-architecting the banner.
-//
-// Plan 06 ships the empty map intentionally; tests inject keys via t.Cleanup
-// to exercise the redaction mechanism end-to-end.
+// The map remains as a hook for genuine secret fields (future bearer tokens,
+// embedded private-key bytes); tests inject keys via t.Cleanup to exercise
+// the redaction mechanism end-to-end.
 var redactedKeys = map[string]bool{}
 
 // LogEffectiveConfig emits a single slog.Info("effective_configuration", ...)
@@ -99,6 +99,11 @@ func (o *Options) LogEffectiveConfig(logger *slog.Logger) {
 		{"test_mode", o.TestMode},
 		{"thresholds.health_score_min", o.Thresholds.HealthScoreMin},
 		{"thresholds.mcp_analysis_memory_mb", o.Thresholds.MCPAnalysisMemoryMB},
+		{"tls.ca_path", o.TLS.CAPath},
+		{"tls.cert_path", o.TLS.CertPath},
+		{"tls.enabled", o.TLS.Enabled},
+		{"tls.key_path", o.TLS.KeyPath},
+		{"tls.require_client_cert", o.TLS.RequireClientCert},
 		{"trace_level", o.TraceLevel},
 	}
 
