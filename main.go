@@ -25,6 +25,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -182,6 +183,14 @@ func runAgent(opts *options.Options, cmd *cobra.Command) error {
 		SetNVMLPollingInterval: monitor.SetNVMLPollingInterval,
 	})
 
+	// PROD-02 D-02: lame-duck flag — flipped to true in the SIGTERM/SIGINT
+	// case below, BEFORE cancel(), so /readyz returns 503 in time for the K8s
+	// endpoints controller to deregister the pod (Pitfall 1 / D-02 ordering).
+	// Wired into the monitor BEFORE workers start so the readiness handler
+	// observes the lame-duck flip via monitor.ShuttingDownFlag().
+	var shuttingDown atomic.Bool
+	monitor.SetShuttingDown(&shuttingDown)
+
 	eg, gctx := errgroup.WithContext(ctx)
 
 	// Pre-create the MCP server (if enabled) before spawning workers so
@@ -267,6 +276,7 @@ sigLoop:
 				continue
 			}
 			slog.Info("shutdown signal received", "signal", sig.String())
+			shuttingDown.Store(true) // PROD-02 D-02: must precede cancel() — Pitfall 1
 			cancel()
 			break sigLoop
 		case <-gctx.Done():
