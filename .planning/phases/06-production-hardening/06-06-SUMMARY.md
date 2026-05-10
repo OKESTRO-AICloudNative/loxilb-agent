@@ -165,6 +165,24 @@ None. All scaffold tests un-gated (3 boundary tests + 1 idempotency test). No ne
 
 None. No new trust-boundary surface introduced; the changes harden the existing MCP HTTP/stdio handler surface that was already in scope of `<threat_model>` in 06-06-PLAN.md (T-INPUT-VAL, T-DOUBLE-STOP, T-MCP-DOS — all `mitigate` or `accept (v1)` and now pinned by tests).
 
-## Self-Check
+## Self-Check: PASSED
 
-(Filled after the commit lands.)
+Commit `8dbd154` (`feat(06-06): MCP time-range bounds + structured errors + clean registry shutdown (PROD-06)`) lands all six artifacts:
+
+| Artifact                                          | Status |
+| ------------------------------------------------- | ------ |
+| `pkg/mcp/tools/bounds.go`                         | FOUND  |
+| `pkg/mcp/tools/timeseries.go`                     | FOUND  |
+| `pkg/mcp/tools/timeseries_bounds_test.go`         | FOUND  |
+| `pkg/mcp/server.go`                               | FOUND  |
+| `pkg/mcp/server_test.go`                          | FOUND  |
+| `.planning/phases/06-production-hardening/06-06-SUMMARY.md` | FOUND |
+| Commit `8dbd154` reachable from HEAD              | FOUND  |
+
+Truth-set assertions (post-commit):
+  - `grep -c '\[code\]' pkg/mcp/tools/timeseries.go` → **8** (7 rewritten + 1 validateTimeRange call)
+  - `grep -cE 's\.cancelFn = nil|mcp_registry_stopping_via_ctx' pkg/mcp/server.go` → **2**
+  - Post-commit deletion check: **none** (no tracked files removed)
+  - Working tree: **clean**
+
+All success_criteria from 06-06-PLAN.md satisfied. Wave-3 sibling executors (06-04 cardinality.go/prometheus.go, 06-05 grpc_interceptor.go/grpc.go) are file-disjoint — no cross-contamination expected at orchestrator merge.
