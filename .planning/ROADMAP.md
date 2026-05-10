@@ -176,7 +176,7 @@ Plans:
 - [x] 06-05-PLAN.md — PROD-05 gRPC UnaryInterceptor + per-handler validators (commit #5)
 - [x] 06-06-PLAN.md — PROD-06 MCP time-range bounds + structured errors + clean registry shutdown (commit #6)
 - [x] 06-07-PLAN.md — PROD-01 errgroup sweep of grpc/exporter goroutines (commit #7)
-- [ ] 06-08-PLAN.md — SEC-01 gRPC TLS/mTLS via Options.TLS (commit #8)
+- [x] 06-08-PLAN.md — SEC-01 gRPC TLS/mTLS via Options.TLS (commit #8)
 - [ ] 06-09-PLAN.md — Phase-close docs alignment (commit #9)
 
 ### Phase 7: Plugin Architecture
