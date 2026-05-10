@@ -18,6 +18,7 @@ package gpumon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -30,6 +31,7 @@ import (
 	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/healthz"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"golang.org/x/sync/errgroup"
 )
 
 // apiDecodeErrors is a package-level handle on the BUG-02 decode-error counter
@@ -69,6 +71,10 @@ type prometheusExporterImpl struct {
 	server  *http.Server
 	running bool
 	mu      sync.RWMutex
+
+	// PROD-01 D-14: parent errgroup wired via UseErrgroup before Start.
+	// nil-safe; falls back to inline goroutines (D-23 backward compat).
+	eg *errgroup.Group
 
 	// PROD-02 D-21: optional back-pointer to the owning GPUMonitor so the mux
 	// can register /readyz with monitor.ReadyFlag()/ShuttingDownFlag(). Wired
@@ -656,10 +662,36 @@ func (e *prometheusExporterImpl) Start(ctx context.Context) error {
 
 	e.running = true
 
+	// PROD-01 D-14: when eg is wired, ListenAndServe + ctx-watcher run
+	// inside the parent errgroup so errors surface via eg.Wait() and the
+	// ctx-cancel-driven Shutdown completes deterministically inside the
+	// 10s parent shutdown bound. 5s sub-timeout keeps the local drain
+	// well under the parent bound. Fallback (nil eg) preserves prior
+	// inline goroutine pattern for direct callers (D-23).
+	if e.eg != nil {
+		e.eg.Go(func() error {
+			slog.Info("prometheus server starting", "addr", e.config.ListenAddr)
+			if err := e.server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				return fmt.Errorf("prometheus listen: %w", err)
+			}
+			return nil
+		})
+		e.eg.Go(func() error {
+			<-ctx.Done()
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := e.server.Shutdown(shutdownCtx); err != nil {
+				return fmt.Errorf("prometheus shutdown: %w", err)
+			}
+			return nil
+		})
+		return nil
+	}
+
 	go func() {
 		slog.Info("prometheus server starting", "addr", e.config.ListenAddr)
-		if err := e.server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			slog.Error("prometheus server error", "error", err)
+		if err := e.server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("prometheus server error", "error", err.Error())
 		}
 	}()
 
@@ -671,6 +703,11 @@ func (e *prometheusExporterImpl) Start(ctx context.Context) error {
 
 	return nil
 }
+
+// UseErrgroup wires the parent errgroup so Start's ListenAndServe + ctx-watcher
+// goroutines join via eg.Go and propagate errors up through eg.Wait()
+// (PROD-01 D-14). Must be called BEFORE Start. nil clears the wiring.
+func (e *prometheusExporterImpl) UseErrgroup(eg *errgroup.Group) { e.eg = eg }
 
 // Stop shuts down the Prometheus HTTP server
 func (e *prometheusExporterImpl) Stop() error {
