@@ -29,6 +29,7 @@ import (
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/status"
 )
 
@@ -116,10 +117,22 @@ func (s *grpcServerImpl) Start(ctx context.Context) error {
 
 	// PROD-05 D-04: register the loxilb-agent UnaryInterceptor — handles per-RPC
 	// slog.Debug, panic-recover, peer.FromContext extraction, and
-	// agent_errors_total{component="grpc"} on non-OK status. SEC-01 D-09 will
-	// append grpc.Creds(credentials.NewTLS(tlsCfg)) to serverOpts in Plan 06-08
-	// when options.Cfg().TLS.Enabled is true.
+	// agent_errors_total{component="grpc"} on non-OK status.
 	serverOpts := []grpc.ServerOption{grpc.UnaryInterceptor(loxilbAgentInterceptor)}
+
+	// SEC-01 D-09: optional gRPC TLS/mTLS via Options.TLS. options.BuildTLSConfig
+	// is the single load site (D-22) — catches malformed PEM at startup. When
+	// TLS is enabled, plaintext clients are refused at handshake by go-grpc
+	// transport. options.Cfg() is nil on test paths that bypass options init;
+	// those paths fall back to plaintext (defense in depth).
+	if cfg := options.Cfg(); cfg != nil && cfg.TLS.Enabled {
+		tlsCfg, err := options.BuildTLSConfig(cfg.TLS)
+		if err != nil {
+			return fmt.Errorf("tls config: %w", err)
+		}
+		serverOpts = append(serverOpts, grpc.Creds(credentials.NewTLS(tlsCfg)))
+	}
+
 	s.server = grpc.NewServer(serverOpts...)
 
 	// Register the GPU health service
