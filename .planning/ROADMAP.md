@@ -167,7 +167,17 @@ Plans:
   4. gRPC endpoints validate input parameters and return structured error responses with appropriate status codes
   5. MCP server respects input bounds on time range queries and returns structured errors for invalid requests
   6. With `tls.enabled: true` the gRPC server accepts only TLS connections using the configured cert/key; with `tls.require_client_cert: true` it additionally verifies client certs against the configured CA; plaintext connections are refused in either mode
-**Plans**: TBD
+**Plans**: 9 plans
+Plans:
+- [ ] 06-01-PLAN.md — Wave 0 t.Skip scaffolds for PROD-01..06 + SEC-01 (commit #1)
+- [ ] 06-02-PLAN.md — PROD-02 /healthz + /readyz endpoints (commit #2)
+- [ ] 06-03-PLAN.md — PROD-03 build_info + uptime + errors_total self-metrics (commit #3)
+- [ ] 06-04-PLAN.md — PROD-04 cardinality cap-with-counter guard on kernel/process metrics (commit #4)
+- [ ] 06-05-PLAN.md — PROD-05 gRPC UnaryInterceptor + per-handler validators (commit #5)
+- [ ] 06-06-PLAN.md — PROD-06 MCP time-range bounds + structured errors + clean registry shutdown (commit #6)
+- [ ] 06-07-PLAN.md — PROD-01 errgroup sweep of grpc/exporter goroutines (commit #7)
+- [ ] 06-08-PLAN.md — SEC-01 gRPC TLS/mTLS via Options.TLS (commit #8)
+- [ ] 06-09-PLAN.md — Phase-close docs alignment (commit #9)
 
 ### Phase 7: Plugin Architecture
 **Goal**: Define extensible driver/probe interfaces and registration system; refactor NVIDIA code as first plugin only if Phases 1-6 are stable
