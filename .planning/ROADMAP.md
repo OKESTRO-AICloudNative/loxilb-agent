@@ -170,7 +170,7 @@ Plans:
 **Plans**: 9 plans
 Plans:
 - [x] 06-01-PLAN.md — Wave 0 t.Skip scaffolds for PROD-01..06 + SEC-01 (commit #1)
-- [ ] 06-02-PLAN.md — PROD-02 /healthz + /readyz endpoints (commit #2)
+- [x] 06-02-PLAN.md — PROD-02 /healthz + /readyz endpoints (commit #2)
 - [ ] 06-03-PLAN.md — PROD-03 build_info + uptime + errors_total self-metrics (commit #3)
 - [ ] 06-04-PLAN.md — PROD-04 cardinality cap-with-counter guard on kernel/process metrics (commit #4)
 - [ ] 06-05-PLAN.md — PROD-05 gRPC UnaryInterceptor + per-handler validators (commit #5)
