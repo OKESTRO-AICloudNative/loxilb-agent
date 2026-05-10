@@ -175,6 +175,14 @@ func NewPrometheusExporterReal(config *PrometheusConfig) (PrometheusExporter, er
 	// drainPendingLaunches can record TTL drops without dependency injection.
 	packagePrometheusExporter = e
 
+	// PROD-03 D-10/D-11 (Plan 06-03): register the three agent self-metrics
+	// (build_info / uptime_seconds / errors_total) on
+	// prometheus.DefaultRegisterer alongside collectors.NewBuildInfoCollector.
+	// Idempotent via sync.Once so test runs that re-construct the exporter
+	// (-count=2, or grpc_decode_test.go's ensureExporter path) don't double-
+	// register and panic.
+	installSelfMetrics()
+
 	return e, nil
 }
 
