@@ -219,6 +219,15 @@ func runAgent(opts *options.Options, cmd *cobra.Command) error {
 
 	eg, gctx := errgroup.WithContext(ctx)
 
+	// PROD-01 D-14: propagate the parent errgroup into GPUMonitor so the
+	// inner gRPC server + Prometheus exporter goroutines (Serve /
+	// ListenAndServe + ctx-watchers) join via eg.Go and surface errors
+	// through eg.Wait() at line 308. Wired BEFORE the monitor.Start
+	// worker so the propagation chain is in place by the time inner
+	// server Start methods are invoked. (D-23 backward compat preserved
+	// inside each inner server's Start fallback path.)
+	monitor.UseErrgroup(eg)
+
 	// Pre-create the MCP server (if enabled) before spawning workers so
 	// errgroup.Go closures capture the final mcpSrv handle. The MCP server
 	// is the only conditional top-level coordinated entity in main.go; gRPC,

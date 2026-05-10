@@ -26,6 +26,7 @@ import (
 
 	"github.com/loxilb-io/loxilb-ebpf-agent/options"
 	"github.com/prometheus/client_golang/prometheus"
+	"golang.org/x/sync/errgroup"
 )
 
 // GPUMonitor is the main GPU monitoring component
@@ -68,7 +69,18 @@ type GPUMonitor struct {
 	// ticker.Reset(d) at runtime. nil before monitorLoop starts; SetMetricsInterval
 	// is a no-op until then.
 	metricsTicker *time.Ticker
+
+	// PROD-01 D-14: parent errgroup propagated to grpcServer + prometheus
+	// exporter via UseErrgroup. Wired by main.go BEFORE Start() so inner
+	// server goroutines join the parent group at construction time.
+	eg *errgroup.Group
 }
+
+// UseErrgroup wires the parent errgroup so the gRPC server and Prometheus
+// exporter goroutines spawned inside Start join via eg.Go and propagate
+// errors up through eg.Wait() in main.go (PROD-01 D-14). Must be called
+// BEFORE Start. nil clears the wiring.
+func (g *GPUMonitor) UseErrgroup(eg *errgroup.Group) { g.eg = eg }
 
 // NewGPUMonitor creates a new GPU monitor instance
 func NewGPUMonitor(opts *options.Options) (*GPUMonitor, error) {
@@ -280,6 +292,21 @@ func (g *GPUMonitor) Start(ctx context.Context) error {
 	// Start NVML monitoring
 	if err := g.nvmlMon.Start(ctx); err != nil {
 		return fmt.Errorf("failed to start NVML monitor: %v", err)
+	}
+
+	// PROD-01 D-14: propagate the parent errgroup to inner servers BEFORE
+	// invoking their Start methods so their Serve / ListenAndServe +
+	// ctx-watcher goroutines join via eg.Go and surface errors through
+	// main.go's eg.Wait(). Type assertions (mirror of the WithMonitor
+	// pattern at NewGPUMonitor) — mock servers in tests don't implement
+	// UseErrgroup and silently skip the wiring.
+	if g.eg != nil {
+		if impl, ok := g.exporter.(*prometheusExporterImpl); ok {
+			impl.UseErrgroup(g.eg)
+		}
+		if impl, ok := g.grpcAPI.(*grpcServerImpl); ok {
+			impl.UseErrgroup(g.eg)
+		}
 	}
 
 	// Start Prometheus exporter
