@@ -134,6 +134,17 @@ type prometheusExporterImpl struct {
 	kernelThreadExecCount      *prometheus.GaugeVec
 	kernelExecutionTime        *prometheus.HistogramVec
 	gpuDeviceMonitoringEnabled prometheus.Gauge
+
+	// PROD-04 D-12: cap-with-counter cardinality guards on
+	// {pid, kernel_name} and {pid, pod_name}-keyed metric families.
+	// Hardcoded 1024 cap per D-12 strawman; promote to ThresholdsConfig
+	// in a 6.x amendment if ops report the bound. D-13 bypass list:
+	// gpu_*{device_id, device_name}, agent_errors_total{component}, and
+	// loxilb_agent_api_decode_errors_total{endpoint, error_type} are
+	// NOT routed through this shim — their cardinality is bounded by
+	// the physical/typed-enum surface, not by workload behaviour.
+	kernelGuard  *BoundedLabelGuard
+	processGuard *BoundedLabelGuard
 }
 
 // NewPrometheusExporter creates a Prometheus exporter - wrapper that handles both real and mock
@@ -182,6 +193,20 @@ func NewPrometheusExporterReal(config *PrometheusConfig) (PrometheusExporter, er
 	// (-count=2, or grpc_decode_test.go's ensureExporter path) don't double-
 	// register and panic.
 	installSelfMetrics()
+
+	// PROD-04 D-12 + Landmine #6 (Plan 06-04): cap-with-counter cardinality
+	// guards on the four variable-cardinality metric families. On cap-hit
+	// the onDrop callback routes to recordError(ComponentCardinality, err)
+	// which increments loxilb_agent_errors_total{component="cardinality"};
+	// the guard also emits a 1-per-minute slog.Warn (rate-limited inside
+	// BoundedLabelGuard.Allow). Cap value 1024 is a planner-chosen sane
+	// default per D-12 strawman; not configurable in v1.
+	e.kernelGuard = NewBoundedLabelGuard("loxilb_agent_kernel_*", 1024, func(labels []string) {
+		recordError(ComponentCardinality, fmt.Errorf("kernel cardinality cap hit: %v", labels))
+	})
+	e.processGuard = NewBoundedLabelGuard("loxilb_agent_process_*", 1024, func(labels []string) {
+		recordError(ComponentCardinality, fmt.Errorf("process cardinality cap hit: %v", labels))
+	})
 
 	return e, nil
 }
@@ -681,7 +706,13 @@ func (e *prometheusExporterImpl) UpdateMetrics(gpuMetrics map[int]*GPUMetrics, p
 		"kernel_metrics", len(kernelMetrics),
 		"cuda_stats", len(cudaStats))
 
-	// Update GPU device metrics
+	// Update GPU device metrics.
+	// PROD-04 D-13 (Plan 06-04): the gpu_*{instance, device_id, device_name}
+	// family is NOT routed through e.kernelGuard / e.processGuard — its
+	// cardinality is bounded by the physical GPU count (typically 1-8 per
+	// node), not by workload behaviour. Future contributors must NOT wrap
+	// these WithLabelValues sites in BoundedLabelGuard.Allow; doing so
+	// would gate per-device updates on an unrelated workload-PID seen-set.
 	for _, metrics := range gpuMetrics {
 		deviceID := fmt.Sprintf("%d", metrics.DeviceID)
 		deviceName := metrics.DeviceName
@@ -749,9 +780,14 @@ func (e *prometheusExporterImpl) UpdateMetrics(gpuMetrics map[int]*GPUMetrics, p
 			"memory_mb", metrics.GPUMemoryAllocated/(1024*1024),
 			"kernel_launches", metrics.KernelLaunches)
 
-		// Set eBPF-collected metrics (all cumulative values from uprobe tracing)
-		e.processGPUMemory.WithLabelValues(e.instanceID, pid, deviceID, podName, namespace).Set(float64(metrics.GPUMemoryAllocated))
-		e.processKernelCount.WithLabelValues(e.instanceID, pid, deviceID, podName, namespace).Set(float64(metrics.KernelLaunches))
+		// Set eBPF-collected metrics (all cumulative values from uprobe tracing).
+		// PROD-04 D-12 + Landmine #6: gate on (pid, podName) — the
+		// workload-controlled label tuple per D-12. instanceID is fixed
+		// (single agent), deviceID and namespace are bounded surfaces.
+		if e.processGuard.Allow(pid, podName) {
+			e.processGPUMemory.WithLabelValues(e.instanceID, pid, deviceID, podName, namespace).Set(float64(metrics.GPUMemoryAllocated))
+			e.processKernelCount.WithLabelValues(e.instanceID, pid, deviceID, podName, namespace).Set(float64(metrics.KernelLaunches))
+		}
 
 		// Note: MemcpyBytes not yet implemented in eBPF collector
 		// e.processMemcpyBytes.WithLabelValues(e.instanceID, pid, deviceID, podName, namespace).Set(float64(metrics.MemcpyBytes))
@@ -786,25 +822,31 @@ func (e *prometheusExporterImpl) UpdateMetrics(gpuMetrics map[int]*GPUMetrics, p
 			"free_count", cudaStat.FreeCount,
 			"sync_count", cudaStat.SyncCount)
 
-		// Set all CUDA-specific metrics
-		e.cudaTotalAllocBytes.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.TotalAllocBytes))
-		e.cudaTotalFreeBytes.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.TotalFreeBytes))
-		e.cudaActiveAllocBytes.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.ActiveAllocBytes))
-		e.cudaAllocCount.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.AllocCount))
-		e.cudaFreeCount.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.FreeCount))
-		e.cudaMemcpyH2DBytes.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.MemcpyH2DBytes))
-		e.cudaMemcpyD2HBytes.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.MemcpyD2HBytes))
-		e.cudaMemcpyD2DBytes.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.MemcpyD2DBytes))
-		e.cudaSyncCount.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.SyncCount))
-		e.cudaSyncDurationTotal.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.TotalSyncDurationNs))
+		// Set all CUDA-specific metrics.
+		// PROD-04 D-12 + Landmine #6: gate on (pidStr, podName) — same
+		// {pid, pod_name} workload-controlled tuple as the process_*
+		// block; sharing processGuard's cap (single 1024 budget for the
+		// entire workload-PID-driven explosion across both families).
+		if e.processGuard.Allow(pidStr, podName) {
+			e.cudaTotalAllocBytes.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.TotalAllocBytes))
+			e.cudaTotalFreeBytes.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.TotalFreeBytes))
+			e.cudaActiveAllocBytes.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.ActiveAllocBytes))
+			e.cudaAllocCount.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.AllocCount))
+			e.cudaFreeCount.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.FreeCount))
+			e.cudaMemcpyH2DBytes.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.MemcpyH2DBytes))
+			e.cudaMemcpyD2HBytes.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.MemcpyD2HBytes))
+			e.cudaMemcpyD2DBytes.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.MemcpyD2DBytes))
+			e.cudaSyncCount.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.SyncCount))
+			e.cudaSyncDurationTotal.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.TotalSyncDurationNs))
 
-		// Count active allocations (we'll need to get this from the monitor)
-		// For now, we can estimate: allocCount - freeCount
-		activeAllocCount := int64(cudaStat.AllocCount) - int64(cudaStat.FreeCount)
-		if activeAllocCount < 0 {
-			activeAllocCount = 0
+			// Count active allocations (we'll need to get this from the monitor)
+			// For now, we can estimate: allocCount - freeCount
+			activeAllocCount := int64(cudaStat.AllocCount) - int64(cudaStat.FreeCount)
+			if activeAllocCount < 0 {
+				activeAllocCount = 0
+			}
+			e.cudaActiveAllocs.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(activeAllocCount))
 		}
-		e.cudaActiveAllocs.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(activeAllocCount))
 	}
 
 	// CRITICAL: Delete metrics for PIDs that are no longer active (instant cleanup)
@@ -856,25 +898,32 @@ func (e *prometheusExporterImpl) UpdateMetrics(gpuMetrics map[int]*GPUMetrics, p
 				kernelName = "unknown"
 			}
 
-			// METRICS-01a: observe (pid, kernel_name) -> exec time (s) histogram
-			if kernel.TotalExecTimeNs > 0 {
-				execTimeSec := float64(kernel.TotalExecTimeNs) / 1e9
-				e.kernelExecutionTime.WithLabelValues(pidStr, kernelName).Observe(execTimeSec)
-				slog.Debug("gpu kernel exec time observed",
-					"kernel_name", kernelName,
-					"pid", pidStr,
-					"call_count", kernel.CallCount,
-					"total_ms", execTimeSec*1000)
-			}
+			// PROD-04 D-12 + Landmine #6: gate on (pidStr, kernelName)
+			// for all three METRICS-01a/b/c metric families. Single
+			// Allow call covers the three Observe/Set sites because
+			// they share the {pid, kernel_name} label tuple — one
+			// distinct tuple in the seen-set, three metric updates.
+			if e.kernelGuard.Allow(pidStr, kernelName) {
+				// METRICS-01a: observe (pid, kernel_name) -> exec time (s) histogram
+				if kernel.TotalExecTimeNs > 0 {
+					execTimeSec := float64(kernel.TotalExecTimeNs) / 1e9
+					e.kernelExecutionTime.WithLabelValues(pidStr, kernelName).Observe(execTimeSec)
+					slog.Debug("gpu kernel exec time observed",
+						"kernel_name", kernelName,
+						"pid", pidStr,
+						"call_count", kernel.CallCount,
+						"total_ms", execTimeSec*1000)
+				}
 
-			// METRICS-01b: gauge (pid, kernel_name) -> launch count
-			if kernel.CallCount > 0 {
-				e.kernelThreadExecCount.WithLabelValues(pidStr, kernelName).Set(float64(kernel.CallCount))
-			}
+				// METRICS-01b: gauge (pid, kernel_name) -> launch count
+				if kernel.CallCount > 0 {
+					e.kernelThreadExecCount.WithLabelValues(pidStr, kernelName).Set(float64(kernel.CallCount))
+				}
 
-			// METRICS-01c: gauge (pid, kernel_name) -> last sync-observed exit timestamp (ns)
-			if kernel.LastExitTimeNs > 0 {
-				e.kernelThreadExitTime.WithLabelValues(pidStr, kernelName).Set(float64(kernel.LastExitTimeNs))
+				// METRICS-01c: gauge (pid, kernel_name) -> last sync-observed exit timestamp (ns)
+				if kernel.LastExitTimeNs > 0 {
+					e.kernelThreadExitTime.WithLabelValues(pidStr, kernelName).Set(float64(kernel.LastExitTimeNs))
+				}
 			}
 		}
 	} else {
@@ -920,6 +969,13 @@ func (e *prometheusExporterImpl) RecordError(collector string) {
 // HandleCapacity when json.Decoder.Decode returns a non-nil error (BUG-02).
 // endpoint is one of {"health","capacity"} today; error_type is one of
 // {"decode","validation","deadline","unknown"} per D-11.
+//
+// PROD-04 D-13 (Plan 06-04): apiDecodeErrors is NOT routed through any
+// BoundedLabelGuard — its cardinality is a fixed 2×4=8-tuple taxonomy
+// (Phase 2 BUG-02 D-11). Same applies to agent_errors_total{component}
+// (8-value typed enum from PROD-03 / Plan 06-03 D-11). Future contributors
+// must NOT wrap these counters; doing so would block legitimate error
+// accounting on an unrelated workload-PID seen-set.
 func (e *prometheusExporterImpl) RecordDecodeError(endpoint, errorType string) {
 	e.apiDecodeErrors.WithLabelValues(endpoint, errorType).Inc()
 }
