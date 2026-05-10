@@ -34,13 +34,13 @@ The agent must reliably collect GPU metrics (via eBPF + NVML), correlate them wi
 - [ ] Simplified cross-layer correlation — reduce abstraction layers while keeping functionality
 - [ ] Fresh test suite aligned with cleaned architecture
 - [ ] Fix hardcoded values (CPU count, network detection, K8s endpoints)
-- [ ] Proper error handling (silent JSON decode failures, config validation)
-- [ ] Graceful shutdown with explicit WaitGroup coordination
-- [ ] Production-ready logging and observability
+- [x] Proper error handling (silent JSON decode failures, config validation)
+- [x] Graceful shutdown with explicit WaitGroup coordination
+- [x] Production-ready logging and observability
 - [ ] Plugin architecture for multi-hardware support (NPU, IPU extensibility)
 - [ ] Replace compile-time NVML linkage with runtime dlopen via go-nvml (still CGO internally), logrus with slog, add errgroup lifecycle
 - [ ] Dynamic configuration — intelligent library path discovery, configurable constants, SIGHUP hot-reload
-- [ ] gRPC TLS/mTLS support for the loxilb↔agent control channel (SEC-01)
+- [x] gRPC TLS/mTLS support for the loxilb↔agent control channel (SEC-01)
 - [ ] Kubernetes workload auto-discovery via labels/annotations (promoted from v2)
 - [ ] Scheduler, memory-pressure, and thermal-pressure probes implemented as reference `ProbeProvider`s (promoted from v2)
 - [ ] CAP_BPF least-privilege DaemonSet on kernel ≥5.8 with privileged-mode fallback

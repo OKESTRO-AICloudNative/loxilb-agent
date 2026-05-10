@@ -19,7 +19,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 3: Dependency Modernization** - Replace CGO NVML with go-nvml, logrus with slog, add errgroup for lifecycle
 - [x] **Phase 4: Build System & Stub Consistency** - Simplify Makefile/Dockerfile and normalize platform stub patterns
 - [x] **Phase 5: Dynamic Configuration** - Move all hardcoded paths and constants to validated configuration (feature work complete 2026-04-28; phase-close docs alignment per D-25 pending)
-- [ ] **Phase 6: Production Hardening** - Add health endpoints, graceful shutdown, self-metrics, and error handling
+- [x] **Phase 6: Production Hardening** - Add health endpoints, graceful shutdown, self-metrics, and error handling
 - [ ] **Phase 7: Plugin Architecture** - Define driver/probe interfaces and refactor NVIDIA as first plugin
 - [ ] **Phase 8: Kubernetes Integration** - Auto-detect vLLM pods, marker injection, pod labels, fleet controller
 - [ ] **Phase 9: Test Suite** - Fresh unit and integration tests aligned with cleaned architecture
@@ -177,7 +177,7 @@ Plans:
 - [x] 06-06-PLAN.md — PROD-06 MCP time-range bounds + structured errors + clean registry shutdown (commit #6)
 - [x] 06-07-PLAN.md — PROD-01 errgroup sweep of grpc/exporter goroutines (commit #7)
 - [x] 06-08-PLAN.md — SEC-01 gRPC TLS/mTLS via Options.TLS (commit #8)
-- [ ] 06-09-PLAN.md — Phase-close docs alignment (commit #9)
+- [x] 06-09-PLAN.md — Phase-close docs alignment (commit #9)
 
 ### Phase 7: Plugin Architecture
 **Goal**: Define extensible driver/probe interfaces and registration system; refactor NVIDIA code as first plugin only if Phases 1-6 are stable
@@ -258,7 +258,7 @@ Phases execute in numeric order: 1 -> 2 -> 2.0.5 -> 2.1 -> 3 -> 4 -> 5 -> 6 -> 7
 | 3. Dependency Modernization | 8/8 | Complete | 2026-04-26 |
 | 4. Build System & Stub Consistency | 7/7 | Complete | 2026-04-27 |
 | 5. Dynamic Configuration | 7/7 | Complete    | 2026-04-28 |
-| 6. Production Hardening | 0/TBD | Not started | - |
+| 6. Production Hardening | 9/9 | Complete | 2026-05-11 |
 | 7. Plugin Architecture | 0/TBD | Not started | - |
 | 8. Kubernetes Integration | 0/TBD | Not started | - |
 | 9. Test Suite | 0/TBD | Not started | - |
