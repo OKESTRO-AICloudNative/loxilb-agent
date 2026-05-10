@@ -19,12 +19,14 @@ package gpumon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"sync"
 
 	"github.com/loxilb-io/loxilb-ebpf-agent/options"
+	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -49,7 +51,20 @@ type grpcServerImpl struct {
 	server  *grpc.Server
 	running bool
 	mu      sync.RWMutex
+
+	// PROD-01 D-14: parent errgroup wired via UseErrgroup before Start.
+	// nil-safe — when nil, Start falls back to inline goroutines (callers
+	// that haven't wired the group still get a working server, but errors
+	// won't propagate to a parent eg.Wait()).
+	eg *errgroup.Group
 }
+
+// UseErrgroup wires a parent errgroup.Group so Start's worker goroutines
+// (Serve + ctx-watcher) join via eg.Go(closure) and surface errors through
+// eg.Wait() in the caller (typically main.go's top-level errgroup).
+//
+// Must be called BEFORE Start. nil clears the wiring.
+func (s *grpcServerImpl) UseErrgroup(eg *errgroup.Group) { s.eg = eg }
 
 // NewGRPCServer creates a gRPC server - wrapper that handles both real and mock
 func NewGRPCServer(opts interface{}, monitor interface{}) (GRPCServer, error) {
@@ -112,14 +127,34 @@ func (s *grpcServerImpl) Start(ctx context.Context) error {
 
 	s.running = true
 
+	// PROD-01 D-14: when an errgroup is wired (via UseErrgroup), join the
+	// Serve + ctx-watcher goroutines through eg.Go so errors propagate up
+	// and shutdown order is deterministic. When eg is nil, fall back to
+	// the inline pattern so direct callers still work (test paths) — D-23
+	// backward compat.
+	if s.eg != nil {
+		s.eg.Go(func() error {
+			slog.Info("grpc server starting", "addr", s.config.ListenAddr)
+			if err := s.server.Serve(listener); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
+				return fmt.Errorf("grpc serve: %w", err)
+			}
+			return nil
+		})
+		s.eg.Go(func() error {
+			<-ctx.Done()
+			s.server.GracefulStop()
+			return nil
+		})
+		return nil
+	}
+
+	// Fallback (nil eg): preserve previous behavior so direct callers don't break.
 	go func() {
 		slog.Info("grpc server starting", "addr", s.config.ListenAddr)
-		if err := s.server.Serve(listener); err != nil {
-			slog.Error("grpc server error", "error", err)
+		if err := s.server.Serve(listener); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
+			slog.Error("grpc server error", "error", err.Error())
 		}
 	}()
-
-	// Handle context cancellation
 	go func() {
 		<-ctx.Done()
 		s.Stop()
