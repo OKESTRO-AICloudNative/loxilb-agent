@@ -99,7 +99,13 @@ func (s *grpcServerImpl) Start(ctx context.Context) error {
 		return fmt.Errorf("failed to listen on %s: %w", s.config.ListenAddr, err)
 	}
 
-	s.server = grpc.NewServer()
+	// PROD-05 D-04: register the loxilb-agent UnaryInterceptor — handles per-RPC
+	// slog.Debug, panic-recover, peer.FromContext extraction, and
+	// agent_errors_total{component="grpc"} on non-OK status. SEC-01 D-09 will
+	// append grpc.Creds(credentials.NewTLS(tlsCfg)) to serverOpts in Plan 06-08
+	// when options.Cfg().TLS.Enabled is true.
+	serverOpts := []grpc.ServerOption{grpc.UnaryInterceptor(loxilbAgentInterceptor)}
+	s.server = grpc.NewServer(serverOpts...)
 
 	// Register the GPU health service
 	RegisterGPUHealthService(s.server, s)
@@ -205,6 +211,16 @@ func (s *grpcServerImpl) GetEndpointHealth(ctx context.Context, req *GPUHealthRe
 		return nil, status.Error(codes.Internal, "monitor not available")
 	}
 
+	// PROD-05 D-04: per-handler input validation BEFORE business logic.
+	// errors.Join aggregation surfaces all violations in one error message;
+	// status.Error(codes.InvalidArgument, ...) is the gRPC status returned to
+	// loxilb. agent_errors_total{component="grpc"} is incremented by the
+	// interceptor (loxilbAgentInterceptor in grpc_interceptor.go) when this
+	// handler returns a non-OK status — single chokepoint for the metric.
+	if err := validateGPUHealthRequest(req); err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+
 	gpuMetrics := s.monitor.GetGPUMetrics()
 
 	response := &GPUHealthResponse{
@@ -244,6 +260,15 @@ func (s *grpcServerImpl) GetEndpointHealth(ctx context.Context, req *GPUHealthRe
 func (s *grpcServerImpl) QueryCapacity(ctx context.Context, req *CapacityRequest) (*CapacityResponse, error) {
 	if s.monitor == nil {
 		return nil, status.Error(codes.Internal, "monitor not available")
+	}
+
+	// PROD-05 D-04: per-handler input validation BEFORE business logic.
+	// MinHealthScore must be in [0.0, 1.0]; the existing fall-back at the
+	// "minScore == 0" branch below treats 0 as "unset → defaults to
+	// Thresholds.HealthScoreMin", so the validator allows 0 (rejects only
+	// negative or > 1).
+	if err := validateCapacityRequest(req); err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 
 	gpuMetrics := s.monitor.GetGPUMetrics()
