@@ -19,18 +19,49 @@
 package gpumon
 
 import (
+	"os"
+	"strings"
 	"testing"
 )
 
-// Wave 0 (Plan 06-01) scaffold for PROD-02 ordering lint (CONTEXT.md D-25).
-// Un-gated by Plan 06-02 (PROD-02 D-02 SIGTERM ordering — see Pitfall 1) —
-// that plan replaces the t.Skip with a source-text grep against main.go using
-// os.ReadFile + strings.Index to enforce that shuttingDown.Store(true)
-// precedes the cancel() call (RESEARCH §Open Question 6).
+// TestShuttingDownPrecedesCancel is a source-text lint that pins the
+// PROD-02 D-02 / Pitfall 1 ordering invariant: in the SIGTERM/SIGINT case
+// of main.go's first select, shuttingDown.Store(true) MUST appear lexically
+// BEFORE cancel(). Without this ordering, /readyz never returns 503 in time
+// for the K8s endpoints controller to deregister the pod, and in-flight RPCs
+// are aborted instead of drained through the existing 10s bounded shutdown.
 //
-// Note: this file lives under pkg/gpumon/ for the //go:build linux gate even
-// though it asserts about main.go. Plan 06-02 may relocate to root if cleaner.
-
+// We grep main.go via os.ReadFile + strings.Index rather than the AST so the
+// test is robust against trivial reformats while still tightly tied to the
+// "shutdown signal received" anchor that has been stable since Phase 3.
 func TestShuttingDownPrecedesCancel(t *testing.T) {
-	t.Skip("Wave 0 scaffold — un-gated by Plan 06-02 (PROD-02 D-02 SIGTERM ordering — see Pitfall 1)")
+	src, err := os.ReadFile("../../main.go")
+	if err != nil {
+		t.Fatalf("read main.go: %v", err)
+	}
+	body := string(src)
+
+	caseStart := strings.Index(body, "shutdown signal received")
+	if caseStart < 0 {
+		t.Fatalf("could not find SIGTERM case anchor 'shutdown signal received' in main.go")
+	}
+	region := body[caseStart:]
+	endIdx := strings.Index(region, "break sigLoop")
+	if endIdx < 0 {
+		t.Fatalf("could not find 'break sigLoop' after SIGTERM case anchor in main.go")
+	}
+	region = region[:endIdx]
+
+	storeIdx := strings.Index(region, "shuttingDown.Store(true)")
+	cancelIdx := strings.Index(region, "cancel()")
+	if storeIdx < 0 {
+		t.Fatalf("shuttingDown.Store(true) missing from SIGTERM case in main.go (PROD-02 D-02)")
+	}
+	if cancelIdx < 0 {
+		t.Fatalf("cancel() missing from SIGTERM case in main.go")
+	}
+	if storeIdx > cancelIdx {
+		t.Fatalf("PROD-02 D-02 / Pitfall 1 violation: shuttingDown.Store(true) at offset %d MUST precede cancel() at offset %d in the SIGTERM case of main.go",
+			storeIdx, cancelIdx)
+	}
 }

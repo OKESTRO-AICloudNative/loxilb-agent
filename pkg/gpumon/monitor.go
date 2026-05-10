@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/loxilb-io/loxilb-ebpf-agent/options"
@@ -46,6 +47,16 @@ type GPUMonitor struct {
 	mu      sync.RWMutex
 	running bool
 	stopCh  chan struct{}
+
+	// PROD-02 D-01: one-shot boot-complete flag flipped to true after the
+	// first successful collectAndProcess tick. /readyz reads this via
+	// ReadyFlag(); never flips back (Pitfall 6).
+	monitorReady atomic.Bool
+	// PROD-02 D-02: pointer to main-owned shutting-down flag set via
+	// SetShuttingDown before workers start. /readyz returns 503 the moment
+	// this is true (lame-duck pattern; flipped BEFORE cancel() in main.go's
+	// SIGTERM case — Pitfall 1).
+	shuttingDown *atomic.Bool
 
 	// Cached metrics
 	lastGPUMetrics     map[int]*GPUMetrics
@@ -96,6 +107,14 @@ func NewGPUMonitor(opts *options.Options) (*GPUMonitor, error) {
 		return nil, fmt.Errorf("failed to create Prometheus exporter: %v", err)
 	}
 	monitor.exporter = exporter
+
+	// PROD-02 D-21: wire the monitor back-pointer into the real exporter so
+	// the /readyz mux registration (in Start) can read monitor.ReadyFlag()
+	// and monitor.ShuttingDownFlag(). Mock exporters (tests) skip this; the
+	// healthz.Readiness factory is nil-safe.
+	if impl, ok := exporter.(*prometheusExporterImpl); ok {
+		impl.WithMonitor(monitor)
+	}
 
 	// Initialize gRPC API server
 	grpcAPI, err := NewGRPCServer(opts, monitor)
@@ -374,6 +393,26 @@ func (g *GPUMonitor) SetMetricsInterval(d time.Duration) {
 	}
 }
 
+// IsReady reports whether the GPU monitor has completed at least one
+// successful collection tick (PROD-02 D-01). Read by /readyz via the
+// ReadyFlag pointer captured by healthz.Readiness.
+func (g *GPUMonitor) IsReady() bool { return g.monitorReady.Load() }
+
+// ReadyFlag exposes the monitorReady atomic.Bool by pointer so the
+// pkg/healthz.Readiness factory can read it without importing pkg/gpumon
+// (dep direction: prometheus -> healthz <- monitor, D-21).
+func (g *GPUMonitor) ReadyFlag() *atomic.Bool { return &g.monitorReady }
+
+// SetShuttingDown wires the main-owned shutting-down flag into the monitor
+// (PROD-02 D-02) so /readyz can observe lame-duck transitions. Called once
+// during agent init before workers start; safe to call with nil to clear.
+func (g *GPUMonitor) SetShuttingDown(p *atomic.Bool) { g.shuttingDown = p }
+
+// ShuttingDownFlag exposes the wired pointer (may be nil if main has not yet
+// called SetShuttingDown). healthz.Readiness is nil-safe so a nil return is
+// treated as "not shutting down" by the readiness handler.
+func (g *GPUMonitor) ShuttingDownFlag() *atomic.Bool { return g.shuttingDown }
+
 // SetNVMLPollingInterval pass-through that delegates to the embedded
 // NVMLMonitor. Wired by main.go via options.SetReloadHooks to apply
 // nvml.polling_interval changes from SIGHUP without exposing the NVML
@@ -387,6 +426,15 @@ func (g *GPUMonitor) SetNVMLPollingInterval(d time.Duration) {
 
 // collectAndProcess performs one cycle of data collection and processing
 func (g *GPUMonitor) collectAndProcess() {
+	// PROD-02 D-01 first-tick flip — defer so it fires once on normal return.
+	// CompareAndSwap ensures slog.Info fires exactly one time over the agent
+	// lifetime. One-shot per Pitfall 6 — does NOT flip back on later errors.
+	defer func() {
+		if g.monitorReady.CompareAndSwap(false, true) {
+			slog.Info("monitor ready — first collection cycle complete")
+		}
+	}()
+
 	start := time.Now()
 
 	slog.Debug("[TRACE] collectAndProcess: Starting collection cycle")

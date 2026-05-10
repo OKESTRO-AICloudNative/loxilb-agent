@@ -23,9 +23,11 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/loxilb-io/loxilb-ebpf-agent/options"
+	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/healthz"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
@@ -67,6 +69,12 @@ type prometheusExporterImpl struct {
 	server  *http.Server
 	running bool
 	mu      sync.RWMutex
+
+	// PROD-02 D-21: optional back-pointer to the owning GPUMonitor so the mux
+	// can register /readyz with monitor.ReadyFlag()/ShuttingDownFlag(). Wired
+	// via WithMonitor() during NewGPUMonitor; nil-tolerant — if unset, /readyz
+	// is registered with nil flags and healthz.Readiness reports 503 forever.
+	monitor *GPUMonitor
 
 	// Instance identifier
 	instanceID string
@@ -168,6 +176,17 @@ func NewPrometheusExporterReal(config *PrometheusConfig) (PrometheusExporter, er
 	packagePrometheusExporter = e
 
 	return e, nil
+}
+
+// WithMonitor wires the owning GPUMonitor into the exporter so the mux can
+// register /readyz against monitor.ReadyFlag()/ShuttingDownFlag() (PROD-02
+// D-21). Returns the concrete impl pointer so callers (NewGPUMonitor) can
+// chain or assign without an extra cast. Nil-safe: callers may skip this
+// for tests; in that case /readyz is wired with nil flags and the readiness
+// handler reports 503 indefinitely (correct behaviour for un-wired tests).
+func (e *prometheusExporterImpl) WithMonitor(m *GPUMonitor) *prometheusExporterImpl {
+	e.monitor = m
+	return e
 }
 
 // initMetrics initializes all Prometheus metrics
@@ -581,10 +600,21 @@ func (e *prometheusExporterImpl) Start(ctx context.Context) error {
 
 	mux := http.NewServeMux()
 	mux.Handle(e.config.MetricPath, promhttp.Handler())
-	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte("OK"))
-	})
+
+	// PROD-02 D-03 / D-21: register /healthz (liveness) + /readyz (readiness)
+	// on the same mux as /metrics. /health is kept as a deprecated alias
+	// delegating to the same Liveness handler so existing operator dashboards
+	// and probes don't regress (06-RESEARCH Open Question 1 RESOLVED — keep
+	// /health as alias).
+	liveness := healthz.Liveness()
+	mux.HandleFunc("/healthz", liveness)
+	mux.HandleFunc("/health", liveness) // legacy alias — deprecated in Phase 6.x
+	var readyFlag, shutFlag *atomic.Bool
+	if e.monitor != nil {
+		readyFlag = e.monitor.ReadyFlag()
+		shutFlag = e.monitor.ShuttingDownFlag()
+	}
+	mux.HandleFunc("/readyz", healthz.Readiness(readyFlag, shutFlag))
 
 	e.server = &http.Server{
 		Addr:    e.config.ListenAddr,
