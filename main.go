@@ -39,6 +39,18 @@ import (
 
 var BuildInfo string
 
+// PROD-03 D-10 ldflags targets. Build with:
+//
+//	go build -ldflags "-X main.version=v1.0.0 -X main.commit=abcdef0"
+//
+// commit defaults to runtime/debug.ReadBuildInfo() vcs.revision when empty
+// (Go 1.18+ module-mode auto-injection — see pkg/gpumon/self_metrics.go's
+// registerBuildInfo). Declared as two single-line vars (rather than a grouped
+// var block) so the plan's done-criterion grep `^var (version|commit) =`
+// matches both lines exactly.
+var version = "(devel)"
+var commit = ""
+
 func main() {
 	var opts options.Options
 
@@ -98,6 +110,12 @@ Provides real-time GPU resource monitoring and intelligent endpoint health manag
 }
 
 func runAgent(opts *options.Options, cmd *cobra.Command) error {
+	// PROD-03 D-10: capture start time before any heavy init so the
+	// loxilb_agent_uptime_seconds gauge reflects the full lifetime of the
+	// process, including config loading and instance-ID detection. Passed
+	// to gpumon.SetBuildInfo below so registerUptime sees a stable origin.
+	startTime := time.Now()
+
 	// Collect which flags were explicitly set by user
 	cliOverrides := make(map[string]bool)
 	cmd.Flags().Visit(func(f *pflag.Flag) {
@@ -190,6 +208,14 @@ func runAgent(opts *options.Options, cmd *cobra.Command) error {
 	// observes the lame-duck flip via monitor.ShuttingDownFlag().
 	var shuttingDown atomic.Bool
 	monitor.SetShuttingDown(&shuttingDown)
+
+	// PROD-03 D-10 / D-11: hand the ldflags-injected build metadata + the
+	// process start time to the gpumon package so registerBuildInfo /
+	// registerUptime / registerErrorsTotal can run with real values when
+	// NewPrometheusExporterReal's sync.Once gate fires. Called BEFORE workers
+	// start so the first scrape of /metrics already carries the correct
+	// build_info gauge and a non-zero uptime.
+	gpumon.SetBuildInfo(version, commit, startTime)
 
 	eg, gctx := errgroup.WithContext(ctx)
 
