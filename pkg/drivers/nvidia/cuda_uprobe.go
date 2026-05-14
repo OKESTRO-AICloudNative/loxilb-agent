@@ -74,14 +74,6 @@ import (
 	gpumon "github.com/loxilb-io/loxilb-ebpf-agent/pkg/gpumon"
 )
 
-// min returns the minimum of two integers
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-
 // findProgramByName searches for a program in cudaTracePrograms by name using reflection
 func findProgramByName(progs *cudaTracePrograms, name string) *ebpf.Program {
 	// Use reflection to iterate over program fields
@@ -100,7 +92,6 @@ func findProgramByName(progs *cudaTracePrograms, name string) *ebpf.Program {
 		if len(parts) == 2 {
 			// Convert sched_process_exit to SchedProcessExit
 			funcName = parts[1]
-			suffix = ""
 			// Convert snake_case to CamelCase
 			funcParts := strings.Split(funcName, "_")
 			funcName = ""
@@ -649,6 +640,9 @@ func (m *CUDAUprobeMonitor) ringBufferPollLoop(ctx context.Context) {
 
 	slog.Info("[CUDA-UPROBE] Ring buffer poll loop started")
 
+	var consecutiveErrors int
+	var lastErrorTime time.Time
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -665,9 +659,25 @@ func (m *CUDAUprobeMonitor) ringBufferPollLoop(ctx context.Context) {
 					slog.Info("[CUDA-UPROBE] Ring buffer closed")
 					return
 				}
-				// Transient error, continue
+				// WR-01 (07-REVIEW.md): bound non-ErrClosed errors. Tolerate
+				// short bursts; on a sustained storm, log and terminate the loop
+				// rather than spinning at 100% CPU with zero diagnostics.
+				if time.Since(lastErrorTime) > time.Second {
+					consecutiveErrors = 0
+				}
+				consecutiveErrors++
+				lastErrorTime = time.Now()
+				if consecutiveErrors > 10 {
+					slog.Error("[CUDA-UPROBE] ring buffer reader: sustained error storm, stopping poll loop",
+						"error", err.Error(), "consecutive_errors", consecutiveErrors)
+					return
+				}
+				slog.Warn("[CUDA-UPROBE] ring buffer read error, backing off",
+					"error", err.Error(), "consecutive_errors", consecutiveErrors)
+				time.Sleep(50 * time.Millisecond)
 				continue
 			}
+			consecutiveErrors = 0
 
 			// slog has no Trace level; downgrade to Debug per Phase 2 D-04.
 			slog.Debug("[CUDA-UPROBE] Received ring buffer event", "size", len(record.RawSample))
