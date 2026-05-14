@@ -40,3 +40,26 @@ These are NOT fixed by the plan that discovered them.
   artifact. The vet *analysis* is clean (no diagnostics). The Linux
   remote-gate (real target platform) is the authoritative build/vet check.
 - **Owner:** Toolchain/environment concern; not owned by a specific plan.
+
+## 07-09
+
+### `pkg/commonmon` `TestMetricsLabels` panics — pre-existing label-cardinality bug
+
+- **Discovered during:** Plan 07-09 Task 2 (`go test ./pkg/commonmon/...`).
+- **Symptom:** `TestMetricsLabels` panics in
+  `pkg/commonmon/metrics_test.go:72` —
+  `inconsistent label cardinality: expected 4 label values but got 3 in
+  []string{"1234", "8080", "80"}`. The test calls `WithLabelValues` with 3
+  values for a 4-label `GaugeVec`.
+- **Verified pre-existing:** `git stash` of the 07-09 `pkg/commonmon/` changes
+  (which are comment-only deletions — no logic) still reproduces the identical
+  panic on the base commit
+  (`8279114 chore: merge executor worktree (07-05 ...)`). The 07-09 changes to
+  `pkg/commonmon/` are limited to deleting `Phase 7 MON-01` marker comments;
+  they cannot affect Prometheus label cardinality.
+- **Scope verdict:** Out of scope for Plan 07-09 — a pre-existing test/metric
+  mismatch in `pkg/commonmon` unrelated to the MON-01 scheduler probe work.
+  The 07-09 binding gate is the package build (green) plus
+  `go test ./pkg/probes/scheduler/...` (green).
+- **Owner:** Whichever plan next touches `pkg/commonmon` metrics, or a
+  dedicated commonmon test-fix follow-up.

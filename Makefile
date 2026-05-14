@@ -56,6 +56,8 @@ generate-ebpf: subsys
 	@BPF2GO_CC=$$(command -v clang >/dev/null 2>&1 && echo clang || (test -x /usr/bin/clang-14 && echo clang-14) || echo clang); \
 		echo "Using BPF2GO_CC=$$BPF2GO_CC"; \
 		cd pkg/gpumon && BPF2GO_CC=$$BPF2GO_CC go generate ./cuda_uprobe.go
+	@BPF2GO_CC=$$(command -v clang >/dev/null 2>&1 && echo clang || (test -x /usr/bin/clang-14 && echo clang-14) || echo clang); \
+		cd pkg/probes/scheduler && BPF2GO_CC=$$BPF2GO_CC go generate ./scheduler_linux.go
 
 subsys-clean:
 	cd gpu-ebpf && $(MAKE) clean

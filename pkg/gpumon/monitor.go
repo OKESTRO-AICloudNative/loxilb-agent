@@ -422,6 +422,17 @@ func (g *GPUMonitor) Start(ctx context.Context) error {
 			} else {
 				g.probesReg.LoadAndAttachAll(ctx, MakePluginErrorRecorder(), nil)
 			}
+			// Phase 7 MON-01 D-10 + Phase 3 DEP-03 D-06: spawn each
+			// probe's ringbuf reader goroutine on the parent errgroup,
+			// AFTER LoadAndAttachAll so p.ringBuf is open before
+			// Start reads it. A probe that failed Load/Attach above is
+			// already marked failed (degrade-and-continue); its Start
+			// is still spawned but exits cleanly. StartAll is a no-op
+			// when the parent errgroup was not wired (mock-exporter
+			// tests) — the probe goroutines simply do not run.
+			if g.eg != nil {
+				g.probesReg.StartAll(ctx, g.eg, newProbesSink())
+			}
 		}
 	}
 

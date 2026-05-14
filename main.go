@@ -35,6 +35,7 @@ import (
 	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/gpumon"
 	mcpserver "github.com/loxilb-io/loxilb-ebpf-agent/pkg/mcp"
 	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/probes"
+	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/probes/scheduler"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"golang.org/x/sync/errgroup"
@@ -251,10 +252,18 @@ func runAgent(opts *options.Options, cmd *cobra.Command) error {
 			return fmt.Errorf("register nvidia driver: %w", err)
 		}
 	}
+	// Phase 7 MON-01 D-03: register the scheduler probe. The concrete
+	// ProbeProvider lives in pkg/probes/scheduler — a self-contained
+	// package that owns its scheduler.bpf.c + attach logic + bounded-
+	// cardinality Prometheus collectors. Gated on
+	// opts.Probes.Scheduler.Enabled (D-08 — defaults false, opt-in).
+	if opts.Probes.Scheduler.Enabled {
+		if err := probesReg.Register("scheduler", scheduler.New(scheduler.Options{})); err != nil {
+			return fmt.Errorf("register scheduler probe: %w", err)
+		}
+	}
 	// Downstream probe constructors land per-plan; until then the
-	// probesReg stays empty and the staged slog.Info lines below mark
-	// the pending registrations:
-	//   TODO(07-09): probesReg.Register("scheduler", scheduler.New(...))
+	// staged slog.Info lines below mark the pending registrations:
 	//   TODO(07-10): probesReg.Register("memory", memory.New(...))
 	//   TODO(07-11): probesReg.Register("thermal", thermal.New(...))
 
@@ -274,10 +283,6 @@ func runAgent(opts *options.Options, cmd *cobra.Command) error {
 		exporter.ApplyPluginHealth(driversReg.Names(), probesReg.Names())
 	}
 
-	if opts.Probes.Scheduler.Enabled {
-		slog.Info("plugin_registered_pending", "name", "scheduler", "kind", "probe",
-			"note", "concrete implementation lands in Plan 07-09")
-	}
 	if opts.Probes.Memory.Enabled {
 		slog.Info("plugin_registered_pending", "name", "memory", "kind", "probe",
 			"note", "concrete implementation lands in Plan 07-10")
