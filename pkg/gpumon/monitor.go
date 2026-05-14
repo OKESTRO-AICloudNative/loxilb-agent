@@ -25,6 +25,8 @@ import (
 	"time"
 
 	"github.com/loxilb-io/loxilb-ebpf-agent/options"
+	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/drivers"
+	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/probes"
 	"github.com/prometheus/client_golang/prometheus"
 	"golang.org/x/sync/errgroup"
 )
@@ -74,6 +76,12 @@ type GPUMonitor struct {
 	// exporter via UseErrgroup. Wired by main.go BEFORE Start() so inner
 	// server goroutines join the parent group at construction time.
 	eg *errgroup.Group
+
+	// Phase 7 PLUG-04 D-06: optional plugin registries (nil if not
+	// wired). Landmine 5: tests using a zero-value GPUMonitor MUST NOT
+	// panic — every method that touches these does a nil check first.
+	driversReg *drivers.Registry
+	probesReg  *probes.Registry
 }
 
 // UseErrgroup wires the parent errgroup so the gRPC server and Prometheus
@@ -81,6 +89,19 @@ type GPUMonitor struct {
 // errors up through eg.Wait() in main.go (PROD-01 D-14). Must be called
 // BEFORE Start. nil clears the wiring.
 func (g *GPUMonitor) UseErrgroup(eg *errgroup.Group) { g.eg = eg }
+
+// UseDriversRegistry plumbs the drivers registry into the orchestrator.
+// Called from main.go AFTER drivers are registered, BEFORE
+// monitor.Start. Phase 7 PLUG-04 D-06 entry point.
+func (g *GPUMonitor) UseDriversRegistry(r *drivers.Registry) {
+	g.driversReg = r
+}
+
+// UseProbesRegistry plumbs the probes registry into the orchestrator.
+// Called from main.go alongside UseDriversRegistry.
+func (g *GPUMonitor) UseProbesRegistry(r *probes.Registry) {
+	g.probesReg = r
+}
 
 // NewGPUMonitor creates a new GPU monitor instance
 func NewGPUMonitor(opts *options.Options) (*GPUMonitor, error) {
@@ -317,6 +338,56 @@ func (g *GPUMonitor) Start(ctx context.Context) error {
 	// Start gRPC API server
 	if err := g.grpcAPI.Start(ctx); err != nil {
 		return fmt.Errorf("failed to start gRPC server: %v", err)
+	}
+
+	// Phase 7 PLUG-04 D-06 (revision iter-2 Option A): initialize the
+	// plugin registries with the degrade-and-continue path. The
+	// orchestrator hands the registries a recordErr closure built by
+	// MakePluginErrorRecorder() — pkg/drivers and pkg/probes do NOT
+	// import pkg/gpumon; they receive the callback at runtime.
+	//
+	// Runs AFTER the exporter is started (so the agent_plugin_health
+	// gauge is registered) and BEFORE monitorLoop's first collection
+	// tick (Landmine 8: complete the gauge label space before the
+	// first scrape). A failed plugin is logged + counted + marked
+	// failed in agent_plugin_health, but the agent stays Ready —
+	// Phase 6 D-01 /readyz predicate is untouched (D-07).
+	if g.driversReg != nil || g.probesReg != nil {
+		var healthSink *prometheusExporterImpl
+		if impl, ok := g.exporter.(*prometheusExporterImpl); ok {
+			healthSink = impl
+		}
+		var driverNames, probeNames []string
+		if g.driversReg != nil {
+			for name := range g.driversReg.GetAll() {
+				driverNames = append(driverNames, name)
+			}
+		}
+		if g.probesReg != nil {
+			for name := range g.probesReg.GetAll() {
+				probeNames = append(probeNames, name)
+			}
+		}
+		if healthSink != nil {
+			healthSink.ApplyPluginHealth(driverNames, probeNames)
+		}
+		if g.driversReg != nil {
+			// healthSink is typed *prometheusExporterImpl; pass nil
+			// explicitly when the exporter is a mock so the registry's
+			// nil-guard path is exercised.
+			if healthSink != nil {
+				g.driversReg.InitializeAll(ctx, MakePluginErrorRecorder(), healthSink)
+			} else {
+				g.driversReg.InitializeAll(ctx, MakePluginErrorRecorder(), nil)
+			}
+		}
+		if g.probesReg != nil {
+			if healthSink != nil {
+				g.probesReg.LoadAndAttachAll(ctx, MakePluginErrorRecorder(), healthSink)
+			} else {
+				g.probesReg.LoadAndAttachAll(ctx, MakePluginErrorRecorder(), nil)
+			}
+		}
 	}
 
 	// Start vLLM monitoring if enabled

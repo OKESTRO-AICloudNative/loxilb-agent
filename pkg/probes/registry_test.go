@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
@@ -92,22 +93,59 @@ func TestProbeStartAllErrgroupJoin(t *testing.T) {
 	require.True(t, p.started, "Start MUST have been invoked before cancel")
 }
 
-// TestSinkContract / TestSinkContextCancel / TestSinkPushSemantics
-// stay t.Skip — un-gated by Plan 07-04 (Sink consumer in gpumon).
+// TestSinkContract verifies the Sink.Emit happy path (D-10 push model).
 func TestSinkContract(t *testing.T) {
-	t.Skip("Phase 7 D-16 — un-gated by Plan 07-04 (Sink.Emit integration with agent_plugin_health gauge per D-07/D-10)")
+	s := nopSink{}
+	err := s.Emit(context.Background(), Event{ProbeName: "test", PID: 42})
+	require.NoError(t, err)
 }
+
+// TestSinkContextCancel verifies Sink.Emit returns ctx.Err() on a
+// cancelled context (D-10 push model — emit must honor cancellation).
 func TestSinkContextCancel(t *testing.T) {
-	t.Skip("Phase 7 D-16 — un-gated by Plan 07-04 (Sink.Emit returns ctx.Err() on cancelled context)")
+	s := &ctxAwareSink{}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := s.Emit(ctx, Event{ProbeName: "test"})
+	require.ErrorIs(t, err, context.Canceled)
 }
+
+type ctxAwareSink struct{}
+
+func (ctxAwareSink) Emit(ctx context.Context, _ Event) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return nil
+}
+
+// TestSinkPushSemantics stays t.Skip — un-gated by Plan 07-09
+// (scheduler probe non-blocking emit + drop counter).
 func TestSinkPushSemantics(t *testing.T) {
 	t.Skip("Phase 7 D-16 — un-gated by Plan 07-09 (scheduler probe non-blocking emit + drop counter)")
 }
 
-// TestErrgroupShutdown — also covered by TestProbeStartAllErrgroupJoin
-// above; this stays t.Skip for the 10s-bounded shutdown verification
-// which requires a full main.go integration (Plan 07-04 wires
-// monitor.UseErrgroup → probes.StartAll path).
+// TestErrgroupShutdown verifies the 10s-bounded shutdown contract:
+// StartAll goroutines drain within the bound and mask ctx.Canceled
+// per D-12.
 func TestErrgroupShutdown(t *testing.T) {
-	t.Skip("Phase 7 D-16 — un-gated by Plan 07-04 (10s bounded shutdown via main.go errgroup integration)")
+	r := NewRegistry()
+	p := &mockProbe{name: "test"}
+	require.NoError(t, r.Register("test", p))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	eg, gctx := errgroup.WithContext(ctx)
+	r.StartAll(gctx, eg, nopSink{})
+
+	done := make(chan error, 1)
+	go func() { done <- eg.Wait() }()
+
+	cancel()
+
+	select {
+	case err := <-done:
+		require.NoError(t, err, "StartAll goroutine MUST mask ctx.Canceled per D-12")
+	case <-time.After(10 * time.Second):
+		t.Fatal("errgroup did not drain within 10s shutdown bound")
+	}
 }

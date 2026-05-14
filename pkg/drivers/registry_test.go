@@ -82,10 +82,38 @@ func TestRegistryConcurrent(t *testing.T) {
 	require.Len(t, r.GetAll(), N)
 }
 
-// TestInitializeDegrade stays t.Skip until Plan 07-04 swaps the
-// fail-fast InitializeAll body for the degrade-and-continue body.
+// TestInitializeDegrade verifies the D-06 degrade-and-continue contract:
+// a failing Initialize logs slog.Warn, invokes the recordErr callback,
+// marks plugin_health state=failed, and the agent keeps running.
 func TestInitializeDegrade(t *testing.T) {
-	t.Skip("Phase 7 D-16 — un-gated by Plan 07-04 (degrade-and-continue body swap + agent_plugin_health gauge wiring)")
+	sink := &fakePluginHealthSink{states: map[string]string{}}
+	errs := map[string]error{}
+	recordErr := func(name string, err error) { errs[name] = err }
+
+	r := NewRegistry()
+	boom := &mockDriver{name: "boom", initErr: errors.New("simulated initialize failure")}
+	happy := &mockDriver{name: "happy"}
+	require.NoError(t, r.Register("boom", boom))
+	require.NoError(t, r.Register("happy", happy))
+
+	// D-06: no error return — degrade-and-continue via callback.
+	r.InitializeAll(context.Background(), recordErr, sink)
+
+	require.Equal(t, "failed", sink.states["boom/driver"])
+	require.Equal(t, "healthy", sink.states["happy/driver"])
+	require.Equal(t, 1, boom.initCnt, "boom Initialize called once")
+	require.Equal(t, 1, happy.initCnt, "happy Initialize called once")
+	require.Contains(t, errs, "boom", "recordErr callback invoked for failing driver")
+	require.NotContains(t, errs, "happy", "recordErr callback NOT invoked for healthy driver")
+}
+
+// fakePluginHealthSink — minimal test double for PluginHealthSink.
+type fakePluginHealthSink struct {
+	states map[string]string // key: "name/kind"
+}
+
+func (f *fakePluginHealthSink) SetPluginState(name, kind, state string) {
+	f.states[name+"/"+kind] = state
 }
 
 // TestDeviceDriverInterface verifies the mock satisfies DeviceDriver
@@ -96,21 +124,24 @@ func TestDeviceDriverInterface(t *testing.T) {
 	r := NewRegistry()
 	md := &mockDriver{}
 	require.NoError(t, r.Register("mock", md))
-	require.NoError(t, r.InitializeAll(context.Background()))
+	r.InitializeAll(context.Background(), nil, nil)
 	require.Equal(t, 1, md.initCnt)
 	r.ShutdownAll(context.Background())
 	require.Equal(t, 1, md.shutCnt)
 }
 
-// TestInitializeAllFailFast — Plan 07-03 ships fail-fast body;
-// Plan 07-04 will REPLACE this with degrade-and-continue assertions.
-func TestInitializeAllFailFast(t *testing.T) {
+// TestInitializeAllSwallowsErrorsPerD06 — renamed from
+// TestInitializeAllFailFast — Plan 07-04 swap from fail-fast (Plan
+// 07-03 stub) to callback-based degrade-and-continue (D-06 + revision
+// iter-2 Option A).
+func TestInitializeAllSwallowsErrorsPerD06(t *testing.T) {
 	r := NewRegistry()
-	md := &mockDriver{initErr: errors.New("boom")}
+	md := &mockDriver{name: "mock", initErr: errors.New("boom")}
 	require.NoError(t, r.Register("mock", md))
-	err := r.InitializeAll(context.Background())
-	require.Error(t, err, "Plan 07-03 stub semantics: first Initialize error propagates")
-	require.Contains(t, err.Error(), "driver mock initialize")
+	// InitializeAll signature: ctx, recordErr callback, health sink.
+	// Both callback args allowed to be nil (test convenience).
+	r.InitializeAll(context.Background(), nil, nil)
+	require.Equal(t, 1, md.initCnt, "Initialize still called even though it errored")
 }
 
 // TestSubInterfaceAssertion / TestDeviceInfoStatsMinimalFieldSet
