@@ -305,6 +305,19 @@ func runAgent(opts *options.Options, cmd *cobra.Command) error {
 	if drv, ok := driversReg.Get("nvidia"); ok {
 		if nvDrv, ok := drv.(*nvidia.NVIDIADriver); ok {
 			monitor.UseEBPFMonitor(nvDrv.EBPFMonitor())
+			// Phase 7 PLUG-05 Plan C (D-04 / D-13): inject the NVIDIA-internal
+			// auxiliary monitors (vLLM marker/hello + common-probe) into the
+			// orchestrator. The 7 wrapper files relocated to
+			// pkg/drivers/nvidia/ in Plan 07-07; pkg/gpumon cannot import that
+			// package (circular import), so the orchestrator consumes the
+			// concrete *nvidia.VLLMCommonMonitors through its local auxMonitors
+			// structural interface. nvidia.New(opts) (above) already built the
+			// aggregate as part of the NVIDIADriver (gated internally on
+			// opts.EnableVLLM* / opts.EnableCommonProbe); reach it via the
+			// driver's AuxMonitors() accessor. When NVIDIA is disabled the
+			// orchestrator runs with g.auxMon == nil — degrade-and-continue, no
+			// vLLM / common-probe monitoring.
+			monitor.UseAuxMonitors(nvDrv.AuxMonitors())
 		}
 	}
 

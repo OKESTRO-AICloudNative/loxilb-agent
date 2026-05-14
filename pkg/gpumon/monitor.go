@@ -27,7 +27,6 @@ import (
 	"github.com/loxilb-io/loxilb-ebpf-agent/options"
 	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/drivers"
 	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/probes"
-	"github.com/prometheus/client_golang/prometheus"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -57,6 +56,21 @@ type ebpfKernelMonitor interface {
 	GetCUDAUprobeStats() map[uint32]*CUDAProcessStats
 }
 
+// auxMonitors is the orchestrator's LOCAL structural interface for the
+// NVIDIA-internal auxiliary monitors — the vLLM marker/hello monitors + the
+// Tier 1 common-probe monitor. Phase 7 PLUG-05 Plan C (D-04 / D-13): the 7
+// wrapper files relocated to pkg/drivers/nvidia/; their construction +
+// lifecycle moved out of NewGPUMonitor/Start/Close. pkg/gpumon CANNOT import
+// pkg/drivers/nvidia (circular), so the orchestrator declares this local
+// interface and main.go injects pkg/drivers/nvidia's *VLLMCommonMonitors
+// aggregate — which satisfies it structurally — via UseAuxMonitors. Mirrors
+// the ebpfKernelMonitor injection pattern Plan 07-06 established. nil until
+// injected; every access is nil-guarded (degrade-and-continue).
+type auxMonitors interface {
+	Start(ctx context.Context) error
+	Stop() error
+}
+
 // GPUMonitor is the main GPU monitoring component
 type GPUMonitor struct {
 	opts     *options.Options
@@ -73,13 +87,14 @@ type GPUMonitor struct {
 	// driverStatsToGPUMetrics so the TEST-00 golden contract on
 	// GetGPUMetrics() is byte-identical.
 
-	// vLLM monitoring components
-	vllmHelloMon     *VLLMHelloMonitor
-	vllmMarkerMon    *VLLMMarkerMonitor
-	vllmHelloMetrics *VLLMHelloMetrics
-
-	// Common Probe (Tier 1) monitoring
-	commonProbeMon *CommonProbeMonitor
+	// Phase 7 PLUG-05 Plan C D-04: the vLLM marker/hello monitors and the
+	// Tier 1 common-probe monitor relocated to pkg/drivers/nvidia/. The
+	// orchestrator no longer constructs or names them — it reaches their
+	// lifecycle exclusively through the injected auxMon (a structural
+	// interface satisfied by pkg/drivers/nvidia's *VLLMCommonMonitors;
+	// main.go injects it via UseAuxMonitors). nil until injected; every
+	// access is nil-guarded (Landmine 5 nil-safety contract).
+	auxMon auxMonitors
 
 	mu      sync.RWMutex
 	running bool
@@ -134,6 +149,18 @@ func (g *GPUMonitor) UseErrgroup(eg *errgroup.Group) { g.eg = eg }
 // every g.ebpfMon access is nil-guarded.
 func (g *GPUMonitor) UseEBPFMonitor(m ebpfKernelMonitor) {
 	g.ebpfMon = m
+}
+
+// UseAuxMonitors injects the NVIDIA-internal auxiliary monitors (vLLM
+// marker/hello + common-probe) into the orchestrator. Phase 7 PLUG-05 Plan C
+// (D-04 / D-13): the 7 wrapper files moved to pkg/drivers/nvidia/ and
+// pkg/gpumon cannot import that package (circular import). main.go obtains
+// the concrete *nvidia.VLLMCommonMonitors via the NVIDIA driver's
+// AuxMonitors() accessor — which satisfies the local auxMonitors interface
+// structurally — and injects it here BEFORE monitor.Start. nil clears the
+// wiring (tests / disabled builds); every g.auxMon access is nil-guarded.
+func (g *GPUMonitor) UseAuxMonitors(m auxMonitors) {
+	g.auxMon = m
 }
 
 // UseDriversRegistry plumbs the drivers registry into the orchestrator.
@@ -219,140 +246,18 @@ func NewGPUMonitor(opts *options.Options) (*GPUMonitor, error) {
 	}
 	monitor.grpcAPI = grpcAPI
 
-	// Initialize vLLM monitoring components if enabled
-	slog.Debug("[GPU-Monitor] Checking vLLM monitoring flags",
-		"hello", opts.EnableVLLMHelloTracing,
-		"production", opts.EnableVLLMMonitoring)
-
-	if opts.EnableVLLMMonitoring {
-		slog.Info("[GPU-Monitor] Creating vLLM production marker monitor...")
-		// Phase 5 CONF-01: BPF object + marker library paths come from
-		// opts.Paths (operator-overridable; defaults preserve today's literals).
-		vllmMarkerMon, err := NewVLLMMarkerMonitor(&VLLMMarkerMonitorConfig{
-			BPFObjectPath: opts.Paths.VLLMMarkerBPFPath,
-			LibraryPath:   opts.Paths.MarkerLibPath,
-			EnableMetrics: true,
-			InstanceID:    opts.InstanceID,
-		})
-		if err != nil {
-			slog.Warn("Failed to create vLLM marker monitor", "error", err.Error())
-		} else {
-			monitor.vllmMarkerMon = vllmMarkerMon
-			slog.Info("vLLM production monitoring initialized")
-
-			// Register vLLM marker metrics with Prometheus
-			vllmMetrics := vllmMarkerMon.GetMetrics()
-			if vllmMetrics != nil && len(vllmMetrics) > 0 {
-				for _, collector := range vllmMetrics {
-					if err := prometheus.Register(collector); err != nil {
-						// Ignore already registered errors (may happen in tests)
-						if _, ok := err.(prometheus.AlreadyRegisteredError); !ok {
-							slog.Warn("[GPU-Monitor] Failed to register vLLM metric", "error", err.Error())
-						}
-					}
-				}
-				slog.Info("[GPU-Monitor] vLLM marker metrics registered with Prometheus",
-					"collectors", len(vllmMetrics))
-			} else {
-				slog.Warn("[GPU-Monitor] No vLLM marker metrics available to register")
-			}
-		}
-	} else if opts.EnableVLLMHelloTracing {
-		slog.Info("[GPU-Monitor] Creating vLLM hello monitor...")
-		// Phase 5 CONF-01: BPF object + marker library paths come from
-		// opts.Paths (operator-overridable; defaults preserve today's literals).
-		vllmHelloMon, err := NewVLLMHelloMonitor(&VLLMHelloMonitorConfig{
-			BPFObjectPath: opts.Paths.VLLMHelloBPFPath,
-			LibraryPath:   opts.Paths.MarkerLibPath, // Use full path for ELF parsing
-			EnableMetrics: true,
-		})
-		if err != nil {
-			slog.Warn("Failed to create vLLM hello monitor", "error", err.Error())
-		} else {
-			monitor.vllmHelloMon = vllmHelloMon
-			slog.Info("vLLM hello tracing monitor initialized")
-		}
-	} else {
-		slog.Debug("[GPU-Monitor] vLLM monitoring is disabled")
-	}
-
-	// Initialize vLLM hello world metrics (for verification testing)
-	if opts.EnableVLLMHelloTracing && monitor.vllmHelloMon != nil {
-		helloMetrics := NewVLLMHelloMetrics("gpu_agent")
-		if err := helloMetrics.Register(); err != nil {
-			slog.Warn("[GPU-Monitor] Failed to register vLLM hello metrics", "error", err.Error())
-		} else {
-			monitor.vllmHelloMetrics = helloMetrics
-			slog.Info("[GPU-Monitor] vLLM hello metrics registered with Prometheus")
-		}
-	}
-
-	// Initialize Common Probe (Tier 1) monitoring if enabled
-	if opts.EnableCommonProbe {
-		slog.Info("[GPU-Monitor] Initializing Tier 1 Common Probe monitor...")
-
-		// Parse probe categories
-		commonProbeConfig := &CommonProbeMonitorConfig{
-			EnableNetwork:      false,
-			EnableScheduler:    false,
-			EnableMemory:       false,
-			EnableThermal:      false,
-			RingBufferSizeMB:   8,
-			MetricsNamespace:   "loxilb_agent",
-			NetworkKprobePath:  "gpu-ebpf/programs/network_kprobe.o",
-			NetworkSockopsPath: "gpu-ebpf/programs/network_sockops.o",
-		}
-
-		for _, category := range opts.ProbeCategories {
-			switch category {
-			case "network":
-				commonProbeConfig.EnableNetwork = true
-			case "scheduler":
-				commonProbeConfig.EnableScheduler = true
-			case "memory":
-				commonProbeConfig.EnableMemory = true
-			case "thermal":
-				commonProbeConfig.EnableThermal = true
-			default:
-				slog.Warn("[GPU-Monitor] Unknown probe category", "category", category)
-			}
-		}
-
-		commonProbeMon, err := NewCommonProbeMonitor(commonProbeConfig, opts)
-		if err != nil {
-			slog.Warn("Failed to create Common Probe monitor", "error", err.Error())
-		} else {
-			monitor.commonProbeMon = commonProbeMon
-			slog.Info("Common Probe (Tier 1) monitoring initialized")
-
-			// Register Common Probe metrics with Prometheus
-			commonProbeMetrics := commonProbeMon.GetMetrics()
-			if commonProbeMetrics != nil && len(commonProbeMetrics) > 0 {
-				slog.Info("[GPU-Monitor] Attempting to register Common Probe collectors",
-					"count", len(commonProbeMetrics))
-				registeredCount := 0
-				for i, collector := range commonProbeMetrics {
-					if err := prometheus.Register(collector); err != nil {
-						// Ignore already registered errors
-						if _, ok := err.(prometheus.AlreadyRegisteredError); !ok {
-							slog.Warn("[GPU-Monitor] Failed to register Common Probe metric",
-								"index", i, "error", err.Error())
-						} else {
-							slog.Debug("[GPU-Monitor] Metric already registered (OK)", "index", i)
-							registeredCount++
-						}
-					} else {
-						slog.Debug("[GPU-Monitor] Successfully registered metric", "index", i)
-						registeredCount++
-					}
-				}
-				slog.Info("[GPU-Monitor] Common Probe metrics registered with Prometheus",
-					"registered", registeredCount, "total", len(commonProbeMetrics))
-			} else {
-				slog.Warn("[GPU-Monitor] No Common Probe metrics to register!")
-			}
-		}
-	}
+	// Phase 7 PLUG-05 Plan C (D-04 / D-13): the vLLM marker/hello monitors
+	// and the Tier 1 common-probe monitor are NVIDIA-internal (CUDA-uprobe
+	// on libvllm_markers.so + libgpudp.a ring buffers). Their construction
+	// (gated on opts.EnableVLLM* / opts.EnableCommonProbe), Prometheus
+	// collector registration, and lifecycle moved to
+	// pkg/drivers/nvidia/aux_monitors.go (VLLMCommonMonitors). pkg/gpumon
+	// cannot import pkg/drivers/nvidia (circular import), so main.go builds
+	// the aggregate via nvidia.New(opts) → NVIDIADriver.AuxMonitors() and
+	// injects it through UseAuxMonitors before Start. g.auxMon stays nil
+	// until then; Start/Close access it through the local auxMonitors
+	// structural interface and nil-guard every call (degrade-and-continue —
+	// Landmine 5 nil-safety contract).
 
 	return monitor, nil
 }
@@ -472,27 +377,15 @@ func (g *GPUMonitor) Start(ctx context.Context) error {
 		}
 	}
 
-	// Start vLLM monitoring if enabled
-	if g.vllmMarkerMon != nil {
-		if err := g.vllmMarkerMon.Start(ctx); err != nil {
-			slog.Warn("Failed to start vLLM marker monitor", "error", err.Error())
-		} else {
-			slog.Info("vLLM production monitoring enabled")
-		}
-	} else if g.vllmHelloMon != nil {
-		if err := g.vllmHelloMon.Start(ctx); err != nil {
-			slog.Warn("Failed to start vLLM hello monitor", "error", err.Error())
-		} else {
-			slog.Info("vLLM hello tracing enabled")
-		}
-	}
-
-	// Start Common Probe monitoring if enabled
-	if g.commonProbeMon != nil {
-		if err := g.commonProbeMon.Start(ctx); err != nil {
-			slog.Warn("Failed to start Common Probe monitor", "error", err.Error())
-		} else {
-			slog.Info("Common Probe (Tier 1) monitoring enabled")
+	// Phase 7 PLUG-05 Plan C D-04: start the NVIDIA-internal auxiliary
+	// monitors (vLLM marker/hello + common-probe) through the injected
+	// aggregate. nil-guarded — a missing aggregate (tests / NVIDIA-disabled
+	// builds) degrades to "no auxiliary monitors". The aggregate's Start
+	// handles per-monitor enable-gating, Prometheus collector registration,
+	// and degrade-and-continue internally (never returns an error today).
+	if g.auxMon != nil {
+		if err := g.auxMon.Start(ctx); err != nil {
+			slog.Warn("Failed to start NVIDIA auxiliary monitors", "error", err.Error())
 		}
 	}
 
@@ -526,12 +419,13 @@ func (g *GPUMonitor) Close() error {
 		g.exporter.Stop()
 	}
 
-	// Stop vLLM monitors
-	if g.vllmMarkerMon != nil {
-		g.vllmMarkerMon.Close(context.Background())
-	}
-	if g.vllmHelloMon != nil {
-		g.vllmHelloMon.Stop()
+	// Phase 7 PLUG-05 Plan C D-04: stop the NVIDIA-internal auxiliary
+	// monitors (vLLM marker/hello + common-probe) through the injected
+	// aggregate. nil-guarded; best-effort — the aggregate swallows per-monitor
+	// teardown errors (mirrors the pre-Phase-7 direct Close/Stop calls whose
+	// errors were already discarded).
+	if g.auxMon != nil {
+		_ = g.auxMon.Stop()
 	}
 
 	// Phase 7 PLUG-05 D-13: shut NVIDIA (and any other registered driver)

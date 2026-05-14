@@ -16,7 +16,7 @@
  * limitations under the License.
  */
 
-package gpumon
+package nvidia
 
 import (
 	"context"
@@ -25,6 +25,8 @@ import (
 
 // Stub implementations for vLLM Hello monitoring types on non-Linux platforms.
 // VLLMMarkerMonitor stubs live in vllm_marker_monitor_wrapper_stub.go (D-17).
+// Phase 7 PLUG-05 Plan C (D-04): relocated from pkg/gpumon/ to pkg/drivers/nvidia/
+// as the STUB-01 paired counterpart of vllm_hello_monitor.go.
 
 // VLLMHelloMonitor stub
 type VLLMHelloMonitor struct{}

@@ -20,6 +20,7 @@ package gpumon
 
 import (
 	"github.com/loxilb-io/loxilb-ebpf-agent/options"
+	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/drivers"
 )
 
 // Note: HealthScore struct is defined in types.go (shared across platforms)
@@ -27,11 +28,11 @@ import (
 
 // HealthWeights defines the weighting for health score calculation
 type HealthWeights struct {
-	Temperature  float64
-	Memory       float64
-	Utilization  float64
-	Throttling   float64
-	Errors       float64
+	Temperature float64
+	Memory      float64
+	Utilization float64
+	Throttling  float64
+	Errors      float64
 }
 
 // DefaultHealthWeights returns production-ready health score weights
@@ -97,16 +98,114 @@ func CalculateHealthScoreFromMetrics(deviceStats *GPUMetrics, processStats map[u
 	return score
 }
 
+// CalculateHealthScoreFromDriver computes the health score using the
+// canonical pkg/drivers.DeviceDriver surface + optional sub-interface gating
+// per D-09. The Phase 7+ orchestrator path; the legacy
+// CalculateHealthScoreFromMetrics is PRESERVED for backward compat (callers
+// holding a *GPUMetrics) and is NOT deleted by this plan.
+//
+// D-15 deterministic renormalization formula:
+//
+//	W'[t] = W[t] / S        where S = Σ_{t ∈ active terms} W[t]
+//
+// Active terms:
+//   - temp, mem, util are ALWAYS active (sourced from GetDeviceStats).
+//   - throttle ∈ A  ⟺  d implements drivers.DeviceThermals.
+//   - ecc      ∈ A  ⟺  d implements drivers.DeviceECC.
+//
+// NVIDIA implements all 3 sub-interfaces → identity case (S = 1.00) →
+// byte-identical Overall to the pre-Phase-7 weighted-sum math → Phase 1
+// TEST-00 golden fixtures preserved (the NVIDIA path is the identity case).
+//
+// Determinism guarantees (RESEARCH §6):
+//   - The active-term set is determined by the driver's static interface
+//     satisfaction (decided at registration time); it does NOT change at
+//     runtime.
+//   - Iteration order is FIXED: temp, mem, util, throttle, ecc — no map
+//     iteration, no nondeterministic float-sum ordering.
+//   - The throttling hard-cut (DO_NOT_ROUTE) stays for DeviceThermals
+//     consumers; it is skipped when the type assertion fails (a driver
+//     that does not expose thermal state cannot be hard-cut on throttling).
+func CalculateHealthScoreFromDriver(d drivers.DeviceDriver, deviceID int) *HealthScore {
+	stats, err := d.GetDeviceStats(deviceID)
+	if err != nil || stats == nil {
+		return &HealthScore{
+			Overall:        0.0,
+			Recommendation: "DO_NOT_ROUTE",
+		}
+	}
+
+	weights := DefaultHealthWeights()
+
+	// Always-on terms (temp, mem, util) — sourced from GetDeviceStats.
+	tempScore := calculateTemperatureScore(stats.Temperature)
+	memScore := calculateMemoryScore(stats.MemoryUsed, stats.MemoryTotal)
+	utilScore := calculateUtilizationScore(stats.GPUUtilization)
+	// activeSum accumulates W[t] over the active term set in the FIXED
+	// iteration order temp, mem, util, throttle, ecc (D-15 determinism).
+	activeSum := weights.Temperature + weights.Memory + weights.Utilization
+
+	// DeviceThermals — gated by type assertion (D-15). Adds the 15%
+	// throttling weight to activeSum only when the driver exposes thermal
+	// state AND the call succeeds with a non-nil result.
+	var throttleScore float64
+	var isThrottling bool
+	hasThermals := false
+	if t, ok := d.(drivers.DeviceThermals); ok {
+		if ts, terr := t.GetThrottlingState(deviceID); terr == nil && ts != nil {
+			throttleScore = calculateThrottlingScore(0, ts.ClockSM, ts.ClockMemory)
+			isThrottling = ts.IsThrottling
+			activeSum += weights.Throttling
+			hasThermals = true
+		}
+	}
+
+	// DeviceECC — gated by type assertion (D-15). Adds the 10% ECC weight to
+	// activeSum only when the driver exposes ECC counts AND the call
+	// succeeds with a non-nil result.
+	var errorScore float64
+	hasECC := false
+	if e, ok := d.(drivers.DeviceECC); ok {
+		if eccs, eerr := e.GetECCErrors(deviceID); eerr == nil && eccs != nil {
+			errorScore = calculateErrorScore(eccs.CorrectedErrors + eccs.UncorrectedErrors)
+			activeSum += weights.Errors
+			hasECC = true
+		}
+	}
+
+	// Renormalized weighted sum: W'[t] = W[t] / activeSum. Fixed accumulation
+	// order temp, mem, util, throttle, ecc.
+	overall := tempScore*(weights.Temperature/activeSum) +
+		memScore*(weights.Memory/activeSum) +
+		utilScore*(weights.Utilization/activeSum)
+	if hasThermals {
+		overall += throttleScore * (weights.Throttling / activeSum)
+	}
+	if hasECC {
+		overall += errorScore * (weights.Errors / activeSum)
+	}
+
+	return &HealthScore{
+		Overall:        overall,
+		Temperature:    tempScore,
+		Memory:         memScore,
+		GPU:            utilScore,
+		Throttling:     isThrottling,
+		ErrorRate:      1.0 - errorScore,
+		Recommendation: generateRoutingRecommendation(overall, isThrottling),
+	}
+}
+
 // calculateTemperatureScore calculates temperature-based health score
 func calculateTemperatureScore(temperature uint32) float64 {
 	temp := float64(temperature)
 
 	// Temperature thresholds (Celsius)
 	const (
-		optimalTemp   = 60.0  // Below this is optimal
-		warningTemp   = 80.0  // Above this is concerning
-		criticalTemp  = 90.0  // Above this is critical
-		shutdownTemp  = 95.0  // Above this is dangerous
+		optimalTemp  = 60.0 // Below this is optimal
+		warningTemp  = 80.0 // Above this is concerning
+		criticalTemp = 90.0 // Above this is critical
+		shutdownTemp = 95.0 // Above this is dangerous
 	)
 
 	if temp <= optimalTemp {
@@ -211,10 +310,10 @@ func calculateThrottlingScore(powerState, clockSM, clockMem uint32) float64 {
 func calculateErrorScore(eccErrors uint64) float64 {
 	// ECC error thresholds
 	const (
-		noErrors       = 0
-		lowErrors      = 10
-		mediumErrors   = 50
-		highErrors     = 200
+		noErrors     = 0
+		lowErrors    = 10
+		mediumErrors = 50
+		highErrors   = 200
 	)
 
 	if eccErrors <= noErrors {
@@ -264,7 +363,7 @@ func generateRoutingRecommendation(overallScore float64, throttling bool) string
 
 // HealthScoreConfig allows customization of health scoring
 type HealthScoreConfig struct {
-	Weights            HealthWeights
+	Weights               HealthWeights
 	TemperatureThresholds TemperatureThresholds
 	MemoryThresholds      MemoryThresholds
 	UtilizationThresholds UtilizationThresholds
@@ -272,10 +371,10 @@ type HealthScoreConfig struct {
 
 // TemperatureThresholds defines temperature-based scoring thresholds
 type TemperatureThresholds struct {
-	Optimal   float64
-	Warning   float64
-	Critical  float64
-	Shutdown  float64
+	Optimal  float64
+	Warning  float64
+	Critical float64
+	Shutdown float64
 }
 
 // MemoryThresholds defines memory utilization scoring thresholds

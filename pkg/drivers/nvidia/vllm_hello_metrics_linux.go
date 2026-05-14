@@ -16,7 +16,7 @@
  * limitations under the License.
  */
 
-package gpumon
+package nvidia
 
 // VLLMHelloMetrics is a thin linux-side adapter. The real Prometheus metrics
 // for vLLM hello-world marker events live on VLLMHelloMonitor itself (see

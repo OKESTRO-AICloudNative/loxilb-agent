@@ -49,6 +49,15 @@ type NVIDIADriver struct {
 	// UseEBPFMonitor); GetKernelMetrics / IsDeviceMonitoringEnabled below
 	// delegate to it for callers that hold the concrete *NVIDIADriver.
 	ebpfMonitor *ebpfMonitorImpl
+
+	// auxMonitors aggregates the NVIDIA-internal auxiliary monitors — the
+	// vLLM marker/hello monitors + the Tier 1 common-probe monitor —
+	// relocated from pkg/gpumon by Phase 7 PLUG-05 Plan C. These are
+	// CUDA-specific (uprobe on libvllm_markers.so + libgpudp.a) and NOT part
+	// of the cross-vendor pkg/drivers.DeviceDriver contract. The orchestrator
+	// reaches their lifecycle via the AuxMonitors() accessor (main.go injects
+	// it into GPUMonitor through UseAuxMonitors).
+	auxMonitors *VLLMCommonMonitors
 }
 
 // New constructs an NVIDIADriver from Options.NVML config. Phase 7 D-08:
@@ -71,7 +80,12 @@ func New(opts *options.Options) *NVIDIADriver {
 	mon, _ := NewNVMLMonitorReal(cfg)
 	// NewEBPFMonitor never errors today (same signature-stability rationale).
 	ebpfMon, _ := NewEBPFMonitor(opts)
-	return &NVIDIADriver{monitor: mon, ebpfMonitor: ebpfMon}
+	// Phase 7 PLUG-05 Plan C: build the NVIDIA-internal auxiliary monitors
+	// (vLLM marker/hello + common-probe). Construction is gated internally on
+	// the opts.EnableVLLM* / opts.EnableCommonProbe flags; a disabled or
+	// failed monitor stays nil (degrade-and-continue).
+	auxMon := NewVLLMCommonMonitors(opts)
+	return &NVIDIADriver{monitor: mon, ebpfMonitor: ebpfMon, auxMonitors: auxMon}
 }
 
 // --- DeviceDriver core 5 methods ---
@@ -230,4 +244,42 @@ func (d *NVIDIADriver) IsDeviceMonitoringEnabled() bool {
 		return false
 	}
 	return d.ebpfMonitor.IsDeviceMonitoringEnabled()
+}
+
+// --- optional NVIDIA-specific auxiliary-monitor surface (Phase 7 PLUG-05 Plan C) ---
+
+// AuxMonitors exposes the NVIDIA-internal auxiliary monitors (vLLM marker/hello
+// + common-probe) so the orchestrator (pkg/gpumon) can inject them via
+// GPUMonitor.UseAuxMonitors. The return type is the concrete
+// *VLLMCommonMonitors, which structurally satisfies the orchestrator's local
+// auxMonitors interface — pkg/gpumon never names a pkg/drivers/nvidia type (no
+// circular import; nvidia imports gpumon, not the reverse). NOT part of the
+// cross-vendor pkg/drivers contract: vLLM/common-probe monitoring is
+// CUDA-specific. Mirrors the EBPFMonitor() accessor pattern (Plan 07-06).
+func (d *NVIDIADriver) AuxMonitors() *VLLMCommonMonitors {
+	return d.auxMonitors
+}
+
+// StartVLLMMarkerMonitor / StartVLLMHelloMonitor / StartCommonProbeMonitor and
+// their Stop counterparts are convenience delegators for callers that hold the
+// concrete *NVIDIADriver. The orchestrator does NOT use these — it drives the
+// whole auxiliary set through the injected VLLMCommonMonitors aggregate
+// (AuxMonitors().Start / .Stop). They are kept for symmetry with the
+// per-monitor surface pkg/gpumon previously exposed and for ad-hoc callers.
+
+// StartAuxMonitors brings every enabled NVIDIA-internal auxiliary monitor
+// online (vLLM marker OR hello, plus common-probe). nil-safe.
+func (d *NVIDIADriver) StartAuxMonitors(ctx context.Context) error {
+	if d.auxMonitors == nil {
+		return nil
+	}
+	return d.auxMonitors.Start(ctx)
+}
+
+// StopAuxMonitors shuts every NVIDIA-internal auxiliary monitor down. nil-safe.
+func (d *NVIDIADriver) StopAuxMonitors() error {
+	if d.auxMonitors == nil {
+		return nil
+	}
+	return d.auxMonitors.Stop()
 }

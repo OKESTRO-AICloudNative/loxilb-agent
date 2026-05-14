@@ -17,11 +17,15 @@
  *
  * Non-Linux stub for the Tier 1 Common Probe Monitor. The real implementation
  * lives in common_probe_monitor_wrapper.go (//go:build linux). The macOS dev
- * build only needs enough surface to compile pkg/gpumon/monitor.go without
+ * build only needs enough surface to compile pkg/drivers/nvidia without
  * pulling in the kernel-only commonmon package.
+ *
+ * Phase 7 PLUG-05 Plan C (D-04): relocated from pkg/gpumon/ to
+ * pkg/drivers/nvidia/ as the STUB-01 paired counterpart of
+ * common_probe_monitor_wrapper.go.
  */
 
-package gpumon
+package nvidia
 
 import (
 	"context"

@@ -17,10 +17,16 @@
  * limitations under the License.
  *
  * This wrapper bridges the aimon/vllm package marker monitor with the
- * gpumon package interface for seamless integration.
+ * NVIDIA driver package for seamless integration.
+ *
+ * Phase 7 PLUG-05 Plan C (D-04): relocated from pkg/gpumon/ to
+ * pkg/drivers/nvidia/. The wrapper is NVIDIA-internal; the orchestrator
+ * reaches its lifecycle via NVIDIADriver methods (StartVLLMMarkerMonitor,
+ * etc.). pkg/aimon/vllm (the upstream marker monitor) is UNTOUCHED per
+ * Landmine 7.
  */
 
-package gpumon
+package nvidia
 
 import (
 	"context"

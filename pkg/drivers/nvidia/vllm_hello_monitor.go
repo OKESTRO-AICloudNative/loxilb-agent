@@ -22,12 +22,15 @@
  * Reference: docs/VLLM_HELLO_WORLD_QUICKSTART.md
  */
 
-package gpumon
+package nvidia
 
 /*
 // Pin libbpf headers to the in-tree submodule build artifact (D-03; phase 02.0.5).
-#cgo CFLAGS: -I${SRCDIR}/../../gpu-ebpf/libbpf/src/build/usr/include
-#cgo LDFLAGS: ${SRCDIR}/../../gpu-ebpf/kernel/libgpudp.a -lelf -lz
+// Phase 7 PLUG-05 Plan C (D-04): relocated from pkg/gpumon/ to pkg/drivers/nvidia/;
+// the ${SRCDIR} relative paths gain one extra ../ for the deeper location
+// (Landmine 3: this #cgo comment block stays the LAST thing before import "C").
+#cgo CFLAGS: -I${SRCDIR}/../../../gpu-ebpf/libbpf/src/build/usr/include
+#cgo LDFLAGS: ${SRCDIR}/../../../gpu-ebpf/kernel/libgpudp.a -lelf -lz
 
 #include <stdlib.h>
 #include <stdint.h>
