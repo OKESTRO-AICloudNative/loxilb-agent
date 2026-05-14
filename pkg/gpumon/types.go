@@ -212,17 +212,11 @@ type EBPFMonitor interface {
 	GetCUDAUprobeStats() map[uint32]*CUDAProcessStats // Get detailed CUDA runtime statistics from uprobe monitor
 }
 
-// NVMLMonitor interface for NVML device monitoring
-type NVMLMonitor interface {
-	Start(ctx context.Context) error
-	Stop() error
-	GetDeviceStats() map[int]*GPUMetrics
-	GetDeviceCount() int
-	GetProcessMetrics() map[uint32]*ProcessMetrics // Per-process GPU memory from NVML
-	// SetPollingInterval updates the NVML polling ticker interval at runtime.
-	// CONF-06 SIGHUP reload path. No-op if pollLoop has not started yet.
-	SetPollingInterval(d time.Duration)
-}
+// NVMLMonitor interface DELETED in Phase 7 PLUG-05 Plan A (D-13).
+// pkg/drivers.DeviceDriver subsumes the contract; pkg/drivers/nvidia.NVIDIADriver
+// is the implementation. Orchestrator consumes via driversRegistry.Get("nvidia").
+// The NVML monitor implementation (nvmlMonitorImpl) moved to
+// pkg/drivers/nvidia/nvml_{linux,stub}.go alongside this interface deletion.
 
 // PrometheusExporter interface for metrics export
 type PrometheusExporter interface {
@@ -265,30 +259,10 @@ func (m *mockEBPFMonitor) GetCUDAUprobeStats() map[uint32]*CUDAProcessStats {
 	return make(map[uint32]*CUDAProcessStats) // Mock returns empty stats
 }
 
-type mockNVMLMonitor struct{}
-
-func (m *mockNVMLMonitor) Start(ctx context.Context) error {
-	return nil
-}
-
-func (m *mockNVMLMonitor) Stop() error {
-	return nil
-}
-
-func (m *mockNVMLMonitor) GetDeviceStats() map[int]*GPUMetrics {
-	return make(map[int]*GPUMetrics)
-}
-
-func (m *mockNVMLMonitor) GetProcessMetrics() map[uint32]*ProcessMetrics {
-	return make(map[uint32]*ProcessMetrics)
-}
-
-func (m *mockNVMLMonitor) GetDeviceCount() int {
-	return 0
-}
-
-// SetPollingInterval is a no-op for the mock; CONF-06 SIGHUP reload contract.
-func (m *mockNVMLMonitor) SetPollingInterval(d time.Duration) {}
+// mockNVMLMonitor DELETED in Phase 7 PLUG-05 Plan A (D-13) alongside the
+// NVMLMonitor interface. The orchestrator no longer constructs an NVML
+// monitor directly — it consumes pkg/drivers.DeviceDriver via the drivers
+// registry. Tests that need a fake driver use the pkg/drivers test doubles.
 
 type mockPrometheusExporter struct{}
 

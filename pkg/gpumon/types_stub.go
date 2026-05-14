@@ -36,14 +36,6 @@ func NewEBPFMonitor(opts interface{}) (EBPFMonitor, error) {
 	return &mockEBPFMonitor{}, nil
 }
 
-// NewNVMLMonitor creates an NVML monitor - returns mock on non-Linux platforms
-func NewNVMLMonitor(opts interface{}) (NVMLMonitor, error) {
-	slog.Debug("NewNVMLMonitor on non-linux, using mock")
-
-	// Handle *options.Options for compatibility
-	if appOpts, ok := opts.(*options.Options); ok {
-		slog.Debug("nvml enabled in options", "enabled", appOpts.NVML.Enabled)
-	}
-
-	return &mockNVMLMonitor{}, nil
-}
+// NewNVMLMonitor DELETED in Phase 7 PLUG-05 Plan A (D-13). See the matching
+// note in types_linux.go — the orchestrator consumes NVIDIA via the drivers
+// registry; the NVML monitor implementation moved to pkg/drivers/nvidia/.

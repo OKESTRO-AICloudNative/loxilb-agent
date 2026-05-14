@@ -31,6 +31,7 @@ import (
 
 	"github.com/loxilb-io/loxilb-ebpf-agent/options"
 	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/drivers"
+	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/drivers/nvidia"
 	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/gpumon"
 	mcpserver "github.com/loxilb-io/loxilb-ebpf-agent/pkg/mcp"
 	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/probes"
@@ -233,17 +234,29 @@ func runAgent(opts *options.Options, cmd *cobra.Command) error {
 	// Errors surface at startup (return value, not panic) so the operator
 	// sees a misconfigured plugin immediately.
 	//
-	// Plan 07-03 ships the registry instantiation + main.go wiring; the
-	// concrete plugin constructors (nvidia.New, scheduler.New, etc.)
-	// are added by Plans 07-05/07-09/07-10/07-11 — until then, the
-	// Register call sites are guarded comments.
+	// Plan 07-03 ships the registry instantiation + main.go wiring;
+	// Plan 07-05 (PLUG-05 Plan A) lands the first concrete constructor —
+	// drivers.Register("nvidia", nvidia.New(opts)). Probe constructors
+	// (scheduler/memory/thermal) follow in Plans 07-09/10/11.
 	driversReg := drivers.NewRegistry()
 	probesReg := probes.NewRegistry()
 
-	// TODO(07-05): drivers.Register("nvidia", nvidia.New(opts)) once
-	// pkg/drivers/nvidia/ implementation lands.
-	// TODO(07-09/10/11): probes.Register("scheduler"|"memory"|"thermal", ...)
-	// once the concrete probe constructors land.
+	// Phase 7 PLUG-05 D-05: register the NVIDIA driver. Concrete
+	// constructor landed in Plan 07-05; pkg/drivers/nvidia.New(opts)
+	// wraps the relocated NVML monitor and implements DeviceDriver +
+	// DeviceThermals + DeviceECC + DeviceProcessMetrics per D-09.
+	// Gated on opts.Drivers.NVIDIA.Enabled (D-08 — defaults true).
+	if opts.Drivers.NVIDIA.Enabled {
+		if err := driversReg.Register("nvidia", nvidia.New(opts)); err != nil {
+			return fmt.Errorf("register nvidia driver: %w", err)
+		}
+	}
+	// Downstream probe constructors land per-plan; until then the
+	// probesReg stays empty and the staged slog.Info lines below mark
+	// the pending registrations:
+	//   TODO(07-09): probesReg.Register("scheduler", scheduler.New(...))
+	//   TODO(07-10): probesReg.Register("memory", memory.New(...))
+	//   TODO(07-11): probesReg.Register("thermal", thermal.New(...))
 
 	// Phase 7 PLUG-04 D-06: hand registries to orchestrator. The
 	// orchestrator's Start path invokes
@@ -252,10 +265,15 @@ func runAgent(opts *options.Options, cmd *cobra.Command) error {
 	monitor.UseDriversRegistry(driversReg)
 	monitor.UseProbesRegistry(probesReg)
 
-	if opts.Drivers.NVIDIA.Enabled {
-		slog.Info("plugin_registered_pending", "name", "nvidia", "kind", "driver",
-			"note", "concrete implementation lands in Plan 07-05")
+	// Phase 7 PLUG-04 D-07 / Landmine 8: pre-create the agent_plugin_health
+	// gauge label tuples AFTER the registries are populated and BEFORE the
+	// first /metrics scrape. monitor.Start re-applies this idempotently once
+	// the exporter is up; doing it here too closes the timing window for an
+	// early scrape. GetExporter returns nil for a mock exporter (skip then).
+	if exporter := monitor.GetExporter(); exporter != nil {
+		exporter.ApplyPluginHealth(driversReg.Names(), probesReg.Names())
 	}
+
 	if opts.Probes.Scheduler.Enabled {
 		slog.Info("plugin_registered_pending", "name", "scheduler", "kind", "probe",
 			"note", "concrete implementation lands in Plan 07-09")

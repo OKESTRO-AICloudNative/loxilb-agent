@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sort"
 	"sync"
 )
 
@@ -91,6 +92,21 @@ func (r *Registry) GetAll() map[string]DeviceDriver {
 		result[k] = v
 	}
 	return result
+}
+
+// Names returns a stable (sorted) slice of registered driver names.
+// Used by main.go to pre-create the agent_plugin_health gauge label
+// tuples before the first /metrics scrape (Phase 7 PLUG-04 Landmine 8 —
+// registration timing fix).
+func (r *Registry) Names() []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make([]string, 0, len(r.drivers))
+	for k := range r.drivers {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // InitializeAll calls Initialize on every registered driver.

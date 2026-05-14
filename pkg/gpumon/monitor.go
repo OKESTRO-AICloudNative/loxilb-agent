@@ -31,13 +31,30 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
+// nvmlPollingTuner is the optional capability a driver MAY expose to let
+// the CONF-06 SIGHUP reload path retune its polling interval at runtime.
+// pkg/drivers/nvidia.NVIDIADriver's internal nvmlMonitorImpl satisfies it;
+// the orchestrator type-asserts rather than widening the pkg/drivers
+// DeviceDriver contract (Phase 7 D-13 keeps the registry surface narrow).
+type nvmlPollingTuner interface {
+	SetPollingInterval(d time.Duration)
+}
+
 // GPUMonitor is the main GPU monitoring component
 type GPUMonitor struct {
 	opts     *options.Options
 	ebpfMon  EBPFMonitor
-	nvmlMon  NVMLMonitor
 	exporter PrometheusExporter
 	grpcAPI  GRPCServer
+
+	// Phase 7 PLUG-05 D-13: the nvmlMon field is DELETED. The NVML
+	// monitor implementation moved to pkg/drivers/nvidia/ and the
+	// orchestrator now reaches NVIDIA exclusively through the drivers
+	// registry — g.driversReg.Get("nvidia") returns a
+	// drivers.DeviceDriver. collectAndProcess adapts DeviceStats back
+	// to the orchestrator-internal GPUMetrics currency via
+	// driverStatsToGPUMetrics so the TEST-00 golden contract on
+	// GetGPUMetrics() is byte-identical.
 
 	// vLLM monitoring components
 	vllmHelloMon     *VLLMHelloMonitor
@@ -103,6 +120,23 @@ func (g *GPUMonitor) UseProbesRegistry(r *probes.Registry) {
 	g.probesReg = r
 }
 
+// GetExporter returns the orchestrator's Prometheus exporter as the narrow
+// PluginHealthSink interface (Phase 7 PLUG-04 D-07). main.go uses it to
+// pre-create the agent_plugin_health gauge label tuples after the registries
+// are populated and before the first /metrics scrape (Landmine 8 timing).
+// Returns nil when the exporter is a mock (tests) — callers must nil-check.
+//
+// PluginHealthSink here is satisfied structurally by *prometheusExporterImpl;
+// the additional ApplyPluginHealth method is reached via type assertion in
+// main.go. Returning the concrete type keeps the accessor honest while the
+// interface keeps the import surface narrow.
+func (g *GPUMonitor) GetExporter() *prometheusExporterImpl {
+	if impl, ok := g.exporter.(*prometheusExporterImpl); ok {
+		return impl
+	}
+	return nil
+}
+
 // NewGPUMonitor creates a new GPU monitor instance
 func NewGPUMonitor(opts *options.Options) (*GPUMonitor, error) {
 	slog.Debug("[GPU-Monitor] NewGPUMonitor called")
@@ -127,12 +161,11 @@ func NewGPUMonitor(opts *options.Options) (*GPUMonitor, error) {
 	}
 	monitor.ebpfMon = ebpfMon
 
-	// Initialize NVML monitor (will be implemented later)
-	nvmlMon, err := NewNVMLMonitor(opts)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create NVML monitor: %v", err)
-	}
-	monitor.nvmlMon = nvmlMon
+	// Phase 7 PLUG-05 D-13: the NVML monitor is no longer constructed here.
+	// main.go does drivers.Register("nvidia", nvidia.New(opts)) and hands
+	// the registry to the orchestrator via UseDriversRegistry; the registry's
+	// InitializeAll (invoked from Start, below) brings the driver up with the
+	// degrade-and-continue path (D-06).
 
 	// Initialize Prometheus exporter
 	exporter, err := NewPrometheusExporter(opts)
@@ -310,10 +343,12 @@ func (g *GPUMonitor) Start(ctx context.Context) error {
 		return fmt.Errorf("failed to start eBPF monitor: %v", err)
 	}
 
-	// Start NVML monitoring
-	if err := g.nvmlMon.Start(ctx); err != nil {
-		return fmt.Errorf("failed to start NVML monitor: %v", err)
-	}
+	// Phase 7 PLUG-05 D-13: NVML is no longer started explicitly here.
+	// The drivers registry's InitializeAll (invoked below, after the
+	// exporter is up) brings the NVIDIA driver online via the D-06
+	// degrade-and-continue path — a failed NVML init logs + marks the
+	// plugin failed but does NOT abort the agent (Phase 6 D-01 /readyz
+	// predicate untouched).
 
 	// PROD-01 D-14: propagate the parent errgroup to inner servers BEFORE
 	// invoking their Start methods so their Serve / ListenAndServe +
@@ -452,8 +487,12 @@ func (g *GPUMonitor) Close() error {
 		g.vllmHelloMon.Stop()
 	}
 
-	if g.nvmlMon != nil {
-		g.nvmlMon.Stop()
+	// Phase 7 PLUG-05 D-13: shut NVIDIA (and any other registered driver)
+	// down through the registry instead of a direct g.nvmlMon.Stop().
+	// ShutdownAll is best-effort — errors are swallowed (mirrors the
+	// pre-Phase-7 g.nvmlMon.Stop() whose error was already discarded).
+	if g.driversReg != nil {
+		g.driversReg.ShutdownAll(context.Background())
 	}
 
 	if g.ebpfMon != nil {
@@ -511,15 +550,130 @@ func (g *GPUMonitor) SetShuttingDown(p *atomic.Bool) { g.shuttingDown = p }
 // treated as "not shutting down" by the readiness handler.
 func (g *GPUMonitor) ShuttingDownFlag() *atomic.Bool { return g.shuttingDown }
 
-// SetNVMLPollingInterval pass-through that delegates to the embedded
-// NVMLMonitor. Wired by main.go via options.SetReloadHooks to apply
-// nvml.polling_interval changes from SIGHUP without exposing the NVML
-// implementation pointer outside pkg/gpumon (D-17 lineage — keep the
-// monitor surface narrow).
+// SetNVMLPollingInterval pass-through for the CONF-06 SIGHUP reload path,
+// wired by main.go via options.SetReloadHooks. Phase 7 PLUG-05 D-13: the
+// orchestrator no longer holds a concrete NVML pointer — it looks the
+// NVIDIA driver up in the registry and type-asserts the optional
+// nvmlPollingTuner capability. If the driver is absent or does not expose
+// retuning, this is a clean no-op (degrade gracefully — the SIGHUP reload
+// of every other key still succeeds).
 func (g *GPUMonitor) SetNVMLPollingInterval(d time.Duration) {
-	if g.nvmlMon != nil {
-		g.nvmlMon.SetPollingInterval(d)
+	if g.driversReg == nil {
+		return
 	}
+	drv, ok := g.driversReg.Get("nvidia")
+	if !ok {
+		return
+	}
+	if tuner, ok := drv.(nvmlPollingTuner); ok {
+		tuner.SetPollingInterval(d)
+	}
+}
+
+// driverStatsToGPUMetrics adapts the abstract pkg/drivers.DeviceStats
+// (+ optional sub-interface results) back to the orchestrator's existing
+// GPUMetrics type. Phase 7 D-13 keeps GPUMetrics as the orchestrator-internal
+// currency until a future refactor unifies the types (out of Phase 7 scope —
+// the TEST-00 golden contract reads GPUMetrics through GetGPUMetrics()).
+//
+// The adapter is unexported; it is called only by collectAndProcess.
+func driverStatsToGPUMetrics(idx int, ds *drivers.DeviceStats, info *drivers.DeviceInfo, t *drivers.ThrottlingState, ecc *drivers.ECCStats) *GPUMetrics {
+	m := &GPUMetrics{
+		DeviceID:          idx,
+		Temperature:       int32(ds.Temperature),
+		PowerUsage:        ds.PowerUsage,
+		MemoryUsed:        ds.MemoryUsed,
+		MemoryTotal:       ds.MemoryTotal,
+		MemoryFree:        ds.MemoryFree,
+		GPUUtilization:    ds.GPUUtilization,
+		MemoryUtilization: ds.MemoryUtilization,
+		ClockSM:           ds.SMClock,
+		ClockMemory:       ds.MemClock,
+		LastUpdate:        time.Now(),
+	}
+	if info != nil {
+		m.DeviceName = info.Name
+	}
+	if t != nil {
+		m.IsThrottling = t.IsThrottling
+	}
+	if ecc != nil {
+		m.ECCErrors = ecc.CorrectedErrors + ecc.UncorrectedErrors
+	}
+	return m
+}
+
+// collectNVIDIADeviceStats reaches the NVIDIA driver through the drivers
+// registry (Phase 7 D-13) and reconstructs the orchestrator's per-device
+// GPUMetrics map. Returns an empty (non-nil) map when the registry or the
+// nvidia driver is absent — degrade-and-continue per D-06, the exporter sees
+// empty maps instead of a panic.
+func (g *GPUMonitor) collectNVIDIADeviceStats() map[int]*GPUMetrics {
+	out := make(map[int]*GPUMetrics)
+	if g.driversReg == nil {
+		return out
+	}
+	drv, ok := g.driversReg.Get("nvidia")
+	if !ok {
+		return out
+	}
+	count, err := drv.GetDeviceCount()
+	if err != nil {
+		slog.Warn("[TRACE] nvidia GetDeviceCount failed", "error", err.Error())
+		return out
+	}
+	thermals, _ := drv.(drivers.DeviceThermals)
+	eccDrv, _ := drv.(drivers.DeviceECC)
+	for i := 0; i < count; i++ {
+		ds, err := drv.GetDeviceStats(i)
+		if err != nil {
+			continue
+		}
+		info, _ := drv.GetDeviceInfo(i)
+		var ts *drivers.ThrottlingState
+		if thermals != nil {
+			ts, _ = thermals.GetThrottlingState(i)
+		}
+		var ecc *drivers.ECCStats
+		if eccDrv != nil {
+			ecc, _ = eccDrv.GetECCErrors(i)
+		}
+		out[i] = driverStatsToGPUMetrics(i, ds, info, ts, ecc)
+	}
+	return out
+}
+
+// collectNVIDIAProcessMetrics reaches the NVIDIA driver through the registry
+// and adapts its DeviceProcessMetrics sub-interface result back to the
+// orchestrator's ProcessMetrics map. Empty (non-nil) map on absence.
+func (g *GPUMonitor) collectNVIDIAProcessMetrics() map[uint32]*ProcessMetrics {
+	out := make(map[uint32]*ProcessMetrics)
+	if g.driversReg == nil {
+		return out
+	}
+	drv, ok := g.driversReg.Get("nvidia")
+	if !ok {
+		return out
+	}
+	pmDrv, ok := drv.(drivers.DeviceProcessMetrics)
+	if !ok {
+		return out
+	}
+	procs, err := pmDrv.GetProcessMetrics()
+	if err != nil {
+		slog.Warn("[TRACE] nvidia GetProcessMetrics failed", "error", err.Error())
+		return out
+	}
+	for pid, pm := range procs {
+		out[pid] = &ProcessMetrics{
+			PID:                pm.PID,
+			ProcessName:        pm.Name,
+			GPUMemoryAllocated: pm.GPUMemAllocated,
+			KernelLaunches:     pm.KernelLaunches,
+			LastUpdate:         time.Now(),
+		}
+	}
+	return out
 }
 
 // collectAndProcess performs one cycle of data collection and processing
@@ -537,42 +691,32 @@ func (g *GPUMonitor) collectAndProcess() {
 
 	slog.Debug("[TRACE] collectAndProcess: Starting collection cycle")
 
-	// Collect GPU device metrics from NVML
-	var gpuMetrics map[int]*GPUMetrics
-	if g.nvmlMon != nil {
-		gpuMetrics = g.nvmlMon.GetDeviceStats()
-		slog.Debug("[TRACE] NVML GetDeviceStats returned", "gpu_count", len(gpuMetrics))
-		// Log individual GPU metrics for debugging
-		for id, m := range gpuMetrics {
-			slog.Debug("[TRACE] GPU device metrics",
-				"device_id", id,
-				"device_name", m.DeviceName,
-				"temp_c", m.Temperature,
-				"mem_used_mb", m.MemoryUsed/(1024*1024),
-				"mem_total_mb", m.MemoryTotal/(1024*1024),
-				"gpu_util_pct", m.GPUUtilization)
-		}
-	} else {
-		gpuMetrics = make(map[int]*GPUMetrics)
-		slog.Warn("[TRACE] nvmlMon is nil, using empty GPU metrics")
+	// Collect GPU device metrics from the NVIDIA driver via the registry
+	// (Phase 7 D-13: registry-mediated — no concrete NVML pointer here).
+	gpuMetrics := g.collectNVIDIADeviceStats()
+	slog.Debug("[TRACE] nvidia driver GetDeviceStats returned", "gpu_count", len(gpuMetrics))
+	for id, m := range gpuMetrics {
+		slog.Debug("[TRACE] GPU device metrics",
+			"device_id", id,
+			"device_name", m.DeviceName,
+			"temp_c", m.Temperature,
+			"mem_used_mb", m.MemoryUsed/(1024*1024),
+			"mem_total_mb", m.MemoryTotal/(1024*1024),
+			"gpu_util_pct", m.GPUUtilization)
 	}
 
 	// Collect process metrics from NVML (authoritative for memory) and eBPF (for CUDA operations)
 	var processMetrics map[uint32]*ProcessMetrics
 
-	// Step 1: Get NVML per-process memory (ground truth from driver)
-	var nvmlProcessMetrics map[uint32]*ProcessMetrics
-	if g.nvmlMon != nil {
-		nvmlProcessMetrics = g.nvmlMon.GetProcessMetrics()
-		slog.Debug("[TRACE] NVML GetProcessMetrics returned", "nvml_process_count", len(nvmlProcessMetrics))
-		for pid, m := range nvmlProcessMetrics {
-			slog.Debug("[TRACE] NVML process memory",
-				"pid", pid,
-				"gpu_mem_mb", m.GPUMemoryAllocated/(1024*1024),
-				"device_id", m.GPUDeviceID)
-		}
-	} else {
-		nvmlProcessMetrics = make(map[uint32]*ProcessMetrics)
+	// Step 1: Get NVML per-process memory (ground truth from driver) — via
+	// the drivers registry's DeviceProcessMetrics sub-interface (D-13).
+	nvmlProcessMetrics := g.collectNVIDIAProcessMetrics()
+	slog.Debug("[TRACE] nvidia driver GetProcessMetrics returned", "nvml_process_count", len(nvmlProcessMetrics))
+	for pid, m := range nvmlProcessMetrics {
+		slog.Debug("[TRACE] NVML process memory",
+			"pid", pid,
+			"gpu_mem_mb", m.GPUMemoryAllocated/(1024*1024),
+			"device_id", m.GPUDeviceID)
 	}
 
 	// Step 2: Get eBPF CUDA operation metrics
