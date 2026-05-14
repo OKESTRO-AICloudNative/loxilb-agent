@@ -111,3 +111,32 @@ These are NOT fixed by the plan that discovered them.
 - **Owner:** Whichever plan next runs the Linux remote-gate (the D-07-binding
   NVIDIA-refactor plans own the authoritative Linux check); same owner as the
   07-03 entry.
+
+## 07-18
+
+### Remaining stale line-number doc citations in `options/options.go` `PathsConfig`
+
+- **Discovered during:** Plan 07-18 Task 2 (full-file sweep for `file.go:NNN`
+  citations while replacing the IN-01-flagged ones).
+- **Symptom:** Four `file.go:NNN` line-number doc citations remain in the
+  `PathsConfig` struct doc block of `options/options.go`:
+  - `monitor.go:103`, `monitor.go:134` (line ~146 — `MarkerLibPath` ELF-parser
+    site list)
+  - `vllm_hello_monitor.go:349` (line ~147)
+  - `vllm_marker_monitor.go:170`, `vllm_marker_monitor.go:171` (lines ~147,
+    ~160)
+  - `cuda_uprobe.go:961-970` (line ~330 — `CUDALibSearchPaths` default
+    provenance note)
+  These rot the same way the IN-01 citations did — and several already point
+  at relocated files (`monitor.go`, `vllm_hello_monitor.go`,
+  `vllm_marker_monitor.go` moved to `pkg/drivers/nvidia/` in Phase 7 PLUG-05).
+- **Scope verdict:** Out of scope for Plan 07-18. IN-01 (07-REVIEW.md) cited
+  only the three `ThresholdsConfig`-block references
+  (`health_score.go:242`, `nvml_linux.go:470`, `grpc.go:258`); the plan's
+  `<interfaces>` and Task 2 acceptance grep are scoped to
+  `(health_score|nvml_linux|nvml_score|grpc)\.go:[0-9]+`. The `PathsConfig`
+  citations are a separate, pre-existing cluster the review did not flag —
+  fixing them here would exceed the plan's stated scope.
+- **Owner:** A follow-up doc-rot cleanup plan, or whichever plan next edits the
+  `PathsConfig` doc block. The fix is mechanical: line-number → symbol-name,
+  same as Plan 07-18 applied to the `ThresholdsConfig` block.
