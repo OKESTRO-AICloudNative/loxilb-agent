@@ -190,7 +190,7 @@ Plans:
   3. A new hardware driver can be added by creating a single new package and calling `Register()` -- zero changes to existing files
   4. (Tier B, conditional) Existing NVIDIA NVML + eBPF code is packaged as a plugin implementing both interfaces -- no NVIDIA-specific code in core
   5. (Tier B, conditional) Scheduler, memory-pressure, and thermal-pressure probes land in `pkg/probes/{scheduler,memory,thermal}/` each implementing `ProbeProvider`, registering via `Register()`, and exposing their events as Prometheus metrics with bounded cardinality (honors PROD-04)
-**Plans**: 12 plans
+**Plans**: 19 plans (12 original + 7 gap-closure from 07-VERIFICATION.md / 07-REVIEW.md)
 Plans:
 - [x] 07-01-PLAN.md — DeviceDriver interface + 3 sub-interfaces + 5 shared types (PLUG-01)
 - [x] 07-02-PLAN.md — ProbeProvider + Sink + Event push-model interface (PLUG-02)
@@ -204,6 +204,13 @@ Plans:
 - [x] 07-10-PLAN.md — MON-02 memory-pressure ProbeProvider package
 - [x] 07-11-PLAN.md — MON-03 thermal-pressure ProbeProvider package + final commonmon cleanup
 - [x] 07-12-PLAN.md — Phase-close docs alignment + Phase 6 D-11 amendment record
+- [ ] 07-13-PLAN.md — GAP: probe-package CR-02 ctx-watcher leak fix + WR-04 dead atomic fields + WR-05 unused-ctx doc (wave 1)
+- [ ] 07-14-PLAN.md — GAP: CUDA-uprobe WR-01 backoff + WR-03 payload-decode + WR-06 min shadow + IN-02 dead suffix + IN-04 emoji (wave 1)
+- [ ] 07-15-PLAN.md — GAP: NVIDIA CR-01 STUB-01 Stop() signature + IN-06 Close dedup + WR-08 aux-monitor failure surfacing + IN-03 (wave 1)
+- [ ] 07-16-PLAN.md — GAP: probe Collectors() Prometheus registration (SC-5 BLOCKER) + WR-07 exporter Stop idempotency (wave 1)
+- [ ] 07-17-PLAN.md — GAP: generic driver-agnostic monitor collection loop (SC-3/PLUG-06 PARTIAL) (wave 2, depends 07-16)
+- [ ] 07-18-PLAN.md — GAP: WR-02 network-probe override rationale doc + IN-01 stale doc-ref de-rot in options.go (wave 1)
+- [ ] 07-19-PLAN.md — GAP: IN-04 commonmon emoji strip + IN-05 dead read_ringbuf_event C helper removal (wave 1)
 
 ### Phase 8: Kubernetes Integration
 **Goal**: The agent enriches metrics with K8s pod context, provides reference marker injection specs, and a fleet controller aggregates data across nodes
