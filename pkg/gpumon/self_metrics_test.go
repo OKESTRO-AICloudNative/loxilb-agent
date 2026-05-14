@@ -17,12 +17,14 @@
 package gpumon
 
 import (
+	"errors"
 	"runtime"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/stretchr/testify/require"
 )
 
 // PROD-03 (CONTEXT.md D-10 / D-11) — un-gated by Plan 06-03 from the Wave 0
@@ -122,8 +124,11 @@ func TestErrorsTotalAllComponentsPresent(t *testing.T) {
 		if mf.GetName() != "loxilb_agent_errors_total" {
 			continue
 		}
-		if len(mf.GetMetric()) != 8 {
-			t.Fatalf("want 8 component samples, got %d", len(mf.GetMetric()))
+		// Phase 7 D-06 AMENDS Phase 6 D-11: component allow-list grew
+		// from 8 → 9 with ComponentPlugin. This count assertion tracks
+		// the amendment.
+		if len(mf.GetMetric()) != 9 {
+			t.Fatalf("want 9 component samples, got %d", len(mf.GetMetric()))
 		}
 		seen := map[string]bool{}
 		for _, m := range mf.GetMetric() {
@@ -136,7 +141,7 @@ func TestErrorsTotalAllComponentsPresent(t *testing.T) {
 				t.Fatalf("expected zero pre-create, got %v", m.GetCounter().GetValue())
 			}
 		}
-		want := []string{"nvml", "ebpf", "grpc", "mcp", "prometheus", "kubernetes", "config", "cardinality"}
+		want := []string{"nvml", "ebpf", "grpc", "mcp", "prometheus", "kubernetes", "config", "cardinality", "plugin"}
 		for _, w := range want {
 			if !seen[w] {
 				t.Fatalf("missing component %q in pre-created label set", w)
@@ -145,4 +150,44 @@ func TestErrorsTotalAllComponentsPresent(t *testing.T) {
 		return
 	}
 	t.Fatal("loxilb_agent_errors_total not registered")
+}
+
+// Phase 7 D-06 AMENDMENT verification — added in Plan 07-04.
+
+func TestComponentPluginAllowed(t *testing.T) {
+	require.Equal(t, componentName("plugin"), ComponentPlugin)
+	found := false
+	for _, c := range allComponents {
+		if c == ComponentPlugin {
+			found = true
+			break
+		}
+	}
+	require.True(t, found, "ComponentPlugin must be in allComponents allow-list (Phase 7 D-06 amendment)")
+}
+
+func TestAllComponentsCardinalityNine(t *testing.T) {
+	require.Equal(t, 9, len(allComponents),
+		"allComponents must have exactly 9 values after Phase 7 D-06 amendment (was 8 in Phase 6)")
+}
+
+func TestRecordPluginErrorExported(t *testing.T) {
+	require.NotPanics(t, func() {
+		RecordPluginError(errors.New("test"))
+		RecordPluginError(nil) // nil is the no-op branch in recordError
+	})
+}
+
+// TestMakePluginErrorRecorderClosure (revision iter-2): verifies the
+// callback factory returns a non-nil closure with the expected shape
+// and that calling the closure with nil err is a no-op. The
+// per-plugin name formatting is exercised in TestInitializeDegrade
+// (pkg/drivers/registry_test.go) end-to-end.
+func TestMakePluginErrorRecorderClosure(t *testing.T) {
+	cb := MakePluginErrorRecorder()
+	require.NotNil(t, cb, "MakePluginErrorRecorder must return a non-nil closure")
+	require.NotPanics(t, func() {
+		cb("nvidia", errors.New("simulated init failure"))
+		cb("scheduler", nil) // nil err must be a no-op
+	})
 }
