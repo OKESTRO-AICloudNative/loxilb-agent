@@ -37,12 +37,12 @@ The agent must reliably collect GPU metrics (via eBPF + NVML), correlate them wi
 - [x] Proper error handling (silent JSON decode failures, config validation)
 - [x] Graceful shutdown with explicit WaitGroup coordination
 - [x] Production-ready logging and observability
-- [ ] Plugin architecture for multi-hardware support (NPU, IPU extensibility)
+- [x] Plugin architecture for multi-hardware support (NPU, IPU extensibility)
 - [ ] Replace compile-time NVML linkage with runtime dlopen via go-nvml (still CGO internally), logrus with slog, add errgroup lifecycle
 - [ ] Dynamic configuration — intelligent library path discovery, configurable constants, SIGHUP hot-reload
 - [x] gRPC TLS/mTLS support for the loxilb↔agent control channel (SEC-01)
 - [ ] Kubernetes workload auto-discovery via labels/annotations (promoted from v2)
-- [ ] Scheduler, memory-pressure, and thermal-pressure probes implemented as reference `ProbeProvider`s (promoted from v2)
+- [x] Scheduler, memory-pressure, and thermal-pressure probes implemented as reference `ProbeProvider`s (promoted from v2)
 - [ ] CAP_BPF least-privilege DaemonSet on kernel ≥5.8 with privileged-mode fallback
 - [ ] Release hosting + supply chain: GitHub Releases, cosign signatures, SBOM
 - [ ] Supported kernel/K8s/NVIDIA-driver matrix documented and CI-validated
@@ -77,13 +77,31 @@ The agent must reliably collect GPU metrics (via eBPF + NVML), correlate them wi
 
 | Decision | Rationale | Outcome |
 |----------|-----------|---------|
-| Remove bpftime completely | Never reached production, adds complexity with no value | — Pending |
-| Keep CGO approach, simplify | Rewriting to pure Go eBPF would be too large a scope change | — Pending |
-| Keep vLLM uprobe approach | Approach is sound, just implementation needs cleanup | — Pending |
-| Rewrite test suite from scratch | Old tests coupled to removed/changed code; fresh start is cleaner | — Pending |
-| Keep MCP server | Useful for Claude AI integration, just needs cleanup | — Pending |
-| K8s + standalone deployment | Need both for different customer environments | — Pending |
+| Remove bpftime completely | Never reached production, adds complexity with no value | ✅ Phase 1 (DEAD-01..06) |
+| Keep CGO approach, simplify | Rewriting to pure Go eBPF would be too large a scope change | ✅ Phases 3-7 (go-nvml dlopen; CGO retained) |
+| Keep vLLM uprobe approach | Approach is sound, just implementation needs cleanup | ✅ Phase 7 (vLLM monitors moved to pkg/drivers/nvidia/) |
+| Rewrite test suite from scratch | Old tests coupled to removed/changed code; fresh start is cleaner | — Pending (Phase 9) |
+| Keep MCP server | Useful for Claude AI integration, just needs cleanup | ✅ Phase 6 (PROD-06 hardened) |
+| K8s + standalone deployment | Need both for different customer environments | — Pending (Phases 8, 10) |
+
+### Phase 7 Decisions (Plugin Architecture — 2026-05-15)
+
+Single-line digests; full text in `.planning/phases/07-plugin-architecture/07-CONTEXT.md`.
+
+| Phase | ID | Decision |
+|-------|------|----------|
+| Phase 7 | D-01 | Ship Tier A + Tier B in single milestone (Phases 1-6 stability test passes) |
+| Phase 7 | D-02 | Package layout: pkg/drivers/{nvidia,amd,intel} + pkg/probes/{scheduler,memory,thermal,network} |
+| Phase 7 | D-04 | PLUG-05 NVIDIA refactor split into 3 sequenced plans (NVML → CUDA uprobe → vLLM) |
+| Phase 7 | D-05 | Explicit Register from main.go, mirror pkg/aimon/common/MonitorRegistry RWMutex pattern |
+| Phase 7 | D-06 | Degrade-and-continue on plugin failure; AMENDS Phase 6 D-11 (9 values total — adds "plugin") |
+| Phase 7 | D-07 | agent_plugin_health{name, kind, state} bounded cardinality; NOT routed through PROD-04 LRU |
+| Phase 7 | D-09 | Layered DeviceDriver interface (core 5 + DeviceThermals + DeviceECC + DeviceProcessMetrics) |
+| Phase 7 | D-10 | ProbeProvider push model (Start spawns ringbuf goroutine; Sink.Emit(ctx, evt) error) |
+| Phase 7 | D-13 | pkg/gpumon stays as orchestrator+exporter+gRPC; EBPFMonitor + NVMLMonitor interfaces DELETED |
+| Phase 7 | D-15 | health_score weights stay 25/30/20/15/10; deterministic renormalization W'[t]=W[t]/Σ_active |
 
 ---
-*Last updated: 2026-04-20 — Step 0 review: CGO-NVML wording fixed; scheduler/memory/thermal probes moved from out-of-scope to in-scope (MON-01/02/03); workload auto-discovery added (K8S-08); SEC-01 gRPC TLS, CONF-06 SIGHUP, K8S-07 CAP_BPF, PKG-08 release hosting, SUPPORT-01 platform matrix added to Active list; OpenTelemetry and Mutating Webhook explicitly listed in Out of Scope. 2026-04-25 — Phase 02.0.5 D-07 build-discipline gate added under §Constraints.*
-*Previous: 2026-03-29 after initialization*
+*Last updated: 2026-05-15 — Phase 7 (Plugin Architecture) closed: DeviceDriver + ProbeProvider interfaces + sibling registries shipped; NVIDIA refactored into pkg/drivers/nvidia/; scheduler/memory/thermal reference probes landed in pkg/probes/; Phase 6 D-11 component allow-list amended (9th value `plugin`). Phase 7 Key Decisions table added.*
+*Previous: 2026-04-20 — Step 0 review: CGO-NVML wording fixed; scheduler/memory/thermal probes moved from out-of-scope to in-scope (MON-01/02/03); workload auto-discovery added (K8S-08); SEC-01 gRPC TLS, CONF-06 SIGHUP, K8S-07 CAP_BPF, PKG-08 release hosting, SUPPORT-01 platform matrix added to Active list; OpenTelemetry and Mutating Webhook explicitly listed in Out of Scope. 2026-04-25 — Phase 02.0.5 D-07 build-discipline gate added under §Constraints.*
+*Earlier: 2026-03-29 after initialization*

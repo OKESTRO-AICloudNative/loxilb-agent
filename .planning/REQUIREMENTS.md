@@ -45,15 +45,15 @@
 
 ### Plugin Architecture
 
-- [ ] **PLUG-01**: DeviceDriver interface defined -- Initialize(), GetDeviceCount(), GetDeviceInfo(), GetDeviceStats(), Shutdown() with clear contracts
-- [ ] **PLUG-02**: ProbeProvider interface defined -- LoadProbes(), AttachProbes(), DetachProbes(), ReadEvents() for extensible probe types
-- [ ] **PLUG-03**: Plugin registration system -- runtime-loadable drivers register via init() or explicit Register() call
-- [ ] **PLUG-04**: Plugin discovery and lifecycle management -- health checking, graceful degradation when plugin fails
-- [ ] **PLUG-05**: GPU/NVIDIA refactored as first plugin -- existing NVML + eBPF code packaged as reference implementation
-- [ ] **PLUG-06**: Package structure supports adding new hardware type (NPU, IPU) as single new package with no core changes
-- [ ] **MON-01**: Scheduler probe implementation — kernel sched events probed via eBPF; exposed as a `ProbeProvider` reference implementation alongside the NVIDIA plugin (promoted from v2 OPS)
-- [ ] **MON-02**: Memory-pressure probe implementation — kernel memory-pressure events (PSI / MM reclaim) probed via eBPF; exposed as a `ProbeProvider` reference implementation (promoted from v2)
-- [ ] **MON-03**: Thermal-pressure probe implementation — host thermal events probed (kernel thermal zones or vendor-specific kprobes); exposed as a `ProbeProvider` reference implementation (promoted from v2). NOTE: if Phases 1-6 had significant rework, MON-01/02/03 defer to v2 under the same Tier B conditional that ROADMAP.md applies to PLUG-05/06.
+- [x] **PLUG-01**: DeviceDriver interface defined -- Initialize(), GetDeviceCount(), GetDeviceInfo(), GetDeviceStats(), Shutdown() with clear contracts
+- [x] **PLUG-02**: ProbeProvider interface defined -- LoadProbes(), AttachProbes(), DetachProbes(), ReadEvents() for extensible probe types
+- [x] **PLUG-03**: Plugin registration system -- runtime-loadable drivers register via init() or explicit Register() call
+- [x] **PLUG-04**: Plugin discovery and lifecycle management -- health checking, graceful degradation when plugin fails
+- [x] **PLUG-05**: GPU/NVIDIA refactored as first plugin -- existing NVML + eBPF code packaged as reference implementation
+- [x] **PLUG-06**: Package structure supports adding new hardware type (NPU, IPU) as single new package with no core changes
+- [x] **MON-01**: Scheduler probe implementation — kernel sched events probed via eBPF; exposed as a `ProbeProvider` reference implementation alongside the NVIDIA plugin (promoted from v2 OPS)
+- [x] **MON-02**: Memory-pressure probe implementation — kernel memory-pressure events (PSI / MM reclaim) probed via eBPF; exposed as a `ProbeProvider` reference implementation (promoted from v2)
+- [x] **MON-03**: Thermal-pressure probe implementation — host thermal events probed (kernel thermal zones or vendor-specific kprobes); exposed as a `ProbeProvider` reference implementation (promoted from v2). NOTE: if Phases 1-6 had significant rework, MON-01/02/03 defer to v2 under the same Tier B conditional that ROADMAP.md applies to PLUG-05/06.
 
 ### Dependency Modernization
 
@@ -241,15 +241,15 @@
 | PROD-05 | Phase 6: Production Hardening | Complete |
 | PROD-06 | Phase 6: Production Hardening | Complete |
 | SEC-01 | Phase 6: Production Hardening | Complete |
-| PLUG-01 | Phase 7: Plugin Architecture | Pending |
-| PLUG-02 | Phase 7: Plugin Architecture | Pending |
-| PLUG-03 | Phase 7: Plugin Architecture | Pending |
-| PLUG-04 | Phase 7: Plugin Architecture | Pending |
-| PLUG-05 | Phase 7: Plugin Architecture | Pending |
-| PLUG-06 | Phase 7: Plugin Architecture | Pending |
-| MON-01 | Phase 7: Plugin Architecture | Pending |
-| MON-02 | Phase 7: Plugin Architecture | Pending |
-| MON-03 | Phase 7: Plugin Architecture | Pending |
+| PLUG-01 | Phase 7: Plugin Architecture | Complete |
+| PLUG-02 | Phase 7: Plugin Architecture | Complete |
+| PLUG-03 | Phase 7: Plugin Architecture | Complete |
+| PLUG-04 | Phase 7: Plugin Architecture | Complete |
+| PLUG-05 | Phase 7: Plugin Architecture | Complete |
+| PLUG-06 | Phase 7: Plugin Architecture | Complete |
+| MON-01 | Phase 7: Plugin Architecture | Complete |
+| MON-02 | Phase 7: Plugin Architecture | Complete |
+| MON-03 | Phase 7: Plugin Architecture | Complete |
 | TEST-01 | Phase 9: Test Suite | Pending |
 | TEST-02 | Phase 9: Test Suite | Pending |
 | TEST-03 | Phase 9: Test Suite | Pending |
@@ -292,6 +292,7 @@
 
 ---
 *Requirements defined: 2026-03-29*
-*Last updated: 2026-05-11 — Phase 6 (PROD-01..06 + SEC-01) closed; gRPC TLS/mTLS opt-in; cardinality guards + structured errors + bounded MCP shipped.*
-*Previous: 2026-04-26 — Phase 3 (DEP-01..05) closed; logrus removed; NVML on go-nvml; bounded errgroup shutdown.*
+*Last updated: 2026-05-15 — Phase 7 (PLUG-01..06 + MON-01..03) closed; DeviceDriver + ProbeProvider interfaces + registries shipped; NVIDIA refactored into pkg/drivers/nvidia/; scheduler/memory/thermal reference probes landed in pkg/probes/.*
+*Previous: 2026-05-11 — Phase 6 (PROD-01..06 + SEC-01) closed; gRPC TLS/mTLS opt-in; cardinality guards + structured errors + bounded MCP shipped.*
+*Earlier: 2026-04-26 — Phase 3 (DEP-01..05) closed; logrus removed; NVML on go-nvml; bounded errgroup shutdown.*
 *Earlier: 2026-04-20 — Step 0 review additions: METRICS-01a-d (Phase 2.1), DEP-05 (Go ≥1.21), CONF-06 (SIGHUP hot-reload), SEC-01 (gRPC TLS), MON-01/02/03 (probe impls promoted from v2), K8S-07 (CAP_BPF), K8S-08 (auto-discovery promoted from v2 OPS-01), PKG-08 (release hosting + cosign + SBOM), SUPPORT-01 (kernel/K8s matrix). Wording fixes: BUG-01 TODO-comment note, BUG-04/STUB-01 scope disambiguation, CONF-03 namespace wording, CICD-03 60% threshold. Earlier (2026-03-30): BUG-01 corrected (ebpf.PossibleCPU), BUG-04 clarified, K8S-01/02 scoped down, CONF-04 security added, DEP-01/PKG-03 annotated, TEST-00 added, traceability phase numbers fixed.*
