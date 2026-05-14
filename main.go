@@ -37,6 +37,7 @@ import (
 	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/probes"
 	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/probes/memory"
 	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/probes/scheduler"
+	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/probes/thermal"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"golang.org/x/sync/errgroup"
@@ -273,9 +274,16 @@ func runAgent(opts *options.Options, cmd *cobra.Command) error {
 			return fmt.Errorf("register memory probe: %w", err)
 		}
 	}
-	// Downstream probe constructors land per-plan; until then the
-	// staged slog.Info line below marks the pending registration:
-	//   TODO(07-11): probesReg.Register("thermal", thermal.New(...))
+	// Phase 7 MON-03 D-03: register the thermal-pressure probe. The
+	// concrete ProbeProvider lives in pkg/probes/thermal — a self-
+	// contained package that owns its thermal.bpf.c + attach logic +
+	// bounded-cardinality Prometheus collectors. Gated on
+	// opts.Probes.Thermal.Enabled (D-08 — defaults false, opt-in).
+	if opts.Probes.Thermal.Enabled {
+		if err := probesReg.Register("thermal", thermal.New(thermal.Options{})); err != nil {
+			return fmt.Errorf("register thermal probe: %w", err)
+		}
+	}
 
 	// Phase 7 PLUG-04 D-06: hand registries to orchestrator. The
 	// orchestrator's Start path invokes
@@ -291,11 +299,6 @@ func runAgent(opts *options.Options, cmd *cobra.Command) error {
 	// early scrape. GetExporter returns nil for a mock exporter (skip then).
 	if exporter := monitor.GetExporter(); exporter != nil {
 		exporter.ApplyPluginHealth(driversReg.Names(), probesReg.Names())
-	}
-
-	if opts.Probes.Thermal.Enabled {
-		slog.Info("plugin_registered_pending", "name", "thermal", "kind", "probe",
-			"note", "concrete implementation lands in Plan 07-11")
 	}
 
 	eg, gctx := errgroup.WithContext(ctx)

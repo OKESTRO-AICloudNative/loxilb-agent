@@ -572,8 +572,14 @@ func NewThermalCollector(metrics *CommonProbeMetrics) *ThermalCollector {
 	}
 }
 
-// ProcessEvent processes a thermal event from the ring buffer
+// ProcessEvent processes a thermal event from the ring buffer.
+//
+// Thermal-pressure observability moved out of pkg/commonmon in Phase 7
+// (MON-03, D-03): the thermal probe is now the self-contained
+// ProbeProvider package pkg/probes/thermal. This collector is retained
+// only as a no-op so the SchedCollector / MemoryCollector siblings stay
+// structurally symmetric; pkg/commonmon stays focused on TCP/network
+// kprobes.
 func (c *ThermalCollector) ProcessEvent(data []byte) error {
-	// Phase 7 MON-03: ProbeProvider interface stub — thermal-pressure probe implemented in plugin architecture phase
 	return nil
 }
