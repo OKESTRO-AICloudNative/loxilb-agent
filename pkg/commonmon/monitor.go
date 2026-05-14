@@ -169,13 +169,6 @@ static int poll_common_probe_ringbuf(struct ring_buffer *rb, int timeout_ms) {
     return ring_buffer__poll(rb, timeout_ms);
 }
 
-// Read single event from ring buffer (non-blocking peek)
-static int read_ringbuf_event(int ringbuf_fd, void *buf, size_t buf_size) {
-    // Use bpf_map_lookup_elem to peek at ring buffer
-    // This is a simplified version - real implementation needs proper ring buffer handling
-    return -1; // Not implemented yet - requires complex ring buffer logic
-}
-
 // Cleanup ring buffer
 static void close_common_probe_ringbuf(struct ring_buffer *rb) {
     if (rb) {
