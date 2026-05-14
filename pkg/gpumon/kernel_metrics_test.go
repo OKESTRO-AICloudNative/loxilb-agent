@@ -20,13 +20,20 @@ package gpumon
 
 import (
 	"fmt"
-	"sync/atomic"
 	"testing"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/require"
 )
+
+// Phase 7 PLUG-05 Plan B (D-04 / RESEARCH §Landmine 12): TestDeviceMonitoringEnabledHonest
+// MOVED to pkg/drivers/nvidia/kernel_metrics_test.go — it exercises
+// CUDAUprobeMonitor.IsDeviceMonitoringHealthy, and CUDAUprobeMonitor relocated
+// to pkg/drivers/nvidia/ with the CUDA uprobe surface. pkg/gpumon cannot
+// import pkg/drivers/nvidia (circular import). The four exporter-level
+// regression tests below (METRICS-01a/b/c + D-04 TTL-drop) stay here because
+// they exercise the orchestrator's Prometheus update path, not uprobe internals.
 
 // kernelVecs bundles the three kernel_* metric vectors with the post-D-10/D-11
 // label schema for isolated-registry testing. Mirrors the ensureExporter
@@ -127,39 +134,6 @@ func TestExitTimeGauge(t *testing.T) {
 		{PID: 1000, KernelName: "gemm", CallCount: 1, LastExitTimeNs: 42_000_000_000},
 	})
 	require.Equal(t, float64(42_000_000_000), testutil.ToFloat64(kv.exitTime.WithLabelValues("1000", "gemm")))
-}
-
-// TestDeviceMonitoringEnabledHonest (METRICS-01d / D-07) — table-driven: iff
-// initialized AND launchVariants >= 1 AND syncVariants >= 1 → true; else false.
-func TestDeviceMonitoringEnabledHonest(t *testing.T) {
-	cases := []struct {
-		name        string
-		initialized bool
-		launchCount int32
-		syncCount   int32
-		want        bool
-	}{
-		{"uninitialized", false, 5, 5, false},
-		{"initialized but no launches attached", true, 0, 5, false},
-		{"initialized but no syncs attached", true, 5, 0, false},
-		{"initialized + 1 launch + 1 sync = healthy", true, 1, 1, true},
-		{"initialized + many of each = healthy", true, 9, 3, true},
-		{"fully zero", true, 0, 0, false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			m := &CUDAUprobeMonitor{initialized: tc.initialized}
-			m.attached.launchVariants.Store(tc.launchCount)
-			m.attached.syncVariants.Store(tc.syncCount)
-			got := m.IsDeviceMonitoringHealthy()
-			require.Equal(t, tc.want, got)
-		})
-	}
-	// Smoke-test: unused atomic reference just to pin the atomic.Int32 import
-	// to this file in case the test gets trimmed to the last case alone.
-	var pinAtomic atomic.Int32
-	pinAtomic.Store(0)
-	_ = pinAtomic.Load()
 }
 
 // TestTTLDropIncrementsCollectionErrors (D-04) — asserts the

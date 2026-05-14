@@ -292,6 +292,22 @@ func runAgent(opts *options.Options, cmd *cobra.Command) error {
 	monitor.UseDriversRegistry(driversReg)
 	monitor.UseProbesRegistry(probesReg)
 
+	// Phase 7 PLUG-05 Plan B (D-04 / D-13): inject the NVIDIA kernel-uprobe
+	// (CUDA-uprobe) monitor into the orchestrator. Its implementation
+	// relocated to pkg/drivers/nvidia/ in Plan 07-06; pkg/gpumon cannot
+	// import that package (circular import), so the orchestrator consumes
+	// the concrete *nvidia.ebpfMonitorImpl through its local
+	// ebpfKernelMonitor structural interface. nvidia.New(opts) (above)
+	// already built the monitor as part of the NVIDIADriver; reach it via
+	// the driver's EBPFMonitor() accessor when the NVIDIA driver is
+	// registered+enabled. When NVIDIA is disabled the orchestrator runs
+	// with g.ebpfMon == nil — degrade-and-continue, no kernel-uprobe metrics.
+	if drv, ok := driversReg.Get("nvidia"); ok {
+		if nvDrv, ok := drv.(*nvidia.NVIDIADriver); ok {
+			monitor.UseEBPFMonitor(nvDrv.EBPFMonitor())
+		}
+	}
+
 	// Phase 7 PLUG-04 D-07 / Landmine 8: pre-create the agent_plugin_health
 	// gauge label tuples AFTER the registries are populated and BEFORE the
 	// first /metrics scrape. monitor.Start re-applies this idempotently once

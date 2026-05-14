@@ -1,6 +1,6 @@
 //go:build linux
 
-//go:generate go run github.com/cilium/ebpf/cmd/bpf2go -target amd64 cudaTrace ../../gpu-ebpf/programs/cuda_runtime_trace.bpf.c -- -I../../gpu-ebpf/programs -I../../gpu-ebpf/headers -I../../gpu-ebpf/libbpf/src/build/usr/include
+//go:generate go run github.com/cilium/ebpf/cmd/bpf2go -target amd64 cudaTrace ../../../gpu-ebpf/programs/cuda_runtime_trace.bpf.c -- -I../../../gpu-ebpf/programs -I../../../gpu-ebpf/headers -I../../../gpu-ebpf/libbpf/src/build/usr/include
 
 /*
  * Copyright (c) 2024-2025 loxilb-io
@@ -40,7 +40,13 @@
  * 5. Macro expansion: bpf2go approach avoids C macro issues
  */
 
-package gpumon
+// Phase 7 PLUG-05 Plan B (D-04) — relocated from pkg/gpumon/cuda_uprobe.go.
+// package rename gpumon -> nvidia; the bpf2go go:generate directive's
+// relative paths were rewritten ../../gpu-ebpf -> ../../../gpu-ebpf because
+// pkg/drivers/nvidia/ is 3 levels deep vs pkg/gpumon/'s 2 (RESEARCH §10).
+// The orchestrator-shared ProcessMetrics type stays in pkg/gpumon and is
+// referenced via the `gpumon` import alias.
+package nvidia
 
 import (
 	"bufio"
@@ -65,6 +71,7 @@ import (
 	"github.com/cilium/ebpf/ringbuf"
 
 	"github.com/loxilb-io/loxilb-ebpf-agent/options"
+	gpumon "github.com/loxilb-io/loxilb-ebpf-agent/pkg/gpumon"
 )
 
 // min returns the minimum of two integers
@@ -204,7 +211,7 @@ type CUDAUprobeMonitor struct {
 	eventCount uint64 // atomic counter
 
 	// Aggregated metrics
-	processStats map[uint32]*CUDAProcessStats
+	processStats map[uint32]*gpumon.CUDAProcessStats
 	allocations  map[uint64]*MemAllocInfo // ptr -> alloc info
 	mu           sync.RWMutex
 
@@ -360,7 +367,7 @@ func NewCUDAUprobeMonitor(config *CUDAUprobeConfig) (*CUDAUprobeMonitor, error) 
 		cudartPath:     realPath,       // Primary path
 		allCudartPaths: allCudartPaths, // All discovered paths for multi-attach
 		events:         make(chan *CUDATraceEvent, config.EventChanSize),
-		processStats:   make(map[uint32]*CUDAProcessStats),
+		processStats:   make(map[uint32]*gpumon.CUDAProcessStats),
 		allocations:    make(map[uint64]*MemAllocInfo),
 		stopCh:         make(chan struct{}),
 		ringBufSize:    config.RingBufSize,
@@ -758,7 +765,7 @@ func (m *CUDAUprobeMonitor) processEvent(event *CUDATraceEvent) {
 	// Get or create process stats
 	stats, ok := m.processStats[event.Header.PID]
 	if !ok {
-		stats = &CUDAProcessStats{
+		stats = &gpumon.CUDAProcessStats{
 			PID:      event.Header.PID,
 			DeviceID: event.Header.DeviceID,
 		}
@@ -856,13 +863,13 @@ func (m *CUDAUprobeMonitor) processEvent(event *CUDATraceEvent) {
 }
 
 // GetProcessStats returns aggregated process statistics
-func (m *CUDAUprobeMonitor) GetProcessStats() map[uint32]*ProcessMetrics {
+func (m *CUDAUprobeMonitor) GetProcessStats() map[uint32]*gpumon.ProcessMetrics {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	result := make(map[uint32]*ProcessMetrics, len(m.processStats))
+	result := make(map[uint32]*gpumon.ProcessMetrics, len(m.processStats))
 	for pid, stats := range m.processStats {
-		result[pid] = &ProcessMetrics{
+		result[pid] = &gpumon.ProcessMetrics{
 			PID:                pid,
 			GPUMemoryAllocated: stats.ActiveAllocBytes,
 			KernelLaunches:     stats.KernelLaunchCount,
@@ -874,11 +881,11 @@ func (m *CUDAUprobeMonitor) GetProcessStats() map[uint32]*ProcessMetrics {
 }
 
 // GetCUDAProcessStats returns detailed CUDA process statistics
-func (m *CUDAUprobeMonitor) GetCUDAProcessStats() map[uint32]*CUDAProcessStats {
+func (m *CUDAUprobeMonitor) GetCUDAProcessStats() map[uint32]*gpumon.CUDAProcessStats {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	result := make(map[uint32]*CUDAProcessStats, len(m.processStats))
+	result := make(map[uint32]*gpumon.CUDAProcessStats, len(m.processStats))
 	for pid, stats := range m.processStats {
 		statsCopy := *stats
 		result[pid] = &statsCopy

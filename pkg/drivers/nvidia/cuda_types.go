@@ -14,7 +14,18 @@
  * limitations under the License.
  */
 
-package gpumon
+// Phase 7 PLUG-05 Plan B (D-04) — relocated from pkg/gpumon/cuda_types.go.
+// package rename gpumon -> nvidia. Per RESEARCH §Landmine 4, EBPFMonitorConfig
+// + DefaultEBPFConfig (formerly in pkg/gpumon/types.go) were moved into this
+// file alongside the CUDA uprobe code — the orchestrator no longer references
+// them directly post-move.
+package nvidia
+
+import (
+	"time"
+
+	"github.com/loxilb-io/loxilb-ebpf-agent/options"
+)
 
 // This file mirrors the C structures from gpu_trace_events.h for direct
 // ring buffer consumption from kernel uprobes (cuda_runtime_trace.bpf.c).
@@ -272,4 +283,70 @@ type KernelLaunchInfo struct {
 	BlockX, BlockY, BlockZ uint32
 	SharedMem              uint32
 	Stream                 uint64
+}
+
+// EBPFMonitorConfig holds configuration for eBPF monitor.
+//
+// Phase 7 PLUG-05 Plan B (D-04 / RESEARCH §Landmine 4): relocated from
+// pkg/gpumon/types.go into the nvidia driver package alongside the CUDA
+// uprobe code it configures. The orchestrator (pkg/gpumon) no longer
+// references this struct directly post-move — main.go constructs the eBPF
+// monitor via nvidia.NewEBPFMonitor(opts) and injects it.
+type EBPFMonitorConfig struct {
+	CUDALibPath        string        // Path to CUDA runtime library
+	AdditionalCUDALibs []string      // Additional CUDA library paths (PyTorch, TensorFlow, etc.)
+	SamplingRate       uint32        // Sampling rate (1=100%, 100=1%)
+	RingBufEnabled     bool          // Enable ring buffer events
+	PollInterval       time.Duration // Interval for polling eBPF maps
+	CleanupInterval    time.Duration // Fallback cleanup interval
+	AgingThresholdSec  uint32        // Fallback aging threshold
+	DebugLevel         int           // Debug logging level
+
+	// Production probe strategy configuration
+	ProbeStrategy      string // auto, kprobe-only, uprobe-only
+	EnableKprobes      bool   // Enable kernel probes
+	EnableUprobes      bool   // Enable userspace probes
+	FallbackEnabled    bool   // Enable automatic fallback
+	HealthCheckEnabled bool   // Enable probe health monitoring
+	TraceLevel         int    // eBPF trace level
+
+	// CUDA Uprobe Monitoring (kernel uprobes with ring buffer)
+	EnableCUDAUprobe         bool     // Enable CUDA Runtime API monitoring via kernel uprobes
+	CUDAUprobeBPFPath        string   // Path to cuda_runtime_trace.bpf.o
+	CUDAUprobeLibSearchPaths []string // Phase 5 CONF-01: Tier-2 search list propagated to CUDAUprobeConfig.LibSearchPaths
+	CUDAUprobeMode           string   // "auto" or "kernel-only" - default "auto"
+
+	// Phase 2.1 METRICS-01 tunables (env-var override only per D-15; full
+	// config lifecycle owned by Phase 5 CONF).
+	KernelNameTopK int           // D-12: max distinct (pid, kernel_name) emitted per PID; env LOXILB_AGENT_KERNEL_TOPK. Default 128.
+	PendingTTL     time.Duration // D-04: pending_launches drain TTL; env LOXILB_AGENT_KERNEL_PENDING_TTL. Default 30s.
+}
+
+// DefaultEBPFConfig returns default eBPF configuration. Path defaults are
+// sourced from options.DefaultOptions().Paths so the CONF-01 PathsConfig is the
+// single source of truth (Phase 5 D-04 + D-19 backward-compat).
+func DefaultEBPFConfig() *EBPFMonitorConfig {
+	defaults := options.DefaultOptions()
+	return &EBPFMonitorConfig{
+		SamplingRate:      1,
+		RingBufEnabled:    true,
+		PollInterval:      100 * time.Millisecond,
+		CleanupInterval:   30 * time.Second,
+		AgingThresholdSec: 300,
+		DebugLevel:        0,
+		ProbeStrategy:     "auto",
+		EnableKprobes:     true,
+		EnableUprobes:     true,
+		FallbackEnabled:   true,
+		HealthCheckEnabled: true,
+		TraceLevel:        0,
+		// CUDA Uprobe defaults - auto mode tries kernel uprobes first
+		EnableCUDAUprobe:         true,
+		CUDAUprobeBPFPath:        defaults.Paths.CUDAUprobeBPFPath,
+		CUDAUprobeLibSearchPaths: defaults.Paths.CUDALibSearchPaths,
+		CUDAUprobeMode:           "auto", // auto, kernel-only
+		// Phase 2.1 defaults
+		KernelNameTopK: 128,
+		PendingTTL:     30 * time.Second,
+	}
 }

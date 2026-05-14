@@ -16,7 +16,10 @@
  * limitations under the License.
  */
 
-package gpumon
+// Phase 7 PLUG-05 Plan B (D-04 / RESEARCH §Landmine 12) — relocated from
+// pkg/gpumon/kernel_symbolizer_test.go alongside its implementation file
+// kernel_symbolizer.go. package rename gpumon -> nvidia.
+package nvidia
 
 import (
 	"container/list"

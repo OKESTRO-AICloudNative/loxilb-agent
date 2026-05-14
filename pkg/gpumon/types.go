@@ -19,8 +19,6 @@ package gpumon
 import (
 	"context"
 	"time"
-
-	"github.com/loxilb-io/loxilb-ebpf-agent/options"
 )
 
 // GPUMetrics represents device-level GPU metrics
@@ -131,65 +129,12 @@ type GPUEvent struct {
 	ProcessName   string
 }
 
-// EBPFMonitorConfig holds configuration for eBPF monitor
-type EBPFMonitorConfig struct {
-	CUDALibPath        string        // Path to CUDA runtime library
-	AdditionalCUDALibs []string      // Additional CUDA library paths (PyTorch, TensorFlow, etc.)
-	SamplingRate       uint32        // Sampling rate (1=100%, 100=1%)
-	RingBufEnabled     bool          // Enable ring buffer events
-	PollInterval       time.Duration // Interval for polling eBPF maps
-	CleanupInterval    time.Duration // Fallback cleanup interval
-	AgingThresholdSec  uint32        // Fallback aging threshold
-	DebugLevel         int           // Debug logging level
-
-	// Production probe strategy configuration
-	ProbeStrategy      string // auto, kprobe-only, uprobe-only
-	EnableKprobes      bool   // Enable kernel probes
-	EnableUprobes      bool   // Enable userspace probes
-	FallbackEnabled    bool   // Enable automatic fallback
-	HealthCheckEnabled bool   // Enable probe health monitoring
-	TraceLevel         int    // eBPF trace level
-
-	// CUDA Uprobe Monitoring (kernel uprobes with ring buffer)
-	EnableCUDAUprobe         bool     // Enable CUDA Runtime API monitoring via kernel uprobes
-	CUDAUprobeBPFPath        string   // Path to cuda_runtime_trace.bpf.o
-	CUDAUprobeLibSearchPaths []string // Phase 5 CONF-01: Tier-2 search list propagated to CUDAUprobeConfig.LibSearchPaths
-	CUDAUprobeMode           string   // "auto" or "kernel-only" - default "auto"
-
-	// Phase 2.1 METRICS-01 tunables (env-var override only per D-15; full
-	// config lifecycle owned by Phase 5 CONF).
-	KernelNameTopK int           // D-12: max distinct (pid, kernel_name) emitted per PID; env LOXILB_AGENT_KERNEL_TOPK. Default 128.
-	PendingTTL     time.Duration // D-04: pending_launches drain TTL; env LOXILB_AGENT_KERNEL_PENDING_TTL. Default 30s.
-}
-
-// DefaultEBPFConfig returns default eBPF configuration. Path defaults are
-// sourced from options.DefaultOptions().Paths so the CONF-01 PathsConfig is the
-// single source of truth (Phase 5 D-04 + D-19 backward-compat).
-func DefaultEBPFConfig() *EBPFMonitorConfig {
-	defaults := options.DefaultOptions()
-	return &EBPFMonitorConfig{
-		SamplingRate:          1,
-		RingBufEnabled:        true,
-		PollInterval:          100 * time.Millisecond,
-		CleanupInterval:       30 * time.Second,
-		AgingThresholdSec:     300,
-		DebugLevel:            0,
-		ProbeStrategy:         "auto",
-		EnableKprobes:         true,
-		EnableUprobes:         true,
-		FallbackEnabled:       true,
-		HealthCheckEnabled:    true,
-		TraceLevel:            0,
-		// CUDA Uprobe defaults - auto mode tries kernel uprobes first
-		EnableCUDAUprobe:         true,
-		CUDAUprobeBPFPath:        defaults.Paths.CUDAUprobeBPFPath,
-		CUDAUprobeLibSearchPaths: defaults.Paths.CUDALibSearchPaths,
-		CUDAUprobeMode:           "auto", // auto, kernel-only
-		// Phase 2.1 defaults
-		KernelNameTopK: 128,
-		PendingTTL:     30 * time.Second,
-	}
-}
+// EBPFMonitorConfig + DefaultEBPFConfig MOVED in Phase 7 PLUG-05 Plan B
+// (D-04 / RESEARCH §Landmine 4). They are NVIDIA-specific CUDA-uprobe
+// configuration and now live in pkg/drivers/nvidia/cuda_types.go alongside
+// the uprobe code they configure. The orchestrator no longer references this
+// config directly — main.go builds the eBPF monitor via
+// nvidia.NewEBPFMonitor(opts) and injects it through GPUMonitor.UseEBPFMonitor.
 
 type HealthScore struct {
 	Overall        float64   `json:"overall"`        // 0.0-1.0, 1.0 = healthy
@@ -202,15 +147,17 @@ type HealthScore struct {
 	LastUpdate     time.Time `json:"last_update"`
 }
 
-// EBPFMonitor interface for eBPF data plane monitoring
-type EBPFMonitor interface {
-	Start(ctx context.Context) error
-	Stop() error
-	GetProcessStats() map[uint32]*ProcessMetrics
-	IsDeviceMonitoringEnabled() bool                  // True when GPU device-internal monitoring is wired (always false until Phase 2.1 METRICS-01)
-	GetKernelMetrics() ([]GPUKernelMetric, error)     // GPU kernel metrics; returns nil/nil until Phase 2.1 wires a data source (Phase 1 DEAD-01 removed the previous source)
-	GetCUDAUprobeStats() map[uint32]*CUDAProcessStats // Get detailed CUDA runtime statistics from uprobe monitor
-}
+// EBPFMonitor interface DELETED in Phase 7 PLUG-05 Plan B (D-13).
+// pkg/probes.ProbeProvider subsumes the kernel-probe contract;
+// pkg/drivers/nvidia (cuda_uprobe + gpuebpf) is the NVIDIA-internal
+// kernel-metric collection path. The orchestrator consumes it via a local
+// structural interface (ebpfKernelMonitor in monitor.go) — pkg/gpumon does
+// NOT import pkg/drivers/nvidia (that would be a circular import; nvidia
+// already imports gpumon for the shared GPUMetrics / ProcessMetrics /
+// GPUKernelMetric / CUDAProcessStats currency types). main.go constructs the
+// concrete *ebpfMonitorImpl via nvidia.NewEBPFMonitor(opts) and injects it
+// through GPUMonitor.UseEBPFMonitor. The mockEBPFMonitor test double was
+// deleted alongside the interface.
 
 // NVMLMonitor interface DELETED in Phase 7 PLUG-05 Plan A (D-13).
 // pkg/drivers.DeviceDriver subsumes the contract; pkg/drivers/nvidia.NVIDIADriver
@@ -233,31 +180,10 @@ type GRPCServer interface {
 
 // Mock implementations for development/testing (real implementations in separate files)
 
-type mockEBPFMonitor struct{}
-
-func (m *mockEBPFMonitor) Start(ctx context.Context) error {
-	return nil
-}
-
-func (m *mockEBPFMonitor) Stop() error {
-	return nil
-}
-
-func (m *mockEBPFMonitor) GetProcessStats() map[uint32]*ProcessMetrics {
-	return make(map[uint32]*ProcessMetrics)
-}
-
-func (m *mockEBPFMonitor) IsDeviceMonitoringEnabled() bool {
-	return false // Mock always returns false
-}
-
-func (m *mockEBPFMonitor) GetKernelMetrics() ([]GPUKernelMetric, error) {
-	return nil, nil // Mock returns empty metrics
-}
-
-func (m *mockEBPFMonitor) GetCUDAUprobeStats() map[uint32]*CUDAProcessStats {
-	return make(map[uint32]*CUDAProcessStats) // Mock returns empty stats
-}
+// mockEBPFMonitor DELETED in Phase 7 PLUG-05 Plan B (D-13) alongside the
+// EBPFMonitor interface. The eBPF monitor implementation moved to
+// pkg/drivers/nvidia/; tests that need a fake kernel monitor implement the
+// orchestrator's local ebpfKernelMonitor interface (see monitor.go).
 
 // mockNVMLMonitor DELETED in Phase 7 PLUG-05 Plan A (D-13) alongside the
 // NVMLMonitor interface. The orchestrator no longer constructs an NVML
