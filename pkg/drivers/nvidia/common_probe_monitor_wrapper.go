@@ -16,11 +16,16 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  *
- * This wrapper bridges the commonmon package with the gpumon package interface
+ * This wrapper bridges the commonmon package with the NVIDIA driver package
  * for seamless integration of framework-agnostic kernel-level monitoring.
+ *
+ * Phase 7 PLUG-05 Plan C (D-04): relocated from pkg/gpumon/ to
+ * pkg/drivers/nvidia/. The wrapper is NVIDIA-internal; the orchestrator
+ * reaches its lifecycle via NVIDIADriver methods (StartCommonProbeMonitor,
+ * etc.). pkg/commonmon is UNTOUCHED.
  */
 
-package gpumon
+package nvidia
 
 import (
 	"context"
