@@ -214,7 +214,9 @@ Pre-existing cross-compile noise (`GOOS=linux go build` from a darwin host fails
 - `pkg/gpumon/nvml_linux.go` — ABSENT (relocated, as expected)
 - `pkg/gpumon/nvml_stub.go` — ABSENT (relocated, as expected)
 - Linux remote-gate build + race tests — PASS (BUILD_OK, RACE_EXIT=0)
-- Commit hash recorded post-commit below
+- Atomic commit `8c591bb` — FOUND (`feat(07-05): plug-05 plan A — NVIDIA NVML relocated to pkg/drivers/nvidia/`)
+- `git diff --name-status HEAD~1 HEAD -M | grep -cE '^R.*nvml_(linux|stub).go'` → 2 (rename detection captured both file moves)
+- `git log --follow pkg/drivers/nvidia/nvml_linux.go` shows pre-move history — `git mv` preserved history
 
 ---
 *Phase: 07-plugin-architecture*
