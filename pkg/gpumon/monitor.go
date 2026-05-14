@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -556,42 +557,62 @@ func driverStatsToGPUMetrics(idx int, ds *drivers.DeviceStats, info *drivers.Dev
 	return m
 }
 
-// collectNVIDIADeviceStats reaches the NVIDIA driver through the drivers
-// registry (Phase 7 D-13) and reconstructs the orchestrator's per-device
-// GPUMetrics map. Returns an empty (non-nil) map when the registry or the
-// nvidia driver is absent — degrade-and-continue per D-06, the exporter sees
-// empty maps instead of a panic.
-func (g *GPUMonitor) collectNVIDIADeviceStats() map[int]*GPUMetrics {
+// collectDeviceStats reaches every registered DeviceDriver through the
+// drivers registry (Phase 7 D-13: "collectAndProcess iterates
+// drivers.GetAll()") and reconstructs the orchestrator's per-device
+// GPUMetrics map. Closes the SC-3/PLUG-06 PARTIAL gap
+// (07-VERIFICATION.md truth #3): a new hardware driver registered via
+// Register() now has its GetDeviceStats() called with zero changes to
+// this file. Returns an empty (non-nil) map when no driver is
+// registered — degrade-and-continue per D-06.
+//
+// Device-index space: each driver's device indices 0..count-1 are
+// namespaced by insertion order so a multi-driver node does not
+// collide on index 0. Single-driver nodes (the v1 NVIDIA-only case)
+// are byte-identical to the pre-generalization output — the TEST-00
+// golden gRPC contract is preserved. The multi-driver globalIdx
+// namespacing is covered by collect_multidriver_test.go.
+func (g *GPUMonitor) collectDeviceStats() map[int]*GPUMetrics {
 	out := make(map[int]*GPUMetrics)
 	if g.driversReg == nil {
 		return out
 	}
-	drv, ok := g.driversReg.Get("nvidia")
-	if !ok {
-		return out
+	// Stable iteration order so device-index assignment is
+	// deterministic across collection cycles.
+	all := g.driversReg.GetAll()
+	names := make([]string, 0, len(all))
+	for name := range all {
+		names = append(names, name)
 	}
-	count, err := drv.GetDeviceCount()
-	if err != nil {
-		slog.Warn("[TRACE] nvidia GetDeviceCount failed", "error", err.Error())
-		return out
-	}
-	thermals, _ := drv.(drivers.DeviceThermals)
-	eccDrv, _ := drv.(drivers.DeviceECC)
-	for i := 0; i < count; i++ {
-		ds, err := drv.GetDeviceStats(i)
+	sort.Strings(names)
+
+	globalIdx := 0
+	for _, name := range names {
+		drv := all[name]
+		count, err := drv.GetDeviceCount()
 		if err != nil {
+			slog.Warn("[TRACE] driver GetDeviceCount failed", "driver", name, "error", err.Error())
 			continue
 		}
-		info, _ := drv.GetDeviceInfo(i)
-		var ts *drivers.ThrottlingState
-		if thermals != nil {
-			ts, _ = thermals.GetThrottlingState(i)
+		thermals, _ := drv.(drivers.DeviceThermals)
+		eccDrv, _ := drv.(drivers.DeviceECC)
+		for i := 0; i < count; i++ {
+			ds, err := drv.GetDeviceStats(i)
+			if err != nil {
+				continue
+			}
+			info, _ := drv.GetDeviceInfo(i)
+			var ts *drivers.ThrottlingState
+			if thermals != nil {
+				ts, _ = thermals.GetThrottlingState(i)
+			}
+			var ecc *drivers.ECCStats
+			if eccDrv != nil {
+				ecc, _ = eccDrv.GetECCErrors(i)
+			}
+			out[globalIdx] = driverStatsToGPUMetrics(globalIdx, ds, info, ts, ecc)
+			globalIdx++
 		}
-		var ecc *drivers.ECCStats
-		if eccDrv != nil {
-			ecc, _ = eccDrv.GetECCErrors(i)
-		}
-		out[i] = driverStatsToGPUMetrics(i, ds, info, ts, ecc)
 	}
 	return out
 }
@@ -644,10 +665,11 @@ func (g *GPUMonitor) collectAndProcess() {
 
 	slog.Debug("[TRACE] collectAndProcess: Starting collection cycle")
 
-	// Collect GPU device metrics from the NVIDIA driver via the registry
-	// (Phase 7 D-13: registry-mediated — no concrete NVML pointer here).
-	gpuMetrics := g.collectNVIDIADeviceStats()
-	slog.Debug("[TRACE] nvidia driver GetDeviceStats returned", "gpu_count", len(gpuMetrics))
+	// Collect GPU device metrics from every registered driver via the
+	// registry (Phase 7 D-13: registry-mediated — collectAndProcess
+	// iterates drivers.GetAll(), no concrete NVML pointer here).
+	gpuMetrics := g.collectDeviceStats()
+	slog.Debug("[TRACE] driver GetDeviceStats returned", "gpu_count", len(gpuMetrics))
 	for id, m := range gpuMetrics {
 		slog.Debug("[TRACE] GPU device metrics",
 			"device_id", id,
