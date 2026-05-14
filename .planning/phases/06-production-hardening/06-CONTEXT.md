@@ -355,7 +355,35 @@ None — `cross_reference_todos` returned `todo_count: 0` for Phase 6.
 
 </deferred>
 
+<phase_7_amendments>
+### Phase 7 Amendments (recorded 2026-05-15 by Plan 07-12)
+
+The following Phase 6 decisions were AMENDED by Phase 7 (not regressed). Phase 6 decision text above remains UNCHANGED; this section records the additive amendments for cross-phase traceability.
+
+**D-11 (component allow-list) AMENDED by Phase 7 D-06:**
+
+- Phase 6 D-11 fixed the typed enum at 8 values: `nvml | ebpf | grpc | mcp | prometheus | kubernetes | config | cardinality`.
+- Phase 7 D-06 adds a 9th value: `plugin`. The amendment lands in `pkg/gpumon/self_metrics.go` (Plan 07-04 implementation; `ComponentPlugin componentName = "plugin"` added to the const block + `allComponents` slice).
+- The unexported `componentName` type INVARIANT is preserved — `RecordPluginError(err error)` is the new exported wrapper for cross-package use from `pkg/drivers/` and `pkg/probes/`. It preserves the one-way dependency (gpumon owns the registry-of-truth for typed errors) and keeps bare-string `recordError` call sites a compile error. D-11 typed-enum invariant intact.
+
+**D-01 (/readyz predicate) UNCHANGED by Phase 7:**
+
+- Phase 7 D-07 explicitly carves out: failed plugins do NOT flip the agent to NotReady. The `/readyz` predicate stays exactly as Phase 6 D-01 defined it (≥1 collection cycle complete = 200). Verified by `TestReadyzUnchangedOnPluginFailure` (Plan 07-04).
+
+**D-12/D-13 (cardinality LRU) UNCHANGED by Phase 7:**
+
+- Phase 7's `agent_plugin_health` gauge has bounded cardinality (|plugins| × {driver,probe} × 3 states) — it does NOT route through the PROD-04 LRU shim, per the D-13 carve-out for already-bounded label sets. The Phase 6 LRU semantics are untouched.
+
+References:
+- Plan 07-04 implementation: `pkg/gpumon/self_metrics.go` ComponentPlugin addition + RecordPluginError export.
+- Plan 07-04 tests: `pkg/gpumon/self_metrics_test.go` (component-allow-list + 9-component cardinality assertions); `pkg/gpumon/plugin_health_test.go` TestReadyzUnchangedOnPluginFailure.
+- Phase 7 RESEARCH §8 — exact amendment edits + RecordPluginError wrapper rationale.
+- Phase 7 CONTEXT D-06 — the amendment trigger.
+
+</phase_7_amendments>
+
 ---
 
 *Phase: 06-production-hardening*
 *Context gathered: 2026-05-10*
+*Phase 7 Amendments appended: 2026-05-15 (Plan 07-12) — additive only; Phase 6 decision text unchanged.*
