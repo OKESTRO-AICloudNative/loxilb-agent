@@ -707,6 +707,30 @@ func (e *prometheusExporterImpl) SetPluginState(name, kind, newState string) {
 	}
 }
 
+// RegisterProbeCollectors registers a probe's Prometheus collectors with
+// the default registry. Called by the orchestrator (GPUMonitor.Start)
+// for every registered ProbeProvider after probesReg.LoadAndAttachAll,
+// so the scheduler/memory/thermal probe metrics appear at /metrics.
+//
+// Closes the SC-5 gap (07-VERIFICATION.md gaps[0]): ProbeProvider
+// .Collectors() returns the counters but nothing previously registered
+// them. An AlreadyRegisteredError is downgraded to a debug log so a
+// Start retry (or a duplicate registration) is harmless rather than
+// fatal.
+func (e *prometheusExporterImpl) RegisterProbeCollectors(probeName string, collectors []prometheus.Collector) {
+	for _, c := range collectors {
+		if err := prometheus.Register(c); err != nil {
+			var are prometheus.AlreadyRegisteredError
+			if errors.As(err, &are) {
+				slog.Debug("probe collector already registered", "probe", probeName)
+				continue
+			}
+			slog.Warn("failed to register probe collector", "probe", probeName, "error", err.Error())
+			continue
+		}
+	}
+}
+
 // Start begins the Prometheus HTTP server
 func (e *prometheusExporterImpl) Start(ctx context.Context) error {
 	e.mu.Lock()
@@ -759,6 +783,15 @@ func (e *prometheusExporterImpl) Start(ctx context.Context) error {
 			<-ctx.Done()
 			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
+			// WR-07 (07-REVIEW.md): clear the running flag on the errgroup
+			// shutdown path so e.running reflects reality — otherwise a
+			// Start() retry between ctx-cancel and an explicit Stop()
+			// falsely errors "already running".
+			defer func() {
+				e.mu.Lock()
+				e.running = false
+				e.mu.Unlock()
+			}()
 			if err := e.server.Shutdown(shutdownCtx); err != nil {
 				return fmt.Errorf("prometheus shutdown: %w", err)
 			}

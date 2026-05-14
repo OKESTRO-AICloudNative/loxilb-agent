@@ -363,6 +363,18 @@ func (g *GPUMonitor) Start(ctx context.Context) error {
 			} else {
 				g.probesReg.LoadAndAttachAll(ctx, MakePluginErrorRecorder(), nil)
 			}
+			// Phase 7 MON-01/02/03 SC-5 gap closure (07-VERIFICATION.md gaps[0]):
+			// register each probe's bounded-cardinality Prometheus collectors so
+			// loxilb_agent_{scheduler,memory,thermal}_* metrics appear at
+			// /metrics. Runs AFTER LoadAndAttachAll (the collectors exist
+			// regardless of attach success) and BEFORE StartAll. No-op when the
+			// exporter is a mock (healthSink == nil) — registration is a real-
+			// exporter concern only.
+			if healthSink != nil {
+				for name, p := range g.probesReg.GetAll() {
+					healthSink.RegisterProbeCollectors(name, p.Collectors())
+				}
+			}
 			// Phase 7 MON-01 D-10 + Phase 3 DEP-03 D-06: spawn each
 			// probe's ringbuf reader goroutine on the parent errgroup,
 			// AFTER LoadAndAttachAll so p.ringBuf is open before
