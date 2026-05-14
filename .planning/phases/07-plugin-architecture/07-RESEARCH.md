@@ -972,16 +972,21 @@ func CalculateHealthScoreFromDriver(d drivers.DeviceDriver, deviceID int, proces
 | A10 | The `pkg/aimon/common/cross_layer_correlator.go` is unaffected by Plan C (vLLM monitor wrapper move) | §"Landmine 7" | If the correlator imports `pkg/gpumon/vllm_marker_monitor_wrapper.go` directly, Plan C must rewrite the import; researcher did not read this file |
 | A11 | `gpu-ebpf/programs/Makefile` glob behavior continues to work for the existing 5 .bpf.c files; new MON-01/02/03 probe .bpf.c files live OUTSIDE this directory by D-03 design | §"Implementation Approach #11" | If planner decides instead to put the new .bpf.c files INSIDE `gpu-ebpf/programs/` (alternative layout), the wildcard auto-builds them but D-03 self-containment is broken — verified D-03 is locked, so this assumption is HIGH-confidence |
 
-## Open Questions
+## Open Questions (RESOLVED)
+
+> These were planner-time open questions for Plans 07-02 / 07-06. The original 12 Phase 7 plans shipped, so all three are now resolved by the executed plans — recorded here so a future verification pass does not treat them as still-open.
 
 1. **`EBPFMonitorConfig` migration target.** Researcher recommendation: move to `pkg/drivers/nvidia/cuda_types.go`. Planner verifies during Plan 07-06 that no orchestrator code outside `pkg/gpumon/` references this type (grep `EBPFMonitorConfig` across `pkg/`).
    - What we know: 1 reference in `pkg/gpumon/types.go:135` (definition), 1 reference at `pkg/gpumon/cuda_uprobe.go:249` (usage).
    - What's unclear: any indirect references via test fixtures or external pkg/mcp tools.
    - Recommendation: move with CUDA uprobe; if grep finds external uses, the planner reverses (stays in types.go).
+   - **RESOLVED (Plan 07-06):** `EBPFMonitorConfig` migrated to `pkg/drivers/nvidia/` with the CUDA-uprobe relocation; no orchestrator code outside the NVIDIA driver package references it, so the recommended move stood — no reversal needed.
 
 2. **`Recommendation` enum: should the cutoff `Thresholds.HealthScoreMin` (Phase 5 D-05 default 0.4) stay in `pkg/gpumon/`?** Yes — D-15 says health_score.go stays, weights stay, NVIDIA-anchored. The cutoff (an *options* value) is independent of the *weights* (a code constant). Phase 5 already externalized the cutoff via `options.Cfg().Thresholds.HealthScoreMin` [VERIFIED at `pkg/gpumon/health_score.go:250–253`]. No change in Phase 7.
+   - **RESOLVED (Plan 07-05):** confirmed — `health_score.go` stayed in `pkg/gpumon/` and the `HealthScoreMin` cutoff continues to read from `options.Cfg().Thresholds`; Phase 7 made no change to the cutoff per D-15.
 
 3. **Exact go-nvml-aware DeviceDriver field set.** The DeviceInfo/DeviceStats structs in this research are sketched. Planner finalizes during Plan 07-02 by reading every site in the orchestrator (`pkg/gpumon/{prometheus,grpc,health_score}.go`) that touches `GPUMetrics` and creating the smallest possible `DeviceInfo` + `DeviceStats` subset.
+   - **RESOLVED (Plan 07-02):** the canonical `DeviceInfo` / `DeviceStats` field set was finalized in `pkg/drivers/driver.go` from the orchestrator's `GPUMetrics` touch-sites; the smallest-subset structs shipped and the TEST-00 golden gRPC contract held.
 
 ## Environment Availability
 

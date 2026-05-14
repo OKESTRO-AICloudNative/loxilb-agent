@@ -192,25 +192,38 @@ Plans:
   5. (Tier B, conditional) Scheduler, memory-pressure, and thermal-pressure probes land in `pkg/probes/{scheduler,memory,thermal}/` each implementing `ProbeProvider`, registering via `Register()`, and exposing their events as Prometheus metrics with bounded cardinality (honors PROD-04)
 **Plans**: 19 plans (12 original + 7 gap-closure from 07-VERIFICATION.md / 07-REVIEW.md)
 Plans:
+**Wave 1**
 - [x] 07-01-PLAN.md — DeviceDriver interface + 3 sub-interfaces + 5 shared types (PLUG-01)
 - [x] 07-02-PLAN.md — ProbeProvider + Sink + Event push-model interface (PLUG-02)
-- [x] 07-03-PLAN.md — Drivers + Probes registries + main.go Register sites + options schema (PLUG-03)
-- [x] 07-04-PLAN.md — Plugin health gauge + lifecycle + Phase 6 D-11 amendment + degrade-and-continue (PLUG-04)
-- [x] 07-05-PLAN.md — PLUG-05 Plan A: NVIDIA NVML relocated to pkg/drivers/nvidia/
-- [x] 07-06-PLAN.md — PLUG-05 Plan B: CUDA uprobe + eBPF Go bindings relocated (HIGHEST-RISK)
-- [x] 07-07-PLAN.md — PLUG-05 Plan C: vLLM monitor wrappers + health_score D-15 renormalization
-- [x] 07-08-PLAN.md — PLUG-06 pkg/drivers/{amd,intel} placeholder docs
-- [x] 07-09-PLAN.md — MON-01 scheduler ProbeProvider package + commonmon stub deletion
-- [x] 07-10-PLAN.md — MON-02 memory-pressure ProbeProvider package
-- [x] 07-11-PLAN.md — MON-03 thermal-pressure ProbeProvider package + final commonmon cleanup
-- [x] 07-12-PLAN.md — Phase-close docs alignment + Phase 6 D-11 amendment record
 - [ ] 07-13-PLAN.md — GAP: probe-package CR-02 ctx-watcher leak fix + WR-04 dead atomic fields + WR-05 unused-ctx doc (wave 1)
 - [ ] 07-14-PLAN.md — GAP: CUDA-uprobe WR-01 backoff + WR-03 payload-decode + WR-06 min shadow + IN-02 dead suffix + IN-04 emoji (wave 1)
 - [ ] 07-15-PLAN.md — GAP: NVIDIA CR-01 STUB-01 Stop() signature + IN-06 Close dedup + WR-08 aux-monitor failure surfacing + IN-03 (wave 1)
 - [ ] 07-16-PLAN.md — GAP: probe Collectors() Prometheus registration (SC-5 BLOCKER) + WR-07 exporter Stop idempotency (wave 1)
-- [ ] 07-17-PLAN.md — GAP: generic driver-agnostic monitor collection loop (SC-3/PLUG-06 PARTIAL) (wave 2, depends 07-16)
 - [ ] 07-18-PLAN.md — GAP: WR-02 network-probe override rationale doc + IN-01 stale doc-ref de-rot in options.go (wave 1)
 - [ ] 07-19-PLAN.md — GAP: IN-04 commonmon emoji strip + IN-05 dead read_ringbuf_event C helper removal (wave 1)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [x] 07-03-PLAN.md — Drivers + Probes registries + main.go Register sites + options schema (PLUG-03)
+- [x] 07-04-PLAN.md — Plugin health gauge + lifecycle + Phase 6 D-11 amendment + degrade-and-continue (PLUG-04)
+- [ ] 07-17-PLAN.md — GAP: generic driver-agnostic monitor collection loop (SC-3/PLUG-06 PARTIAL) (wave 2, depends 07-16)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [x] 07-05-PLAN.md — PLUG-05 Plan A: NVIDIA NVML relocated to pkg/drivers/nvidia/
+- [x] 07-06-PLAN.md — PLUG-05 Plan B: CUDA uprobe + eBPF Go bindings relocated (HIGHEST-RISK)
+- [x] 07-07-PLAN.md — PLUG-05 Plan C: vLLM monitor wrappers + health_score D-15 renormalization
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [x] 07-08-PLAN.md — PLUG-06 pkg/drivers/{amd,intel} placeholder docs
+- [x] 07-09-PLAN.md — MON-01 scheduler ProbeProvider package + commonmon stub deletion
+- [x] 07-10-PLAN.md — MON-02 memory-pressure ProbeProvider package
+- [x] 07-11-PLAN.md — MON-03 thermal-pressure ProbeProvider package + final commonmon cleanup
+
+**Wave 5** *(blocked on Wave 4 completion)*
+- [x] 07-12-PLAN.md — Phase-close docs alignment + Phase 6 D-11 amendment record
+
+**Cross-cutting constraints:**
+- bpf2go go:generate directive uses ../../../gpu-ebpf/ 3-level relative paths
+- Phase 1 TEST-00 golden fixtures unchanged
 
 ### Phase 8: Kubernetes Integration
 **Goal**: The agent enriches metrics with K8s pod context, provides reference marker injection specs, and a fleet controller aggregates data across nodes
