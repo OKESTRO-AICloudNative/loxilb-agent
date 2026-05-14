@@ -20,7 +20,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 4: Build System & Stub Consistency** - Simplify Makefile/Dockerfile and normalize platform stub patterns
 - [x] **Phase 5: Dynamic Configuration** - Move all hardcoded paths and constants to validated configuration (feature work complete 2026-04-28; phase-close docs alignment per D-25 pending)
 - [x] **Phase 6: Production Hardening** - Add health endpoints, graceful shutdown, self-metrics, and error handling
-- [ ] **Phase 7: Plugin Architecture** - Define driver/probe interfaces and refactor NVIDIA as first plugin
+- [x] **Phase 7: Plugin Architecture** - Define driver/probe interfaces and refactor NVIDIA as first plugin
 - [ ] **Phase 8: Kubernetes Integration** - Auto-detect vLLM pods, marker injection, pod labels, fleet controller
 - [ ] **Phase 9: Test Suite** - Fresh unit and integration tests aligned with cleaned architecture
 - [ ] **Phase 10: Packaging & Distribution** - Static binary, Docker images, Helm charts, install script
@@ -190,7 +190,20 @@ Plans:
   3. A new hardware driver can be added by creating a single new package and calling `Register()` -- zero changes to existing files
   4. (Tier B, conditional) Existing NVIDIA NVML + eBPF code is packaged as a plugin implementing both interfaces -- no NVIDIA-specific code in core
   5. (Tier B, conditional) Scheduler, memory-pressure, and thermal-pressure probes land in `pkg/probes/{scheduler,memory,thermal}/` each implementing `ProbeProvider`, registering via `Register()`, and exposing their events as Prometheus metrics with bounded cardinality (honors PROD-04)
-**Plans**: TBD
+**Plans**: 12 plans
+Plans:
+- [x] 07-01-PLAN.md — DeviceDriver interface + 3 sub-interfaces + 5 shared types (PLUG-01)
+- [x] 07-02-PLAN.md — ProbeProvider + Sink + Event push-model interface (PLUG-02)
+- [x] 07-03-PLAN.md — Drivers + Probes registries + main.go Register sites + options schema (PLUG-03)
+- [x] 07-04-PLAN.md — Plugin health gauge + lifecycle + Phase 6 D-11 amendment + degrade-and-continue (PLUG-04)
+- [x] 07-05-PLAN.md — PLUG-05 Plan A: NVIDIA NVML relocated to pkg/drivers/nvidia/
+- [x] 07-06-PLAN.md — PLUG-05 Plan B: CUDA uprobe + eBPF Go bindings relocated (HIGHEST-RISK)
+- [x] 07-07-PLAN.md — PLUG-05 Plan C: vLLM monitor wrappers + health_score D-15 renormalization
+- [x] 07-08-PLAN.md — PLUG-06 pkg/drivers/{amd,intel} placeholder docs
+- [x] 07-09-PLAN.md — MON-01 scheduler ProbeProvider package + commonmon stub deletion
+- [x] 07-10-PLAN.md — MON-02 memory-pressure ProbeProvider package
+- [x] 07-11-PLAN.md — MON-03 thermal-pressure ProbeProvider package + final commonmon cleanup
+- [x] 07-12-PLAN.md — Phase-close docs alignment + Phase 6 D-11 amendment record
 
 ### Phase 8: Kubernetes Integration
 **Goal**: The agent enriches metrics with K8s pod context, provides reference marker injection specs, and a fleet controller aggregates data across nodes
@@ -259,7 +272,7 @@ Phases execute in numeric order: 1 -> 2 -> 2.0.5 -> 2.1 -> 3 -> 4 -> 5 -> 6 -> 7
 | 4. Build System & Stub Consistency | 7/7 | Complete | 2026-04-27 |
 | 5. Dynamic Configuration | 7/7 | Complete    | 2026-04-28 |
 | 6. Production Hardening | 9/9 | Complete | 2026-05-11 |
-| 7. Plugin Architecture | 0/TBD | Not started | - |
+| 7. Plugin Architecture | 12/12 | Complete | 2026-05-15 |
 | 8. Kubernetes Integration | 0/TBD | Not started | - |
 | 9. Test Suite | 0/TBD | Not started | - |
 | 10. Packaging & Distribution | 0/TBD | Not started | - |
