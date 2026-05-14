@@ -93,6 +93,41 @@ type Options struct {
 	// Defaults preserve plaintext mode (Phase 5 D-19 / D-23 backward compat).
 	// See TLSConfig docs.
 	TLS TLSConfig `yaml:"tls"`
+
+	// Phase 7 PLUG-03 D-05/D-08: per-plugin enable flags.
+	// Drivers default Enabled=true (NVIDIA always-on today). Probes default
+	// Enabled=false (preserves the --enable-common-probe opt-in pattern).
+	// New YAML sections are omitempty so manifests/configmap.yaml continues
+	// to load without these keys (Phase 5 D-19 backward-compat).
+	Drivers DriversConfig `yaml:"drivers,omitempty"`
+	Probes  ProbesConfig  `yaml:"probes,omitempty"`
+}
+
+// DriversConfig holds per-driver enable flags. Phase 7 PLUG-03 D-05.
+// NVIDIA defaults true; AMD/Intel are v2 placeholders (Plan 07-08).
+type DriversConfig struct {
+	NVIDIA DriverEnableConfig `yaml:"nvidia,omitempty"`
+}
+
+// DriverEnableConfig is the per-driver enable toggle. Future drivers
+// extend with vendor-specific fields (e.g., DeviceIDs subset).
+type DriverEnableConfig struct {
+	Enabled bool `yaml:"enabled"`
+}
+
+// ProbesConfig holds per-probe enable flags. Phase 7 PLUG-03 D-05.
+// All probes default false (preserves --enable-common-probe opt-in
+// pattern + Phase 5 D-19 backward-compat per D-08).
+type ProbesConfig struct {
+	Scheduler ProbeEnableConfig `yaml:"scheduler,omitempty"`
+	Memory    ProbeEnableConfig `yaml:"memory,omitempty"`
+	Thermal   ProbeEnableConfig `yaml:"thermal,omitempty"`
+	Network   ProbeEnableConfig `yaml:"network,omitempty"`
+}
+
+// ProbeEnableConfig is the per-probe enable toggle.
+type ProbeEnableConfig struct {
+	Enabled bool `yaml:"enabled"`
 }
 
 // PathsConfig groups operator-overridable library and BPF object paths.
@@ -348,6 +383,20 @@ func DefaultOptions() *Options {
 			RequireClientCert: false,
 		},
 
+		// Phase 7 PLUG-03 D-08 — per-plugin enable defaults. Drivers default
+		// Enabled=true (NVIDIA is always-on today). Probes default
+		// Enabled=false (preserves the --enable-common-probe opt-in pattern
+		// + Phase 5 D-19 backward-compat).
+		Drivers: DriversConfig{
+			NVIDIA: DriverEnableConfig{Enabled: true},
+		},
+		Probes: ProbesConfig{
+			Scheduler: ProbeEnableConfig{Enabled: false},
+			Memory:    ProbeEnableConfig{Enabled: false},
+			Thermal:   ProbeEnableConfig{Enabled: false},
+			Network:   ProbeEnableConfig{Enabled: false},
+		},
+
 		// Common Probe (Tier 1) defaults
 		EnableCommonProbe: false,               // Disabled by default
 		ProbeCategories:   []string{"network"}, // Network only by default
@@ -393,6 +442,13 @@ func (o *Options) LoadConfigWithOverrides(cliOverrides map[string]bool) error {
 	cmdLineMCPTransport := o.MCPTransport
 	// Phase 5 CONF-03 — loxilb gRPC endpoint operator override.
 	cmdLineLoxilbGRPCEndpoint := o.Loxilb.GRPCEndpoint
+	// Phase 7 PLUG-03 D-08 — per-plugin enable overrides. CLI > env > YAML
+	// > default precedence (Phase 5 CONF-03 D-13); the env layer is not
+	// wired for these keys in Phase 7, so the chain is CLI > YAML > default.
+	cmdLineDriversNVIDIAEnabled := o.Drivers.NVIDIA.Enabled
+	cmdLineProbesSchedulerEnabled := o.Probes.Scheduler.Enabled
+	cmdLineProbesMemoryEnabled := o.Probes.Memory.Enabled
+	cmdLineProbesThermalEnabled := o.Probes.Thermal.Enabled
 
 	// Start with defaults
 	defaults := DefaultOptions()
@@ -476,6 +532,18 @@ func (o *Options) LoadConfigWithOverrides(cliOverrides map[string]bool) error {
 	if wasSet("loxilb-grpc-endpoint") {
 		o.Loxilb.GRPCEndpoint = cmdLineLoxilbGRPCEndpoint
 	}
+	if wasSet("drivers-nvidia-enabled") {
+		o.Drivers.NVIDIA.Enabled = cmdLineDriversNVIDIAEnabled
+	}
+	if wasSet("probes-scheduler-enabled") {
+		o.Probes.Scheduler.Enabled = cmdLineProbesSchedulerEnabled
+	}
+	if wasSet("probes-memory-enabled") {
+		o.Probes.Memory.Enabled = cmdLineProbesMemoryEnabled
+	}
+	if wasSet("probes-thermal-enabled") {
+		o.Probes.Thermal.Enabled = cmdLineProbesThermalEnabled
+	}
 
 	// Load from config file if exists
 	if o.ConfigFile != "" {
@@ -555,6 +623,18 @@ func (o *Options) LoadConfigWithOverrides(cliOverrides map[string]bool) error {
 			}
 			if wasSet("loxilb-grpc-endpoint") {
 				o.Loxilb.GRPCEndpoint = cmdLineLoxilbGRPCEndpoint
+			}
+			if wasSet("drivers-nvidia-enabled") {
+				o.Drivers.NVIDIA.Enabled = cmdLineDriversNVIDIAEnabled
+			}
+			if wasSet("probes-scheduler-enabled") {
+				o.Probes.Scheduler.Enabled = cmdLineProbesSchedulerEnabled
+			}
+			if wasSet("probes-memory-enabled") {
+				o.Probes.Memory.Enabled = cmdLineProbesMemoryEnabled
+			}
+			if wasSet("probes-thermal-enabled") {
+				o.Probes.Thermal.Enabled = cmdLineProbesThermalEnabled
 			}
 		}
 	}

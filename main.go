@@ -30,8 +30,10 @@ import (
 	"time"
 
 	"github.com/loxilb-io/loxilb-ebpf-agent/options"
+	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/drivers"
 	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/gpumon"
 	mcpserver "github.com/loxilb-io/loxilb-ebpf-agent/pkg/mcp"
+	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/probes"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"golang.org/x/sync/errgroup"
@@ -102,6 +104,16 @@ Provides real-time GPU resource monitoring and intelligent endpoint health manag
 	rootCmd.PersistentFlags().StringVar(&opts.MCPAddr, "mcp-addr", ":8888", "MCP server bind address")
 	rootCmd.PersistentFlags().StringVar(&opts.MCPPrometheusURL, "mcp-prometheus-url", "http://localhost:9090", "Prometheus URL for MCP server queries")
 	rootCmd.PersistentFlags().StringVar(&opts.MCPTransport, "mcp-transport", "http", "MCP transport type (http or stdio)")
+
+	// Phase 7 PLUG-03 D-08 — per-plugin enable flags. Drivers default true
+	// (NVIDIA always-on); probes default false (preserves --enable-common-probe
+	// opt-in). CLI > env > YAML > default precedence (Phase 5 CONF-03 D-13).
+	// --probes-network-enabled is NOT added in Phase 7 — the network probe
+	// relocation is deferred to Phase 7.x.
+	rootCmd.PersistentFlags().BoolVar(&opts.Drivers.NVIDIA.Enabled, "drivers-nvidia-enabled", true, "Enable NVIDIA driver plugin (default true)")
+	rootCmd.PersistentFlags().BoolVar(&opts.Probes.Scheduler.Enabled, "probes-scheduler-enabled", false, "Enable scheduler probe plugin (MON-01)")
+	rootCmd.PersistentFlags().BoolVar(&opts.Probes.Memory.Enabled, "probes-memory-enabled", false, "Enable memory-pressure probe plugin (MON-02)")
+	rootCmd.PersistentFlags().BoolVar(&opts.Probes.Thermal.Enabled, "probes-thermal-enabled", false, "Enable thermal-pressure probe plugin (MON-03)")
 
 	if err := rootCmd.Execute(); err != nil {
 		slog.Error("rootCmd execute failed", "error", err.Error())
@@ -216,6 +228,42 @@ func runAgent(opts *options.Options, cmd *cobra.Command) error {
 	// start so the first scrape of /metrics already carries the correct
 	// build_info gauge and a non-zero uptime.
 	gpumon.SetBuildInfo(version, commit, startTime)
+
+	// Phase 7 PLUG-03 D-05: explicit driver + probe registration.
+	// Errors surface at startup (return value, not panic) so the operator
+	// sees a misconfigured plugin immediately.
+	//
+	// Plan 07-03 ships the registry instantiation + main.go wiring; the
+	// concrete plugin constructors (nvidia.New, scheduler.New, etc.)
+	// are added by Plans 07-05/07-09/07-10/07-11 — until then, the
+	// Register call sites are guarded comments.
+	driversReg := drivers.NewRegistry()
+	probesReg := probes.NewRegistry()
+
+	// TODO(07-05): drivers.Register("nvidia", nvidia.New(opts)) once
+	// pkg/drivers/nvidia/ implementation lands.
+	_ = driversReg // staged for Plan 07-05
+	_ = probesReg  // staged for Plans 07-09/10/11
+
+	// TODO(07-04): monitor.UseDriversRegistry(driversReg); monitor.UseProbesRegistry(probesReg)
+	//              once Plan 07-04 lands the orchestrator hooks.
+
+	if opts.Drivers.NVIDIA.Enabled {
+		slog.Info("plugin_registered_pending", "name", "nvidia", "kind", "driver",
+			"note", "concrete implementation lands in Plan 07-05")
+	}
+	if opts.Probes.Scheduler.Enabled {
+		slog.Info("plugin_registered_pending", "name", "scheduler", "kind", "probe",
+			"note", "concrete implementation lands in Plan 07-09")
+	}
+	if opts.Probes.Memory.Enabled {
+		slog.Info("plugin_registered_pending", "name", "memory", "kind", "probe",
+			"note", "concrete implementation lands in Plan 07-10")
+	}
+	if opts.Probes.Thermal.Enabled {
+		slog.Info("plugin_registered_pending", "name", "thermal", "kind", "probe",
+			"note", "concrete implementation lands in Plan 07-11")
+	}
 
 	eg, gctx := errgroup.WithContext(ctx)
 
