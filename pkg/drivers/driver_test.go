@@ -14,19 +14,11 @@
 
 package drivers
 
-import "testing"
-
-// Phase 7 Wave-0 scaffolds per CONTEXT.md D-16.
-// Each test is un-gated by the plan referenced in its Skip reason.
-
-func TestDeviceDriverInterface(t *testing.T) {
-	t.Skip("Phase 7 D-16 — un-gated by Plan 07-05 (pkg/drivers/nvidia/nvml_linux.go NVIDIADriver satisfies DeviceDriver core 5 methods per PLUG-01)")
-}
-
-func TestSubInterfaceAssertion(t *testing.T) {
-	t.Skip("Phase 7 D-16 — un-gated by Plan 07-05 (NVIDIADriver satisfies DeviceThermals + DeviceECC + DeviceProcessMetrics; type-assertion gating per D-09)")
-}
-
-func TestDeviceInfoStatsMinimalFieldSet(t *testing.T) {
-	t.Skip("Phase 7 D-16 — un-gated by Plan 07-05 (DeviceInfo/DeviceStats consumer-driven subset; round-trip from pkg/gpumon/types.go GPUMetrics)")
-}
+// Phase 7 Wave-0 driver-interface scaffolds per CONTEXT.md D-16.
+//
+// Plan 07-03 promoted the registry/interface tests into registry_test.go
+// (TestDeviceDriverInterface is now un-gated there; TestSubInterfaceAssertion
+// and TestDeviceInfoStatsMinimalFieldSet stay t.Skip there, un-gated by
+// Plan 07-05). This file is intentionally left with no test functions —
+// the Wave-0 scaffolds it originally carried were moved, not deleted, to
+// keep a single owner for the DeviceDriver contract tests.

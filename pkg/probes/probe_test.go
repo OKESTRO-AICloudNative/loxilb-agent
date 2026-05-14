@@ -16,23 +16,12 @@
 
 package probes
 
-import "testing"
-
-// Phase 7 Wave-0 t.Skip scaffolds per CONTEXT.md D-16.
-// Each test is un-gated by the plan referenced in its Skip reason.
-
-func TestSinkContract(t *testing.T) {
-	t.Skip("Phase 7 D-16 — un-gated by Plan 07-04 (Sink.Emit signature + plugin_health sink integration per D-07/D-10)")
-}
-
-func TestSinkContextCancel(t *testing.T) {
-	t.Skip("Phase 7 D-16 — un-gated by Plan 07-04 (Sink.Emit returns ctx.Err() on cancelled context — required by Landmine 10 dichotomy)")
-}
-
-func TestSinkPushSemantics(t *testing.T) {
-	t.Skip("Phase 7 D-16 — un-gated by Plan 07-09 (scheduler probe non-blocking emit + drop counter; analog pkg/aimon/vllm/vllm_marker_monitor.go:1171-1177)")
-}
-
-func TestErrgroupShutdown(t *testing.T) {
-	t.Skip("Phase 7 D-16 — un-gated by Plan 07-03 (probe goroutines join main.go parent errgroup; ctx-cancel reaps within 10s per Phase 6 PROD-01 D-13)")
-}
+// Phase 7 Wave-0 probe-interface scaffolds per CONTEXT.md D-16.
+//
+// Plan 07-03 promoted the Sink/errgroup contract tests into
+// registry_test.go (TestProbeStartAllErrgroupJoin is now un-gated there;
+// TestSinkContract, TestSinkContextCancel, TestSinkPushSemantics and
+// TestErrgroupShutdown stay t.Skip there, un-gated by Plans 07-04/07-09).
+// This file is intentionally left with no test functions — the Wave-0
+// scaffolds it originally carried were moved, not deleted, to keep a
+// single owner for the ProbeProvider/Sink contract tests.
