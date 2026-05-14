@@ -432,8 +432,6 @@ func (m *CommonMonitor) Start() error {
 		}
 	}
 
-	// Phase 7 MON-01/02/03: Load scheduler, memory, thermal probes when ProbeProvider plugins are implemented
-
 	// Configure PID filter if specified
 	if len(m.config.TracePIDs) > 0 {
 		slog.Info("[CommonMon] Configuring PID filter", "pid_count", len(m.config.TracePIDs))
@@ -792,7 +790,6 @@ func (m *CommonMonitor) updateStats() {
 		}
 	}
 
-	// Phase 7 MON-01/02/03: Update scheduler, memory, thermal metrics when ProbeProvider plugins are implemented
 	slog.Debug("[CommonMon] Statistics updated from BPF maps")
 }
 
@@ -863,8 +860,6 @@ func (m *CommonMonitor) detachAllProbes() {
 	if m.config.EnableNetwork {
 		m.detachNetworkProbes()
 	}
-
-	// Phase 7 MON-01/02/03: Detach scheduler, memory, thermal probes when ProbeProvider plugins are implemented
 
 	m.metrics.safetyBreakerTriggered.WithLabelValues().Inc()
 	slog.Error("[CommonMon] All common probes detached due to safety limits")

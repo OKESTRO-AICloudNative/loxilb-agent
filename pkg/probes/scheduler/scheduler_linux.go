@@ -173,7 +173,14 @@ func (p *schedulerProbe) readEvents(ctx context.Context, sink probes.Sink) error
 	rb := p.ringBuf
 	p.mu.Unlock()
 	if rb == nil {
-		return errors.New("scheduler probe not loaded — call LoadProbes before Start")
+		// LoadProbes/AttachProbes failed (degrade-and-continue — the
+		// probe is already marked failed in agent_plugin_health).
+		// Returning nil keeps this a SOFT failure: the probe does
+		// nothing, but it does NOT cancel sibling errgroup workers.
+		// The hard-failure path (a non-context error from a running
+		// reader) is reserved for genuine runtime faults.
+		slog.Warn("scheduler probe not started", "reason", "not loaded")
+		return nil
 	}
 
 	// On ctx cancellation, close the ringbuf reader so a blocked
