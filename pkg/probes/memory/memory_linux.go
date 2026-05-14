@@ -1,0 +1,312 @@
+//go:build linux
+
+//go:generate go run github.com/cilium/ebpf/cmd/bpf2go -target amd64 memoryTrace ./memory.bpf.c -- -I../../../gpu-ebpf/headers -I../../../gpu-ebpf/libbpf/src/build/usr/include -I../../../gpu-ebpf/programs
+
+/*
+ * Copyright (c) 2024-2026 LoxiLB Authors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package memory
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/cilium/ebpf/link"
+	"github.com/cilium/ebpf/ringbuf"
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/probes"
+)
+
+// kprobeTarget is the kernel function the memory probe attaches to.
+// oom_kill_process runs when the kernel OOM killer selects a victim
+// task — the same hook memory.bpf.c uses.
+const kprobeTarget = "oom_kill_process"
+
+// oomEventSize is the wire size of struct mem_oom_event from
+// gpu-ebpf/headers/common_probe_events.h: a 32-byte tier1_event_header
+// followed by killed_pid(4) + triggered_pid(4) + total_vm_kb(8) +
+// rss_kb(8) + oom_score_adj(2) + reserved(2) + comm[16] + pages_freed(8)
+// = 84 bytes total (the struct is __attribute__((packed))). decodeEvent
+// rejects anything shorter.
+const oomEventSize = 84
+
+// Options is the per-probe config. Plan 07-10 ships an empty Options
+// struct — operators control activation via opts.Probes.Memory.Enabled
+// (Plan 07-03 surface); per-probe tuning lands in future plans. The
+// struct is kept (not dropped) so the New signature is stable for
+// future additive fields.
+type Options struct{}
+
+// OOMEvent is the decoded memory-pressure OOM-kill event. It is carried
+// as probes.Event.Data so Sink consumers can downcast by ProbeName ==
+// "memory" without re-parsing the raw ringbuf bytes.
+type OOMEvent struct {
+	TimestampNs  uint64
+	KilledPID    uint32
+	TriggeredPID uint32
+	TotalVMKB    uint64
+	RSSKB        uint64
+	OOMScoreAdj  int16
+	PagesFreed   uint64
+	CPUID        uint8
+	EventFlags   uint8
+}
+
+// New constructs a memory probe. Returns a *memoryProbe that satisfies
+// probes.ProbeProvider.
+func New(_ Options) probes.ProbeProvider {
+	return &memoryProbe{metrics: newMemoryMetrics()}
+}
+
+// Compile-time assertion that memoryProbe satisfies the contract.
+var _ probes.ProbeProvider = (*memoryProbe)(nil)
+
+type memoryProbe struct {
+	mu      sync.Mutex
+	objs    *memoryTraceObjects
+	link    link.Link
+	ringBuf *ringbuf.Reader
+	metrics *memoryMetrics
+
+	eventsDropped atomic.Uint64
+	parseErrors   atomic.Uint64
+}
+
+func (p *memoryProbe) Name() string { return "memory" }
+
+// LoadProbes loads the BPF object and opens the ringbuf reader.
+// Idempotent — a second call after a successful load is a no-op.
+func (p *memoryProbe) LoadProbes(ctx context.Context) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.objs != nil {
+		return nil
+	}
+
+	objs := &memoryTraceObjects{}
+	if err := loadMemoryTraceObjects(objs, nil); err != nil {
+		return fmt.Errorf("load memory BPF objects: %w", err)
+	}
+
+	rb, err := ringbuf.NewReader(objs.MemoryEvents)
+	if err != nil {
+		_ = objs.Close()
+		return fmt.Errorf("open memory ringbuf: %w", err)
+	}
+
+	p.objs = objs
+	p.ringBuf = rb
+	return nil
+}
+
+// AttachProbes attaches the kprobe program to its hook point.
+// Idempotent — safe to call after a previous DetachProbes.
+func (p *memoryProbe) AttachProbes(ctx context.Context) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.objs == nil {
+		return errors.New("memory probe not loaded")
+	}
+	if p.link != nil {
+		return nil
+	}
+	kp, err := link.Kprobe(kprobeTarget, p.objs.MemoryOomKill, nil)
+	if err != nil {
+		return fmt.Errorf("attach memory kprobe %q: %w", kprobeTarget, err)
+	}
+	p.link = kp
+	return nil
+}
+
+// DetachProbes detaches the kprobe, closes the ringbuf reader, and
+// unloads the BPF objects. Best-effort — all steps run even if an
+// earlier one errors.
+func (p *memoryProbe) DetachProbes(ctx context.Context) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.link != nil {
+		_ = p.link.Close()
+		p.link = nil
+	}
+	if p.ringBuf != nil {
+		_ = p.ringBuf.Close()
+		p.ringBuf = nil
+	}
+	if p.objs != nil {
+		_ = p.objs.Close()
+		p.objs = nil
+	}
+	return nil
+}
+
+// Start runs the ringbuf consumer loop until ctx is cancelled. It is
+// invoked on the parent errgroup by probes.Registry.StartAll (Phase 3
+// DEP-03 D-06 errgroup join); on ctx.Done it drains, detaches, and
+// returns nil so the errgroup shuts down cleanly within the Phase 6
+// PROD-01 10s bound.
+func (p *memoryProbe) Start(ctx context.Context, sink probes.Sink) error {
+	return p.readEvents(ctx, sink)
+}
+
+// readEvents is the canonical push-model ringbuf reader, modelled on
+// pkg/aimon/vllm/vllm_marker_monitor.go:660-770 (transient-error
+// backoff) and :1171-1177 (non-blocking emit + drop counter).
+func (p *memoryProbe) readEvents(ctx context.Context, sink probes.Sink) error {
+	p.mu.Lock()
+	rb := p.ringBuf
+	p.mu.Unlock()
+	if rb == nil {
+		// LoadProbes/AttachProbes failed (degrade-and-continue — the
+		// probe is already marked failed in agent_plugin_health).
+		// Returning nil keeps this a SOFT failure: the probe does
+		// nothing, but it does NOT cancel sibling errgroup workers.
+		// The hard-failure path (a non-context error from a running
+		// reader) is reserved for genuine runtime faults.
+		slog.Warn("memory probe not started", "reason", "not loaded")
+		return nil
+	}
+
+	// On ctx cancellation, close the ringbuf reader so a blocked
+	// rb.Read() unblocks with ErrClosed (the reader has no
+	// context-aware Read). The goroutine is reaped via WaitGroup
+	// before Start returns.
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		<-ctx.Done()
+		_ = rb.Close()
+	}()
+	defer wg.Wait()
+
+	var consecutiveErrors int
+	var lastErrorTime time.Time
+
+	for {
+		select {
+		case <-ctx.Done():
+			slog.Info("memory probe stopping", "reason", "ctx done")
+			_ = p.DetachProbes(context.Background())
+			return nil
+		default:
+		}
+
+		record, err := rb.Read()
+		if err != nil {
+			if errors.Is(err, ringbuf.ErrClosed) {
+				// Reader closed — either by the ctx watcher above
+				// (clean shutdown) or by DetachProbes.
+				if ctx.Err() != nil {
+					_ = p.DetachProbes(context.Background())
+					return nil
+				}
+				return nil
+			}
+			// Transient-error backoff: tolerate short bursts, fail
+			// hard only on a sustained error storm.
+			if time.Since(lastErrorTime) > time.Second {
+				consecutiveErrors = 0
+			}
+			consecutiveErrors++
+			lastErrorTime = time.Now()
+			if consecutiveErrors > 10 {
+				return fmt.Errorf("memory ringbuf reader: %w", err)
+			}
+			time.Sleep(50 * time.Millisecond)
+			continue
+		}
+		consecutiveErrors = 0
+
+		evt, perr := p.decodeEvent(record.RawSample)
+		if perr != nil {
+			p.parseErrors.Add(1)
+			p.metrics.parseErrors.Inc()
+			continue
+		}
+
+		// Non-blocking emit (pattern from
+		// pkg/aimon/vllm/vllm_marker_monitor.go:1171-1177). The Sink
+		// contract (D-10) caps Emit at the ringbuf read cycle; on
+		// saturation we drop and count rather than block the reader.
+		emitCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+		emitErr := sink.Emit(emitCtx, evt)
+		cancel()
+		if emitErr != nil {
+			p.eventsDropped.Add(1)
+			p.metrics.eventsDropped.Inc()
+		}
+
+		p.metrics.RecordEvent(evt)
+	}
+}
+
+// decodeEvent decodes a raw mem_oom_event from the ringbuf into a
+// probes.Event. Layout per gpu-ebpf/headers/common_probe_events.h
+// (struct mem_oom_event, __attribute__((packed))):
+//
+//	hdr.timestamp_ns   uint64  @ 0
+//	hdr.pid            uint32  @ 8
+//	hdr.tid            uint32  @ 12
+//	hdr.framework_type uint8   @ 16
+//	hdr.event_type     uint8   @ 17
+//	hdr.event_flags    uint8   @ 18
+//	hdr.cpu_id         uint8   @ 19
+//	hdr.correlation_id uint32  @ 20
+//	hdr.context_data   uint64  @ 24
+//	killed_pid         uint32  @ 32
+//	triggered_pid      uint32  @ 36
+//	total_vm_kb        uint64  @ 40
+//	rss_kb             uint64  @ 48
+//	oom_score_adj      int16   @ 56
+//	reserved           uint16  @ 58
+//	comm[16]           bytes   @ 60
+//	pages_freed        uint64  @ 76
+func (p *memoryProbe) decodeEvent(raw []byte) (probes.Event, error) {
+	if len(raw) < oomEventSize {
+		return probes.Event{}, fmt.Errorf("memory event too small: %d bytes (want >= %d)", len(raw), oomEventSize)
+	}
+	le := binary.LittleEndian
+	oe := OOMEvent{
+		TimestampNs:  le.Uint64(raw[0:8]),
+		EventFlags:   raw[18],
+		CPUID:        raw[19],
+		KilledPID:    le.Uint32(raw[32:36]),
+		TriggeredPID: le.Uint32(raw[36:40]),
+		TotalVMKB:    le.Uint64(raw[40:48]),
+		RSSKB:        le.Uint64(raw[48:56]),
+		OOMScoreAdj:  int16(le.Uint16(raw[56:58])),
+		PagesFreed:   le.Uint64(raw[76:84]),
+	}
+	return probes.Event{
+		ProbeName:   "memory",
+		TimestampNs: oe.TimestampNs,
+		PID:         le.Uint32(raw[8:12]),
+		Data:        oe,
+	}, nil
+}
+
+// Collectors returns the probe's Prometheus collectors. Registered by
+// probes.Registry consumers at startup (Plan 07-04 surface).
+func (p *memoryProbe) Collectors() []prometheus.Collector {
+	return p.metrics.AllCollectors()
+}
