@@ -173,18 +173,25 @@ type PathsConfig struct {
 // CRITICAL — D-05 cutoff vs band-edge distinction:
 //
 // HealthScoreMin is a routing CUTOFF (overall_score >= cutoff → ROUTE_IF_NEEDED;
-// below → AVOID/DO_NOT_ROUTE). It is bound at THREE sites:
-//   - pkg/gpumon/health_score.go:242 (overallScore >= 0.4)
-//   - pkg/gpumon/nvml_linux.go:470   (score.Overall >= 0.4)
-//   - pkg/gpumon/grpc.go:258         (minScore = 0.4 // Default minimum)
+// below → AVOID/DO_NOT_ROUTE). It is consumed at THREE sites (cited by Go
+// symbol — not line number — so the references survive future edits):
+//   - generateRoutingRecommendation in pkg/gpumon/health_score.go
+//     (overallScore >= healthScoreMin)
+//   - CalculateHealthScore in pkg/gpumon/nvml_score.go
+//     (score.Overall >= healthScoreMin) — NOTE: this scoring code was
+//     formerly in pkg/gpumon/nvml_linux.go, which relocated to
+//     pkg/drivers/nvidia/ during the Phase 7 PLUG-05 refactor; the cutoff
+//     consumer now lives in nvml_score.go
+//   - (*grpcServerImpl).QueryCapacity in pkg/gpumon/grpc.go
+//     (minScore default, then healthScore.Overall >= minScore)
 //
-// FOUR additional 0.4 literals in pkg/gpumon/health_score.go (lines 115, 150,
-// 178, 226) are mathematical band-edge COEFFICIENTS in expressions of the
-// form `0.7 - 0.4*x`, `0.5 - 0.4*y`, `0.5 - 0.4*z`, `0.6 - 0.4*float64(w)`.
-// They define the SHAPE of the score curve, NOT the cutoff. They MUST stay
-// as inline math constants — externalizing them would change the band shape,
-// which is a different (incompatible) refactor. Phase 5 deliberately does
-// not touch them.
+// FOUR additional 0.4 literals in generateRoutingRecommendation and the
+// calculate*Score helpers in pkg/gpumon/health_score.go are mathematical
+// band-edge COEFFICIENTS in expressions of the form `0.7 - 0.4*x`,
+// `0.5 - 0.4*y`, `0.5 - 0.4*z`, `0.6 - 0.4*float64(w)`. They define the
+// SHAPE of the score curve, NOT the cutoff. They MUST stay as inline math
+// constants — externalizing them would change the band shape, which is a
+// different (incompatible) refactor. Phase 5 deliberately does not touch them.
 type ThresholdsConfig struct {
 	// HealthScoreMin is the cutoff below which routing recommendations
 	// degrade from ROUTE_IF_NEEDED to AVOID/DO_NOT_ROUTE. Probability-shaped:
@@ -194,7 +201,8 @@ type ThresholdsConfig struct {
 
 	// MCPAnalysisMemoryMB is the default value for the MCP analysis tool's
 	// `threshold_mb` parameter when the inbound MCP request omits it. Read
-	// at pkg/mcp/tools/analysis.go:379 via request.GetInt fallback. Default 100.
+	// by the analysis tool's threshold_mb handler in pkg/mcp/tools/analysis.go
+	// via the request.GetInt fallback. Default 100.
 	MCPAnalysisMemoryMB int `yaml:"mcp_analysis_memory_mb"`
 }
 
@@ -361,11 +369,16 @@ func DefaultOptions() *Options {
 			VLLMHelloBPFPath:  "", // operator-set; runtime requires explicit value when feature enabled
 		},
 
-		// Phase 5 CONF-02 — thresholds default block. HealthScoreMin matches the
-		// three CUTOFF literals (health_score.go:242, nvml_linux.go:470,
-		// grpc.go:258 — band-edge coefficients at health_score.go:115/150/178/226
-		// stay inline per D-05). MCPAnalysisMemoryMB matches the
-		// analysis.go:379 GetInt fallback. D-19 byte-for-byte.
+		// Phase 5 CONF-02 — thresholds default block. HealthScoreMin matches
+		// the three CUTOFF literals consumed by generateRoutingRecommendation
+		// (pkg/gpumon/health_score.go), CalculateHealthScore
+		// (pkg/gpumon/nvml_score.go — formerly nvml_linux.go before the Phase 7
+		// PLUG-05 relocation to pkg/drivers/nvidia/), and
+		// (*grpcServerImpl).QueryCapacity (pkg/gpumon/grpc.go); the band-edge
+		// coefficients in the same calculate*Score helpers stay inline per
+		// D-05. MCPAnalysisMemoryMB matches the GetInt fallback in the analysis
+		// tool's threshold_mb handler (pkg/mcp/tools/analysis.go). D-19
+		// byte-for-byte.
 		Thresholds: ThresholdsConfig{
 			HealthScoreMin:      0.4,
 			MCPAnalysisMemoryMB: 100,
@@ -449,6 +462,13 @@ func (o *Options) LoadConfigWithOverrides(cliOverrides map[string]bool) error {
 	cmdLineProbesSchedulerEnabled := o.Probes.Scheduler.Enabled
 	cmdLineProbesMemoryEnabled := o.Probes.Memory.Enabled
 	cmdLineProbesThermalEnabled := o.Probes.Thermal.Enabled
+	// WR-02 (07-REVIEW.md): Probes.Network has NO CLI override here by
+	// design. main.go does not register a --probes-network-enabled cobra
+	// flag — the network probe package does not exist yet (its relocation
+	// from pkg/commonmon is deferred to Phase 7.x per main.go's flag-block
+	// comment). With no CLI flag there is nothing to save/restore; the
+	// Network field is set via YAML only. When the network probe lands,
+	// add the flag in main.go AND the save/restore lines here together.
 
 	// Start with defaults
 	defaults := DefaultOptions()
