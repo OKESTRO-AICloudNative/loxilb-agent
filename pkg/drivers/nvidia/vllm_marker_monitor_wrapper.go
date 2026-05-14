@@ -111,12 +111,10 @@ func (v *VLLMMarkerMonitor) Stop(ctx context.Context) error {
 	return nil
 }
 
-// Close cleans up resources
+// Close cleans up resources. Delegates to Stop — they are
+// behaviourally identical (IN-06, 07-REVIEW.md).
 func (v *VLLMMarkerMonitor) Close(ctx context.Context) error {
-	if v.monitor != nil {
-		return v.monitor.Stop(ctx)
-	}
-	return nil
+	return v.Stop(ctx)
 }
 
 // GetMetrics returns Prometheus collectors for vLLM marker metrics

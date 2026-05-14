@@ -190,12 +190,10 @@ func (c *CommonProbeMonitor) Stop(ctx context.Context) error {
 	return nil
 }
 
-// Close cleans up resources
+// Close cleans up resources. Delegates to Stop — they are
+// behaviourally identical (IN-06, 07-REVIEW.md).
 func (c *CommonProbeMonitor) Close(ctx context.Context) error {
-	if c.monitor != nil {
-		c.monitor.Stop()
-	}
-	return nil
+	return c.Stop(ctx)
 }
 
 // GetMetrics returns Prometheus collectors for common probe metrics

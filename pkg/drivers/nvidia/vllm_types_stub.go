@@ -56,8 +56,9 @@ func (m *VLLMHelloMonitor) Start(ctx context.Context) error {
 	return fmt.Errorf("not supported on non-Linux platforms")
 }
 
-func (m *VLLMHelloMonitor) Stop() {
-	// Silent no-op
+func (m *VLLMHelloMonitor) Stop() error {
+	// Silent no-op on non-Linux
+	return nil
 }
 
 // VLLMHelloMetrics stub methods
