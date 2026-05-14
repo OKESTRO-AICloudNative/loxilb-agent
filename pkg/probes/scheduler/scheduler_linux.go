@@ -91,8 +91,18 @@ type schedulerProbe struct {
 
 func (p *schedulerProbe) Name() string { return "scheduler" }
 
+// Stats returns the probe's in-process drop/parse-error counters. These
+// mirror the Prometheus counters (m.metrics.eventsDropped /
+// m.metrics.parseErrors) and exist for direct-inspection callers and
+// tests that do not scrape /metrics. WR-04 (07-REVIEW.md): adds the
+// missing consumer so the atomic fields are no longer write-only.
+func (p *schedulerProbe) Stats() (eventsDropped, parseErrors uint64) {
+	return p.eventsDropped.Load(), p.parseErrors.Load()
+}
+
 // LoadProbes loads the BPF object and opens the ringbuf reader.
 // Idempotent — a second call after a successful load is a no-op.
+// The ctx parameter is mandated by probes.ProbeProvider but is currently unused — BPF object load and kprobe attach are blocking, non-cancellable calls; ctx is reserved for a future cancellable-load implementation (WR-05, 07-REVIEW.md).
 func (p *schedulerProbe) LoadProbes(ctx context.Context) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -118,6 +128,7 @@ func (p *schedulerProbe) LoadProbes(ctx context.Context) error {
 
 // AttachProbes attaches the kprobe program to its hook point.
 // Idempotent — safe to call after a previous DetachProbes.
+// The ctx parameter is mandated by probes.ProbeProvider but is currently unused — BPF object load and kprobe attach are blocking, non-cancellable calls; ctx is reserved for a future cancellable-load implementation (WR-05, 07-REVIEW.md).
 func (p *schedulerProbe) AttachProbes(ctx context.Context) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
