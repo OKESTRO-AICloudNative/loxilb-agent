@@ -1,7 +1,7 @@
 # loxilb-ebpf-agent build system
 # Targets:
 #   build (default)  Compile loxilb-agent binary; runs generate-ebpf + subsys
-#   generate-ebpf    Run bpf2go on cuda_runtime_trace.bpf.c -> pkg/gpumon/cudaTrace_bpfel.go
+#   generate-ebpf    Run bpf2go on cuda_runtime_trace.bpf.c -> pkg/drivers/nvidia/cudatrace_x86_bpfel.go
 #   subsys           Build gpu-ebpf/{kernel,programs} via gpu-ebpf/Makefile
 #   check-deps       Validate toolchain (run once on a fresh build host before build)
 #   clean            Remove binary + bpf2go-generated files + subsys artifacts
@@ -40,8 +40,11 @@ subsys:
 	@echo "✅ eBPF subsystem built ($(shell uname -s))"
 
 # Generate eBPF Go bindings using bpf2go
-# Output: pkg/gpumon/cudaTrace_bpfel.go — NOT committed to git; must exist before go build.
+# Output: pkg/drivers/nvidia/cudatrace_x86_bpfel.go — NOT committed to git; must exist before go build.
 # Re-run whenever gpu-ebpf/programs/cuda_runtime_trace.bpf.c changes.
+#
+# Phase 7 PLUG-05 Plan B (D-04): the CUDA uprobe code relocated from
+# pkg/gpumon/ to pkg/drivers/nvidia/ — the go-generate call site moved with it.
 #
 # BPF2GO_CC: bpf2go invokes the C compiler to lower .bpf.c → .o. Ubuntu 22.04
 # ships only clang-14 (no plain "clang"), so mirror the auto-detect already
@@ -55,7 +58,7 @@ generate-ebpf: subsys
 	fi
 	@BPF2GO_CC=$$(command -v clang >/dev/null 2>&1 && echo clang || (test -x /usr/bin/clang-14 && echo clang-14) || echo clang); \
 		echo "Using BPF2GO_CC=$$BPF2GO_CC"; \
-		cd pkg/gpumon && BPF2GO_CC=$$BPF2GO_CC go generate ./cuda_uprobe.go
+		cd pkg/drivers/nvidia && BPF2GO_CC=$$BPF2GO_CC go generate ./cuda_uprobe.go
 	@BPF2GO_CC=$$(command -v clang >/dev/null 2>&1 && echo clang || (test -x /usr/bin/clang-14 && echo clang-14) || echo clang); \
 		cd pkg/probes/scheduler && BPF2GO_CC=$$BPF2GO_CC go generate ./scheduler_linux.go
 	@BPF2GO_CC=$$(command -v clang >/dev/null 2>&1 && echo clang || (test -x /usr/bin/clang-14 && echo clang-14) || echo clang); \
@@ -67,7 +70,7 @@ subsys-clean:
 	cd gpu-ebpf && $(MAKE) clean
 
 # build depends on generate-ebpf, NOT subsys directly.
-# Reason: go build needs pkg/gpumon/cudaTrace_bpfel.go (created by bpf2go/go generate).
+# Reason: go build needs pkg/drivers/nvidia/cudatrace_x86_bpfel.go (created by bpf2go/go generate).
 # That file is not committed to git — it is generated from the compiled .bpf.o output.
 # Chain: build → generate-ebpf → subsys → (eBPF compile) → (bpf2go) → go build
 build: generate-ebpf
@@ -79,7 +82,7 @@ build: generate-ebpf
 clean: subsys-clean
 	go clean
 	rm -f ${bin}
-	@echo "Note: bpf2go-generated files (pkg/gpumon/cudaTrace_bpfel.go etc.) are also removed by subsys-clean via go clean"
+	@echo "Note: bpf2go-generated files (pkg/drivers/nvidia/cudatrace_x86_bpfel.go etc.) are also removed by subsys-clean via go clean"
 
 # Build and install the vLLM instrumentation marker library.
 # One-time setup on the remote testbed — must run before 'make build' or 'make test'.

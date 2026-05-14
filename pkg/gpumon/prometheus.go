@@ -42,11 +42,25 @@ import (
 var apiDecodeErrors *prometheus.CounterVec
 
 // packagePrometheusExporter is the singleton exporter instance used by
-// gpuebpf_linux.go's drainPendingLaunches to report TTL drops via
+// the kernel-uprobe TTL-drop path (drainPendingLaunches) to report drops via
 // RecordError("cuda_exec_time"). Set once by NewPrometheusExporterReal;
 // readers tolerate nil (drain is silent during agent bootstrap before the
 // exporter is constructed). Mirrors the apiDecodeErrors singleton pattern.
 var packagePrometheusExporter *prometheusExporterImpl
+
+// RecordCollectionError increments collection_errors_total{collector=<c>} on
+// the orchestrator's Prometheus exporter singleton. Exported in Phase 7
+// PLUG-05 Plan B (D-04) so the relocated pkg/drivers/nvidia kernel-uprobe
+// code (gpuebpf_linux.go drainPendingLaunches) can report TTL-expired
+// unpaired-launch drops WITHOUT reaching into the orchestrator's unexported
+// exporter singleton. No-op while the singleton is nil (agent bootstrap
+// before NewPrometheusExporterReal runs) — preserves the pre-move
+// getPackageExporter nil-tolerance contract verbatim.
+func RecordCollectionError(collector string) {
+	if e := packagePrometheusExporter; e != nil {
+		e.RecordError(collector)
+	}
+}
 
 // PrometheusConfig holds configuration for Prometheus exporter
 type PrometheusConfig struct {

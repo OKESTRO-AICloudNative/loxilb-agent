@@ -40,10 +40,27 @@ type nvmlPollingTuner interface {
 	SetPollingInterval(d time.Duration)
 }
 
+// ebpfKernelMonitor is the orchestrator's LOCAL structural interface for the
+// NVIDIA kernel-uprobe monitor. Phase 7 PLUG-05 Plan B (D-13): the named
+// EBPFMonitor interface in types.go is DELETED; the concrete *ebpfMonitorImpl
+// lives in pkg/drivers/nvidia/. pkg/gpumon CANNOT import pkg/drivers/nvidia
+// (circular — nvidia already imports gpumon for the shared currency types),
+// so the orchestrator declares this local interface and main.go injects a
+// value that satisfies it structurally via UseEBPFMonitor. Mirrors the
+// nvmlPollingTuner local-interface pattern Plan 07-05 established.
+type ebpfKernelMonitor interface {
+	Start(ctx context.Context) error
+	Stop() error
+	GetProcessStats() map[uint32]*ProcessMetrics
+	IsDeviceMonitoringEnabled() bool
+	GetKernelMetrics() ([]GPUKernelMetric, error)
+	GetCUDAUprobeStats() map[uint32]*CUDAProcessStats
+}
+
 // GPUMonitor is the main GPU monitoring component
 type GPUMonitor struct {
 	opts     *options.Options
-	ebpfMon  EBPFMonitor
+	ebpfMon  ebpfKernelMonitor
 	exporter PrometheusExporter
 	grpcAPI  GRPCServer
 
@@ -107,6 +124,18 @@ type GPUMonitor struct {
 // BEFORE Start. nil clears the wiring.
 func (g *GPUMonitor) UseErrgroup(eg *errgroup.Group) { g.eg = eg }
 
+// UseEBPFMonitor injects the NVIDIA kernel-uprobe monitor into the
+// orchestrator. Phase 7 PLUG-05 Plan B (D-04 / D-13): the eBPF monitor
+// implementation moved to pkg/drivers/nvidia/ and pkg/gpumon cannot import
+// that package (circular import). main.go constructs the concrete
+// *nvidia.ebpfMonitorImpl via nvidia.NewEBPFMonitor(opts) — which satisfies
+// the local ebpfKernelMonitor interface structurally — and injects it here
+// BEFORE monitor.Start. nil clears the wiring (tests / disabled builds);
+// every g.ebpfMon access is nil-guarded.
+func (g *GPUMonitor) UseEBPFMonitor(m ebpfKernelMonitor) {
+	g.ebpfMon = m
+}
+
 // UseDriversRegistry plumbs the drivers registry into the orchestrator.
 // Called from main.go AFTER drivers are registered, BEFORE
 // monitor.Start. Phase 7 PLUG-04 D-06 entry point.
@@ -154,12 +183,13 @@ func NewGPUMonitor(opts *options.Options) (*GPUMonitor, error) {
 		stopCh: make(chan struct{}),
 	}
 
-	// Initialize eBPF monitor (will be implemented later)
-	ebpfMon, err := NewEBPFMonitor(opts)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create eBPF monitor: %v", err)
-	}
-	monitor.ebpfMon = ebpfMon
+	// Phase 7 PLUG-05 Plan B D-13: the eBPF (CUDA-uprobe) monitor is no
+	// longer constructed here. Its implementation moved to
+	// pkg/drivers/nvidia/ and pkg/gpumon cannot import that package
+	// (circular). main.go builds it via nvidia.NewEBPFMonitor(opts) and
+	// injects it through UseEBPFMonitor before Start. g.ebpfMon stays nil
+	// until then; every collectAndProcess access is nil-guarded
+	// (degrade-and-continue — Landmine 5 nil-safety contract).
 
 	// Phase 7 PLUG-05 D-13: the NVML monitor is no longer constructed here.
 	// main.go does drivers.Register("nvidia", nvidia.New(opts)) and hands
@@ -338,9 +368,15 @@ func (g *GPUMonitor) Start(ctx context.Context) error {
 
 	slog.Info("Starting GPU monitor components...")
 
-	// Start eBPF monitoring
-	if err := g.ebpfMon.Start(ctx); err != nil {
-		return fmt.Errorf("failed to start eBPF monitor: %v", err)
+	// Start eBPF monitoring. Phase 7 PLUG-05 Plan B D-13: g.ebpfMon is
+	// injected by main.go via UseEBPFMonitor (nil in tests / non-linux
+	// builds where the monitor is not wired). nil-guarded — a missing eBPF
+	// monitor degrades to "no kernel-uprobe metrics", it does not abort the
+	// agent (Landmine 5 nil-safety contract).
+	if g.ebpfMon != nil {
+		if err := g.ebpfMon.Start(ctx); err != nil {
+			return fmt.Errorf("failed to start eBPF monitor: %v", err)
+		}
 	}
 
 	// Phase 7 PLUG-05 D-13: NVML is no longer started explicitly here.
@@ -838,9 +874,12 @@ func (g *GPUMonitor) collectAndProcess() {
 			"cuda_count", len(cudaStats))
 		g.exporter.UpdateMetrics(gpuMetrics, processMetrics, kernelMetrics, cudaStats)
 
-		// Update GPU device monitoring status (Phase 1 MVP)
+		// Update GPU device monitoring status (Phase 1 MVP). Phase 7
+		// PLUG-05 Plan B D-13: g.ebpfMon may be nil (not injected) — a nil
+		// monitor reports device monitoring as disabled (honest false).
 		if promExporter, ok := g.exporter.(*prometheusExporterImpl); ok {
-			promExporter.SetDeviceMonitoringEnabled(g.ebpfMon.IsDeviceMonitoringEnabled())
+			deviceMonEnabled := g.ebpfMon != nil && g.ebpfMon.IsDeviceMonitoringEnabled()
+			promExporter.SetDeviceMonitoringEnabled(deviceMonEnabled)
 		}
 	} else {
 		slog.Warn("[TRACE] exporter is nil, skipping UpdateMetrics")

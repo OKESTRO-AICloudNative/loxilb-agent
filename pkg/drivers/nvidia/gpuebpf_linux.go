@@ -16,7 +16,17 @@
  * limitations under the License.
  */
 
-package gpumon
+// Phase 7 PLUG-05 Plan B (D-04) — relocated from pkg/gpumon/gpuebpf_linux.go.
+// package rename gpumon -> nvidia. The EBPFMonitor interface (formerly in
+// pkg/gpumon/types.go) is DELETED per D-13 — ebpfMonitorImpl is now a concrete
+// NVIDIA-internal type and NewEBPFMonitor returns *ebpfMonitorImpl. The
+// orchestrator (pkg/gpumon/monitor.go) consumes it via a local structural
+// interface (ebpfKernelMonitor) injected by main.go — pkg/gpumon does NOT
+// import pkg/drivers/nvidia (that would be a circular import; nvidia already
+// imports gpumon for the shared GPUMetrics/gpumon.ProcessMetrics/gpumon.GPUKernelMetric/
+// gpumon.CUDAProcessStats currency types). The TTL-drop RecordError path reaches the
+// orchestrator's Prometheus exporter via the exported gpumon.RecordCollectionError.
+package nvidia
 
 import (
 	"context"
@@ -27,19 +37,25 @@ import (
 	"time"
 
 	"github.com/loxilb-io/loxilb-ebpf-agent/options"
+	gpumon "github.com/loxilb-io/loxilb-ebpf-agent/pkg/gpumon"
 	"golang.org/x/sys/unix"
 )
 
-// ebpfMonitorImpl implements EBPFMonitor using kernel uprobes (CUDA Runtime API).
+// ebpfMonitorImpl is the NVIDIA kernel-uprobe monitor (CUDA Runtime API).
 //
 // The previous design layered a userspace event subscriber on top of the
 // kernel uprobe path; that subscriber and the GPU device monitoring it fed
 // were removed in Phase 1 (DEAD-01). The kernel uprobe path is now the sole
 // data source for process- and CUDA-call-level metrics.
+//
+// Phase 7 PLUG-05 Plan B (D-13): the EBPFMonitor interface this type used to
+// implement is DELETED. ebpfMonitorImpl's exported method set is consumed by
+// the orchestrator through a local structural interface — no named interface
+// crosses the package boundary.
 type ebpfMonitorImpl struct {
 	config       *EBPFMonitorConfig
 	initialized  bool
-	processStats map[uint32]*ProcessMetrics
+	processStats map[uint32]*gpumon.ProcessMetrics
 	mu           sync.RWMutex
 	wg           sync.WaitGroup
 
@@ -59,8 +75,15 @@ type ebpfMonitorImpl struct {
 	emergencyShutdown int64 // atomic flag for emergency shutdown
 }
 
-// NewEBPFMonitorReal creates a new eBPF monitor backed by kernel uprobes.
-func NewEBPFMonitorReal(opts interface{}) (EBPFMonitor, error) {
+// NewEBPFMonitor creates a new NVIDIA eBPF monitor backed by kernel uprobes.
+//
+// Phase 7 PLUG-05 Plan B (D-04 / D-13): renamed from the pre-move
+// NewEBPFMonitorReal and the build-tag-agnostic NewEBPFMonitor factory that
+// lived in pkg/gpumon/types_{linux,stub}.go. Returns the concrete
+// *ebpfMonitorImpl (the EBPFMonitor interface is deleted). main.go calls this
+// and injects the result into the orchestrator via GPUMonitor.UseEBPFMonitor.
+// The non-linux build has a matching stub in gpuebpf_stub.go (STUB-01 pair).
+func NewEBPFMonitor(opts interface{}) (*ebpfMonitorImpl, error) {
 	var config *EBPFMonitorConfig
 
 	// Handle both options.Options and direct EBPFMonitorConfig (same pattern as existing code)
@@ -100,7 +123,7 @@ func NewEBPFMonitorReal(opts interface{}) (EBPFMonitor, error) {
 
 	monitor := &ebpfMonitorImpl{
 		config:              config,
-		processStats:        make(map[uint32]*ProcessMetrics),
+		processStats:        make(map[uint32]*gpumon.ProcessMetrics),
 		healthCheckInterval: 10 * time.Second,
 		stopCh:              make(chan struct{}),
 		cleanupDone:         make(chan struct{}),
@@ -195,16 +218,16 @@ func (e *ebpfMonitorImpl) Stop() error {
 // Sources merged:
 //  1. Internal process stats cache
 //  2. CUDA uprobe monitor (kernel ring buffer)
-func (e *ebpfMonitorImpl) GetProcessStats() map[uint32]*ProcessMetrics {
+func (e *ebpfMonitorImpl) GetProcessStats() map[uint32]*gpumon.ProcessMetrics {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 
 	if !e.initialized {
-		return make(map[uint32]*ProcessMetrics)
+		return make(map[uint32]*gpumon.ProcessMetrics)
 	}
 
 	// Start with internal cache
-	result := make(map[uint32]*ProcessMetrics, len(e.processStats))
+	result := make(map[uint32]*gpumon.ProcessMetrics, len(e.processStats))
 	for pid, stats := range e.processStats {
 		statsCopy := *stats
 		result[pid] = &statsCopy
@@ -246,7 +269,7 @@ func (e *ebpfMonitorImpl) IsDeviceMonitoringEnabled() bool {
 }
 
 // GetKernelMetrics iterates the kernel_agg BPF map and produces a
-// []GPUKernelMetric suitable for the Prometheus updater.
+// []gpumon.GPUKernelMetric suitable for the Prometheus updater.
 //
 // Flow (RESEARCH.md §Pattern 2 + §Code Examples 619-665):
 //  1. TTL-drain pending_launches (two-phase; Pitfall 1 mitigation).
@@ -256,11 +279,11 @@ func (e *ebpfMonitorImpl) IsDeviceMonitoringEnabled() bool {
 //     "kernel_0x<hex>" and enqueue async Populate (fire-and-forget
 //     goroutine — RESEARCH.md §Pattern 3).
 //     b. Classify via topK.ShouldEmit; K+1-th unique name becomes "other".
-//     c. Build GPUKernelMetric including METRICS-01c LastExitTimeNs.
+//     c. Build gpumon.GPUKernelMetric including METRICS-01c LastExitTimeNs.
 //
 // Returns (nil, nil) if the uprobe monitor is not running — callers treat
 // empty result as "no data available" per the existing monitor.go guard.
-func (e *ebpfMonitorImpl) GetKernelMetrics() ([]GPUKernelMetric, error) {
+func (e *ebpfMonitorImpl) GetKernelMetrics() ([]gpumon.GPUKernelMetric, error) {
 	mon := e.cudaUprobeMonitor
 	if mon == nil || mon.objs == nil {
 		return nil, nil
@@ -279,7 +302,7 @@ func (e *ebpfMonitorImpl) GetKernelMetrics() ([]GPUKernelMetric, error) {
 		val cudaTraceKernelAggVal
 	)
 	iter := aggMap.Iterate()
-	out := make([]GPUKernelMetric, 0, 64)
+	out := make([]gpumon.GPUKernelMetric, 0, 64)
 	now := time.Now()
 	for iter.Next(&key, &val) {
 		var name string
@@ -299,7 +322,7 @@ func (e *ebpfMonitorImpl) GetKernelMetrics() ([]GPUKernelMetric, error) {
 		if mon.topK != nil {
 			labeled = mon.topK.ShouldEmit(key.Pid, name, now)
 		}
-		out = append(out, GPUKernelMetric{
+		out = append(out, gpumon.GPUKernelMetric{
 			PID:             key.Pid,
 			KernelName:      labeled,
 			TotalExecTimeNs: val.TotalExecTimeNs,
@@ -372,10 +395,13 @@ func (e *ebpfMonitorImpl) drainPendingLaunches() {
 		slog.Debug("pending_launches drained",
 			"dropped", dropped,
 			"ttl_s", mon.pendingTTL.Seconds())
-		if exp := getPackageExporter(); exp != nil {
-			for i := 0; i < dropped; i++ {
-				exp.RecordError("cuda_exec_time")
-			}
+		// Phase 7 PLUG-05 Plan B: the TTL-drop RecordError path now goes
+		// through the exported gpumon.RecordCollectionError — pkg/drivers/nvidia
+		// must not reach into the orchestrator's unexported exporter singleton.
+		// RecordCollectionError is a no-op while the exporter is nil (agent
+		// bootstrap), preserving the original getPackageExporter nil-tolerance.
+		for i := 0; i < dropped; i++ {
+			gpumon.RecordCollectionError("cuda_exec_time")
 		}
 	}
 }
@@ -391,14 +417,6 @@ func monotonicNowNs() uint64 {
 		return uint64(time.Now().UnixNano())
 	}
 	return uint64(ts.Sec)*1_000_000_000 + uint64(ts.Nsec)
-}
-
-// getPackageExporter returns the Prometheus exporter singleton (set by
-// NewPrometheusExporterReal) for the TTL-drop RecordError path. Returns nil
-// if the exporter hasn't been wired yet (agent starting up) — caller skips
-// RecordError silently in that case.
-func getPackageExporter() *prometheusExporterImpl {
-	return packagePrometheusExporter
 }
 
 // healthCheckRoutine performs periodic health checks
@@ -541,7 +559,7 @@ func (e *ebpfMonitorImpl) initCUDAUprobeMonitor(ctx context.Context) error {
 }
 
 // GetCUDAUprobeStats returns detailed CUDA uprobe statistics
-func (e *ebpfMonitorImpl) GetCUDAUprobeStats() map[uint32]*CUDAProcessStats {
+func (e *ebpfMonitorImpl) GetCUDAUprobeStats() map[uint32]*gpumon.CUDAProcessStats {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 

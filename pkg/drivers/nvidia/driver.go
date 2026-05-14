@@ -23,6 +23,7 @@ import (
 
 	"github.com/loxilb-io/loxilb-ebpf-agent/options"
 	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/drivers"
+	gpumon "github.com/loxilb-io/loxilb-ebpf-agent/pkg/gpumon"
 )
 
 // NVIDIADriver implements pkg/drivers.DeviceDriver + DeviceThermals +
@@ -39,12 +40,25 @@ import (
 //	var _ drivers.DeviceProcessMetrics = (*NVIDIADriver)(nil)
 type NVIDIADriver struct {
 	monitor *nvmlMonitorImpl // internal NVML access (moved from pkg/gpumon)
+
+	// ebpfMonitor is the NVIDIA kernel-uprobe (CUDA-uprobe) monitor,
+	// relocated from pkg/gpumon by Phase 7 PLUG-05 Plan B. It is NOT part of
+	// the cross-vendor pkg/drivers.DeviceDriver contract — kernel-uprobe
+	// metrics are NVIDIA-specific. The orchestrator reaches it via the
+	// EBPFMonitor() accessor (main.go injects it into GPUMonitor through
+	// UseEBPFMonitor); GetKernelMetrics / IsDeviceMonitoringEnabled below
+	// delegate to it for callers that hold the concrete *NVIDIADriver.
+	ebpfMonitor *ebpfMonitorImpl
 }
 
 // New constructs an NVIDIADriver from Options.NVML config. Phase 7 D-08:
 // drivers.nvidia.enabled defaults true; main.go gates Register on
 // opts.Drivers.NVIDIA.Enabled. The legacy opts.NVML.Enabled flag still
 // governs whether NVML is actually polled vs. left empty (DEP-01 path).
+//
+// Phase 7 PLUG-05 Plan B: New also builds the NVIDIA kernel-uprobe monitor
+// (ebpfMonitor) so the driver carries the full NVIDIA surface. main.go
+// reaches it via EBPFMonitor() and injects it into the orchestrator.
 func New(opts *options.Options) *NVIDIADriver {
 	cfg := DefaultNVMLConfig()
 	if opts != nil {
@@ -55,7 +69,9 @@ func New(opts *options.Options) *NVIDIADriver {
 	// NewNVMLMonitorReal never errors today; the error return is kept for
 	// signature stability across the _linux / _stub pair.
 	mon, _ := NewNVMLMonitorReal(cfg)
-	return &NVIDIADriver{monitor: mon}
+	// NewEBPFMonitor never errors today (same signature-stability rationale).
+	ebpfMon, _ := NewEBPFMonitor(opts)
+	return &NVIDIADriver{monitor: mon, ebpfMonitor: ebpfMon}
 }
 
 // --- DeviceDriver core 5 methods ---
@@ -178,4 +194,40 @@ func (d *NVIDIADriver) GetProcessMetrics() (map[uint32]*drivers.ProcessMetrics, 
 // surface stays narrow (D-13). No-op until the internal pollLoop starts.
 func (d *NVIDIADriver) SetPollingInterval(dur time.Duration) {
 	d.monitor.SetPollingInterval(dur)
+}
+
+// --- optional NVIDIA-specific kernel-uprobe surface (Phase 7 PLUG-05 Plan B) ---
+
+// EBPFMonitor exposes the NVIDIA kernel-uprobe monitor so the orchestrator
+// (pkg/gpumon) can inject it via GPUMonitor.UseEBPFMonitor. The return type is
+// the concrete *ebpfMonitorImpl, which structurally satisfies the
+// orchestrator's local ebpfKernelMonitor interface — pkg/gpumon never names a
+// pkg/drivers/nvidia type (no circular import; nvidia imports gpumon, not the
+// reverse). NOT part of the cross-vendor pkg/drivers contract: kernel-uprobe
+// metrics are NVIDIA-specific.
+func (d *NVIDIADriver) EBPFMonitor() *ebpfMonitorImpl {
+	return d.ebpfMonitor
+}
+
+// GetKernelMetrics exposes the Phase 2.1 METRICS-01 kernel-uprobe metrics
+// for callers that hold the concrete *NVIDIADriver. Delegates to the internal
+// ebpfMonitor. NVIDIA-specific — not part of the cross-vendor DeviceDriver
+// contract; the orchestrator consumes the same data through the injected
+// ebpfKernelMonitor. Returns nil/nil when the eBPF monitor is unset.
+func (d *NVIDIADriver) GetKernelMetrics() ([]gpumon.GPUKernelMetric, error) {
+	if d.ebpfMonitor == nil {
+		return nil, nil
+	}
+	return d.ebpfMonitor.GetKernelMetrics()
+}
+
+// IsDeviceMonitoringEnabled honors Phase 2.1 METRICS-01d (D-07 preservation):
+// reports whether the CUDA uprobe monitor attached enough probes to populate
+// kernel metrics (>=1 launch-variant AND >=1 sync-variant uprobe attached).
+// Delegates to the internal ebpfMonitor; false when the monitor is unset.
+func (d *NVIDIADriver) IsDeviceMonitoringEnabled() bool {
+	if d.ebpfMonitor == nil {
+		return false
+	}
+	return d.ebpfMonitor.IsDeviceMonitoringEnabled()
 }

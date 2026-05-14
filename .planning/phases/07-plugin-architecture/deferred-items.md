@@ -63,3 +63,27 @@ These are NOT fixed by the plan that discovered them.
   `go test ./pkg/probes/scheduler/...` (green).
 - **Owner:** Whichever plan next touches `pkg/commonmon` metrics, or a
   dedicated commonmon test-fix follow-up.
+
+## 07-06
+
+### `pkg/probes/memory` test build fails — pre-existing, unrelated to Plan 07-06
+
+- **Discovered during:** Plan 07-06 Task 4 (remote-gate test sweep
+  `go test ./pkg/gpumon/... ./pkg/drivers/... ./pkg/probes/...`).
+- **Symptom:** `pkg/probes/memory` `[build failed]` —
+  `pkg/probes/memory/memory_test.go:56:34: constant -100 overflows uint16`
+  (and intermittently `memory_linux.go:86:11: undefined: memoryTraceObjects`
+  before `go generate` completes for that probe).
+- **Verified pre-existing:** Plan 07-06 makes **zero** changes to
+  `pkg/probes/memory/` — `git diff HEAD -- pkg/probes/memory/` is empty and
+  `git status` shows the package untouched. `memory_test.go` line 56 is
+  byte-identical to the base commit (`06ff3f8`). The CUDA-uprobe relocation
+  (pkg/gpumon → pkg/drivers/nvidia) cannot affect `pkg/probes/memory`
+  compilation.
+- **Scope verdict:** Out of scope for Plan 07-06 — a pre-existing test-build
+  issue in the MON-02 memory probe package (Plan 07-10's territory). The
+  07-06 binding gate is the in-scope packages: `pkg/gpumon` ✓, `pkg/drivers`
+  ✓, `pkg/drivers/nvidia` ✓, `pkg/probes` ✓, `pkg/probes/scheduler` ✓,
+  `pkg/probes/thermal` ✓ — all green on the Linux remote-gate.
+- **Owner:** Whichever plan next touches `pkg/probes/memory` test fixtures,
+  or a dedicated memory-probe test-fix follow-up.

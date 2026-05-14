@@ -6,7 +6,7 @@
 #
 #   1. eBPF programs + bpf2go Go bindings  →  make generate-ebpf
 #      - Compiles gpu-ebpf/ C sources → .bpf.o files  (make subsys)
-#      - Runs bpf2go to generate pkg/gpumon/cudaTrace_bpfel.go from those .o files
+#      - Runs bpf2go to generate pkg/drivers/nvidia/cudatrace_x86_bpfel.go from those .o files
 #      - Generated .go files are NOT committed to git; must exist before go build
 #
 #   2. loxilb-agent Go binary              →  go build  (or make build)
@@ -71,8 +71,11 @@ echo "==> Syncing workspace to ${SSH_DST}:${REMOTE_PATH} ..."
 #   gpu-ebpf/**/vmlinux.h — generated from BTF on the build host; a Darwin host
 #                           falls back to a minimal stub which breaks the Linux
 #                           BPF compile, so never sync vmlinux.h from local.
-#   pkg/gpumon/*_bpfel* / *_bpfeb* — bpf2go-generated bindings (.go + .o);
+#   pkg/drivers/nvidia/*_bpfel* / *_bpfeb* — bpf2go-generated bindings (.go + .o);
 #                                    remote-only, must survive rsync --delete.
+#                                    Phase 7 PLUG-05 Plan B (D-04): the CUDA
+#                                    uprobe bpf2go output relocated here from
+#                                    pkg/gpumon/ with the uprobe source.
 #   3rdparty/loxilb-enterprise/.git/ — nested git history; not needed for build
 rsync -az --delete \
   --exclude='.git/' \
@@ -85,8 +88,8 @@ rsync -az --delete \
   --exclude='gpu-ebpf/kernel/*.o' \
   --exclude='gpu-ebpf/libbpf/' \
   --exclude='gpu-ebpf/**/vmlinux.h' \
-  --exclude='pkg/gpumon/*_bpfel*' \
-  --exclude='pkg/gpumon/*_bpfeb*' \
+  --exclude='pkg/drivers/nvidia/*_bpfel*' \
+  --exclude='pkg/drivers/nvidia/*_bpfeb*' \
   --exclude='3rdparty/loxilb-enterprise/.git/' \
   --exclude='3rdparty/vllm' \
   -e "ssh ${SSH_OPTS[*]}" \

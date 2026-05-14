@@ -16,7 +16,11 @@
  * limitations under the License.
  */
 
-package gpumon
+// Phase 7 PLUG-05 Plan B (D-04 / D-13 / RESEARCH §Landmine 12) — relocated
+// from pkg/gpumon/kernel_topk_lru.go. package rename gpumon -> nvidia.
+// NVIDIA-specific Phase 2.1 METRICS-01 cardinality helper; moves alongside
+// kernel_symbolizer.go and the CUDA uprobe surface.
+package nvidia
 
 import (
 	"log/slog"
