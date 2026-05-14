@@ -74,14 +74,6 @@ import (
 	gpumon "github.com/loxilb-io/loxilb-ebpf-agent/pkg/gpumon"
 )
 
-// min returns the minimum of two integers
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-
 // findProgramByName searches for a program in cudaTracePrograms by name using reflection
 func findProgramByName(progs *cudaTracePrograms, name string) *ebpf.Program {
 	// Use reflection to iterate over program fields
@@ -100,7 +92,6 @@ func findProgramByName(progs *cudaTracePrograms, name string) *ebpf.Program {
 		if len(parts) == 2 {
 			// Convert sched_process_exit to SchedProcessExit
 			funcName = parts[1]
-			suffix = ""
 			// Convert snake_case to CamelCase
 			funcParts := strings.Split(funcName, "_")
 			funcName = ""
@@ -354,7 +345,7 @@ func NewCUDAUprobeMonitor(config *CUDAUprobeConfig) (*CUDAUprobeMonitor, error) 
 	// Discover ALL CUDA runtime libraries (system + PyTorch + TensorFlow + etc.)
 	allCudartPaths := discoverAllCUDARuntimeLibraries(realPath, config.AdditionalLibPaths)
 	if len(allCudartPaths) > 1 {
-		slog.Info("[CUDA-UPROBE] 🔍 Discovered multiple CUDA runtime libraries (will attach to all)",
+		slog.Info("[CUDA-UPROBE] Discovered multiple CUDA runtime libraries (will attach to all)",
 			"primary", realPath,
 			"additional", len(allCudartPaths)-1,
 			"all_paths", allCudartPaths)
@@ -541,7 +532,7 @@ func (m *CUDAUprobeMonitor) attachUprobes() error {
 				case strings.Contains(fn.name, "Synchronize"):
 					m.attached.syncVariants.Add(1)
 				}
-				slog.Debug("[CUDA-UPROBE] ✅ Attached entry uprobe",
+				slog.Debug("[CUDA-UPROBE] Attached entry uprobe",
 					"function", fn.name,
 					"library", cudartPath)
 			} else {
@@ -569,7 +560,7 @@ func (m *CUDAUprobeMonitor) attachUprobes() error {
 					case strings.Contains(fn.name, "Synchronize"):
 						m.attached.syncVariants.Add(1)
 					}
-					slog.Debug("[CUDA-UPROBE] ✅ Attached return uprobe",
+					slog.Debug("[CUDA-UPROBE] Attached return uprobe",
 						"function", fn.name,
 						"library", cudartPath)
 				}
@@ -579,7 +570,7 @@ func (m *CUDAUprobeMonitor) attachUprobes() error {
 		if attachedForLib > 0 {
 			libraryStats[cudartPath] = attachedForLib
 			totalAttached += attachedForLib
-			slog.Info("[CUDA-UPROBE] ✅ Uprobes attached to library",
+			slog.Info("[CUDA-UPROBE] Uprobes attached to library",
 				"library", cudartPath,
 				"attached", attachedForLib,
 				"failed", len(failedFunctions))
@@ -588,7 +579,7 @@ func (m *CUDAUprobeMonitor) attachUprobes() error {
 		}
 
 		if syncFailed {
-			slog.Warn("[CUDA-UPROBE] ⚠️  Some sync uprobes failed",
+			slog.Warn("[CUDA-UPROBE] Some sync uprobes failed",
 				"library", cudartPath,
 				"failed_functions", failedFunctions)
 		}
@@ -598,7 +589,7 @@ func (m *CUDAUprobeMonitor) attachUprobes() error {
 		return fmt.Errorf("no uprobes attached to any library - check BPF program names and library paths")
 	}
 
-	slog.Info("[CUDA-UPROBE] 🎯 Successfully attached uprobes to multiple CUDA libraries",
+	slog.Info("[CUDA-UPROBE] Successfully attached uprobes to multiple CUDA libraries",
 		"total_probes", totalAttached,
 		"libraries", len(libraryStats),
 		"stats", libraryStats)
@@ -621,7 +612,7 @@ func (m *CUDAUprobeMonitor) attachProcessExitTracepoint() error {
 	}
 
 	m.links = append(m.links, l)
-	slog.Info("[CUDA-UPROBE] ✅ Attached sched_process_exit tracepoint for automatic cleanup")
+	slog.Info("[CUDA-UPROBE] Attached sched_process_exit tracepoint for automatic cleanup")
 	return nil
 }
 
@@ -649,6 +640,9 @@ func (m *CUDAUprobeMonitor) ringBufferPollLoop(ctx context.Context) {
 
 	slog.Info("[CUDA-UPROBE] Ring buffer poll loop started")
 
+	var consecutiveErrors int
+	var lastErrorTime time.Time
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -665,9 +659,25 @@ func (m *CUDAUprobeMonitor) ringBufferPollLoop(ctx context.Context) {
 					slog.Info("[CUDA-UPROBE] Ring buffer closed")
 					return
 				}
-				// Transient error, continue
+				// WR-01 (07-REVIEW.md): bound non-ErrClosed errors. Tolerate
+				// short bursts; on a sustained storm, log and terminate the loop
+				// rather than spinning at 100% CPU with zero diagnostics.
+				if time.Since(lastErrorTime) > time.Second {
+					consecutiveErrors = 0
+				}
+				consecutiveErrors++
+				lastErrorTime = time.Now()
+				if consecutiveErrors > 10 {
+					slog.Error("[CUDA-UPROBE] ring buffer reader: sustained error storm, stopping poll loop",
+						"error", err.Error(), "consecutive_errors", consecutiveErrors)
+					return
+				}
+				slog.Warn("[CUDA-UPROBE] ring buffer read error, backing off",
+					"error", err.Error(), "consecutive_errors", consecutiveErrors)
+				time.Sleep(50 * time.Millisecond)
 				continue
 			}
+			consecutiveErrors = 0
 
 			// slog has no Trace level; downgrade to Debug per Phase 2 D-04.
 			slog.Debug("[CUDA-UPROBE] Received ring buffer event", "size", len(record.RawSample))
@@ -683,7 +693,7 @@ func (m *CUDAUprobeMonitor) ringBufferPollLoop(ctx context.Context) {
 			// events with an extra is_sync attr at Warn level; non-sync events
 			// log at Debug.
 			if uint32(event.Header.EventType) >= 30 && uint32(event.Header.EventType) <= 32 {
-				slog.Warn("[CUDA-UPROBE] 🔔 Sync event from ring buffer",
+				slog.Warn("[CUDA-UPROBE] Sync event from ring buffer",
 					"type", event.Header.EventType,
 					"type_int", uint32(event.Header.EventType),
 					"pid", event.Header.PID,
@@ -742,7 +752,7 @@ func (m *CUDAUprobeMonitor) processEvent(event *CUDATraceEvent) {
 	if event.Header.EventType == CUDAEventDeviceSync ||
 		event.Header.EventType == CUDAEventStreamSync ||
 		event.Header.EventType == CUDAEventEventSync {
-		slog.Warn("[CUDA-UPROBE] ⚠️  SYNC EVENT DETECTED",
+		slog.Warn("[CUDA-UPROBE] SYNC EVENT DETECTED",
 			"event_type", event.Header.EventType,
 			"event_type_int", uint32(event.Header.EventType),
 			"pid", event.Header.PID,
@@ -777,7 +787,7 @@ func (m *CUDAUprobeMonitor) processEvent(event *CUDATraceEvent) {
 	switch event.Header.EventType {
 	case CUDAEventProcessExit:
 		// Process terminated - clean up all its data
-		slog.Info("[CUDA-UPROBE] 🧹 Process exit detected via eBPF, cleaning up metrics",
+		slog.Info("[CUDA-UPROBE] Process exit detected via eBPF, cleaning up metrics",
 			"pid", event.Header.PID,
 			"device_id", event.Header.DeviceID,
 			"active_alloc_bytes", stats.ActiveAllocBytes,
@@ -1113,25 +1123,33 @@ func parseEventFromBytes(data []byte) (*CUDATraceEvent, error) {
 	switch event.Header.EventType {
 	case CUDAEventMalloc, CUDAEventFree, CUDAEventMallocAsync, CUDAEventFreeAsync,
 		CUDAEventMallocHost, CUDAEventFreeHost:
-		binary.Read(buf, binary.LittleEndian, &event.Memory)
-
+		if err := binary.Read(buf, binary.LittleEndian, &event.Memory); err != nil {
+			return nil, fmt.Errorf("decode CUDA memory payload: %w", err)
+		}
 	case CUDAEventMemcpy, CUDAEventMemcpyAsync:
-		binary.Read(buf, binary.LittleEndian, &event.Memcpy)
-
+		if err := binary.Read(buf, binary.LittleEndian, &event.Memcpy); err != nil {
+			return nil, fmt.Errorf("decode CUDA memcpy payload: %w", err)
+		}
 	case CUDAEventMemset, CUDAEventMemsetAsync:
-		binary.Read(buf, binary.LittleEndian, &event.Memset)
-
+		if err := binary.Read(buf, binary.LittleEndian, &event.Memset); err != nil {
+			return nil, fmt.Errorf("decode CUDA memset payload: %w", err)
+		}
 	case CUDAEventKernelLaunch:
-		binary.Read(buf, binary.LittleEndian, &event.Kernel)
-
+		if err := binary.Read(buf, binary.LittleEndian, &event.Kernel); err != nil {
+			return nil, fmt.Errorf("decode CUDA kernel payload: %w", err)
+		}
 	case CUDAEventDeviceSync, CUDAEventStreamSync, CUDAEventEventSync:
-		binary.Read(buf, binary.LittleEndian, &event.Sync)
-
+		if err := binary.Read(buf, binary.LittleEndian, &event.Sync); err != nil {
+			return nil, fmt.Errorf("decode CUDA sync payload: %w", err)
+		}
 	case CUDAEventSetDevice, CUDAEventMemInfo:
-		binary.Read(buf, binary.LittleEndian, &event.Device)
-
+		if err := binary.Read(buf, binary.LittleEndian, &event.Device); err != nil {
+			return nil, fmt.Errorf("decode CUDA device payload: %w", err)
+		}
 	case CUDAEventLeakDetected:
-		binary.Read(buf, binary.LittleEndian, &event.Leak)
+		if err := binary.Read(buf, binary.LittleEndian, &event.Leak); err != nil {
+			return nil, fmt.Errorf("decode CUDA leak payload: %w", err)
+		}
 	}
 
 	return event, nil
@@ -1169,7 +1187,7 @@ func discoverAllCUDARuntimeLibraries(primaryPath string, additionalPaths []strin
 		if _, err := os.Stat(realPath); err == nil {
 			if _, exists := pathSet[realPath]; !exists {
 				pathSet[realPath] = true
-				slog.Info("[CUDA-UPROBE] 🔍 Added configured CUDA runtime library",
+				slog.Info("[CUDA-UPROBE] Added configured CUDA runtime library",
 					"path", realPath,
 					"source", "User Configured")
 			}
@@ -1248,7 +1266,7 @@ func discoverAllCUDARuntimeLibraries(primaryPath string, additionalPaths []strin
 					source = "Unknown"
 				}
 
-				slog.Info("[CUDA-UPROBE] 🔍 Discovered CUDA runtime library",
+				slog.Info("[CUDA-UPROBE] Discovered CUDA runtime library",
 					"path", realPath,
 					"source", source,
 					"pid", entry)
