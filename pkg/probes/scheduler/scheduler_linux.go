@@ -91,8 +91,18 @@ type schedulerProbe struct {
 
 func (p *schedulerProbe) Name() string { return "scheduler" }
 
+// Stats returns the probe's in-process drop/parse-error counters. These
+// mirror the Prometheus counters (m.metrics.eventsDropped /
+// m.metrics.parseErrors) and exist for direct-inspection callers and
+// tests that do not scrape /metrics. WR-04 (07-REVIEW.md): adds the
+// missing consumer so the atomic fields are no longer write-only.
+func (p *schedulerProbe) Stats() (eventsDropped, parseErrors uint64) {
+	return p.eventsDropped.Load(), p.parseErrors.Load()
+}
+
 // LoadProbes loads the BPF object and opens the ringbuf reader.
 // Idempotent — a second call after a successful load is a no-op.
+// The ctx parameter is mandated by probes.ProbeProvider but is currently unused — BPF object load and kprobe attach are blocking, non-cancellable calls; ctx is reserved for a future cancellable-load implementation (WR-05, 07-REVIEW.md).
 func (p *schedulerProbe) LoadProbes(ctx context.Context) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -118,6 +128,7 @@ func (p *schedulerProbe) LoadProbes(ctx context.Context) error {
 
 // AttachProbes attaches the kprobe program to its hook point.
 // Idempotent — safe to call after a previous DetachProbes.
+// The ctx parameter is mandated by probes.ProbeProvider but is currently unused — BPF object load and kprobe attach are blocking, non-cancellable calls; ctx is reserved for a future cancellable-load implementation (WR-05, 07-REVIEW.md).
 func (p *schedulerProbe) AttachProbes(ctx context.Context) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -183,18 +194,24 @@ func (p *schedulerProbe) readEvents(ctx context.Context, sink probes.Sink) error
 		return nil
 	}
 
-	// On ctx cancellation, close the ringbuf reader so a blocked
-	// rb.Read() unblocks with ErrClosed (the reader has no
-	// context-aware Read). The goroutine is reaped via WaitGroup
-	// before Start returns.
+	// On ctx cancellation OR an external DetachProbes (which closes the
+	// ringbuf without cancelling ctx), the watcher must terminate so
+	// defer wg.Wait() can return. watcherDone is closed (deferred BEFORE
+	// wg.Wait() so it runs FIRST on every return path) to unblock the
+	// watcher on the non-ctx exit path. CR-02 fix (07-REVIEW.md).
+	watcherDone := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		<-ctx.Done()
-		_ = rb.Close()
+		select {
+		case <-ctx.Done():
+			_ = rb.Close()
+		case <-watcherDone:
+		}
 	}()
 	defer wg.Wait()
+	defer close(watcherDone)
 
 	var consecutiveErrors int
 	var lastErrorTime time.Time
