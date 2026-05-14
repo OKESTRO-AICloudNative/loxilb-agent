@@ -345,7 +345,7 @@ func NewCUDAUprobeMonitor(config *CUDAUprobeConfig) (*CUDAUprobeMonitor, error) 
 	// Discover ALL CUDA runtime libraries (system + PyTorch + TensorFlow + etc.)
 	allCudartPaths := discoverAllCUDARuntimeLibraries(realPath, config.AdditionalLibPaths)
 	if len(allCudartPaths) > 1 {
-		slog.Info("[CUDA-UPROBE] 🔍 Discovered multiple CUDA runtime libraries (will attach to all)",
+		slog.Info("[CUDA-UPROBE] Discovered multiple CUDA runtime libraries (will attach to all)",
 			"primary", realPath,
 			"additional", len(allCudartPaths)-1,
 			"all_paths", allCudartPaths)
@@ -532,7 +532,7 @@ func (m *CUDAUprobeMonitor) attachUprobes() error {
 				case strings.Contains(fn.name, "Synchronize"):
 					m.attached.syncVariants.Add(1)
 				}
-				slog.Debug("[CUDA-UPROBE] ✅ Attached entry uprobe",
+				slog.Debug("[CUDA-UPROBE] Attached entry uprobe",
 					"function", fn.name,
 					"library", cudartPath)
 			} else {
@@ -560,7 +560,7 @@ func (m *CUDAUprobeMonitor) attachUprobes() error {
 					case strings.Contains(fn.name, "Synchronize"):
 						m.attached.syncVariants.Add(1)
 					}
-					slog.Debug("[CUDA-UPROBE] ✅ Attached return uprobe",
+					slog.Debug("[CUDA-UPROBE] Attached return uprobe",
 						"function", fn.name,
 						"library", cudartPath)
 				}
@@ -570,7 +570,7 @@ func (m *CUDAUprobeMonitor) attachUprobes() error {
 		if attachedForLib > 0 {
 			libraryStats[cudartPath] = attachedForLib
 			totalAttached += attachedForLib
-			slog.Info("[CUDA-UPROBE] ✅ Uprobes attached to library",
+			slog.Info("[CUDA-UPROBE] Uprobes attached to library",
 				"library", cudartPath,
 				"attached", attachedForLib,
 				"failed", len(failedFunctions))
@@ -579,7 +579,7 @@ func (m *CUDAUprobeMonitor) attachUprobes() error {
 		}
 
 		if syncFailed {
-			slog.Warn("[CUDA-UPROBE] ⚠️  Some sync uprobes failed",
+			slog.Warn("[CUDA-UPROBE] Some sync uprobes failed",
 				"library", cudartPath,
 				"failed_functions", failedFunctions)
 		}
@@ -589,7 +589,7 @@ func (m *CUDAUprobeMonitor) attachUprobes() error {
 		return fmt.Errorf("no uprobes attached to any library - check BPF program names and library paths")
 	}
 
-	slog.Info("[CUDA-UPROBE] 🎯 Successfully attached uprobes to multiple CUDA libraries",
+	slog.Info("[CUDA-UPROBE] Successfully attached uprobes to multiple CUDA libraries",
 		"total_probes", totalAttached,
 		"libraries", len(libraryStats),
 		"stats", libraryStats)
@@ -612,7 +612,7 @@ func (m *CUDAUprobeMonitor) attachProcessExitTracepoint() error {
 	}
 
 	m.links = append(m.links, l)
-	slog.Info("[CUDA-UPROBE] ✅ Attached sched_process_exit tracepoint for automatic cleanup")
+	slog.Info("[CUDA-UPROBE] Attached sched_process_exit tracepoint for automatic cleanup")
 	return nil
 }
 
@@ -693,7 +693,7 @@ func (m *CUDAUprobeMonitor) ringBufferPollLoop(ctx context.Context) {
 			// events with an extra is_sync attr at Warn level; non-sync events
 			// log at Debug.
 			if uint32(event.Header.EventType) >= 30 && uint32(event.Header.EventType) <= 32 {
-				slog.Warn("[CUDA-UPROBE] 🔔 Sync event from ring buffer",
+				slog.Warn("[CUDA-UPROBE] Sync event from ring buffer",
 					"type", event.Header.EventType,
 					"type_int", uint32(event.Header.EventType),
 					"pid", event.Header.PID,
@@ -752,7 +752,7 @@ func (m *CUDAUprobeMonitor) processEvent(event *CUDATraceEvent) {
 	if event.Header.EventType == CUDAEventDeviceSync ||
 		event.Header.EventType == CUDAEventStreamSync ||
 		event.Header.EventType == CUDAEventEventSync {
-		slog.Warn("[CUDA-UPROBE] ⚠️  SYNC EVENT DETECTED",
+		slog.Warn("[CUDA-UPROBE] SYNC EVENT DETECTED",
 			"event_type", event.Header.EventType,
 			"event_type_int", uint32(event.Header.EventType),
 			"pid", event.Header.PID,
@@ -787,7 +787,7 @@ func (m *CUDAUprobeMonitor) processEvent(event *CUDATraceEvent) {
 	switch event.Header.EventType {
 	case CUDAEventProcessExit:
 		// Process terminated - clean up all its data
-		slog.Info("[CUDA-UPROBE] 🧹 Process exit detected via eBPF, cleaning up metrics",
+		slog.Info("[CUDA-UPROBE] Process exit detected via eBPF, cleaning up metrics",
 			"pid", event.Header.PID,
 			"device_id", event.Header.DeviceID,
 			"active_alloc_bytes", stats.ActiveAllocBytes,
@@ -1187,7 +1187,7 @@ func discoverAllCUDARuntimeLibraries(primaryPath string, additionalPaths []strin
 		if _, err := os.Stat(realPath); err == nil {
 			if _, exists := pathSet[realPath]; !exists {
 				pathSet[realPath] = true
-				slog.Info("[CUDA-UPROBE] 🔍 Added configured CUDA runtime library",
+				slog.Info("[CUDA-UPROBE] Added configured CUDA runtime library",
 					"path", realPath,
 					"source", "User Configured")
 			}
@@ -1266,7 +1266,7 @@ func discoverAllCUDARuntimeLibraries(primaryPath string, additionalPaths []strin
 					source = "Unknown"
 				}
 
-				slog.Info("[CUDA-UPROBE] 🔍 Discovered CUDA runtime library",
+				slog.Info("[CUDA-UPROBE] Discovered CUDA runtime library",
 					"path", realPath,
 					"source", source,
 					"pid", entry)
