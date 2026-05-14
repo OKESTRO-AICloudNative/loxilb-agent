@@ -87,3 +87,27 @@ These are NOT fixed by the plan that discovered them.
   `pkg/probes/thermal` ✓ — all green on the Linux remote-gate.
 - **Owner:** Whichever plan next touches `pkg/probes/memory` test fixtures,
   or a dedicated memory-probe test-fix follow-up.
+
+## 07-08
+
+### `GOOS=linux go vet ./pkg/drivers/...` fails in vendored go-nvml (re-confirmed pre-existing)
+
+- **Discovered during:** Plan 07-08 Task 2 (cross-platform smoke
+  `GOOS=linux go vet ./pkg/drivers/...`).
+- **Symptom:** `undefined: Return` / `undefined: EccCounterType` in
+  `github.com/NVIDIA/go-nvml@v0.13.0-1/pkg/nvml/zz_generated.api.go`, surfaced
+  via the `pkg/drivers/nvidia/` subpackage.
+- **Verified pre-existing:** `GOOS=linux go vet ./pkg/drivers/amd/...
+  ./pkg/drivers/intel/...` (the only packages Plan 07-08 creates) exits 0 —
+  the new doc-only placeholder packages are cross-platform clean. Stashing the
+  07-08 files and running `GOOS=linux go vet ./pkg/drivers/nvidia/...` on the
+  base commit (`0125d99`) reproduces the identical go-nvml failure. The 07-08
+  files have zero imports and zero behavioral code; they cannot affect go-nvml
+  resolution. Same root cause already logged under 07-03.
+- **Scope verdict:** Out of scope for Plan 07-08 — toolchain/host-platform
+  artifact (Darwin host cross-vetting a CGO/Linux-tagged dependency). Per the
+  project notes, doc-only files need no Linux remote gate; the binding gates
+  `go vet ./pkg/drivers/...` (native) and `go build ./...` both exit 0.
+- **Owner:** Whichever plan next runs the Linux remote-gate (the D-07-binding
+  NVIDIA-refactor plans own the authoritative Linux check); same owner as the
+  07-03 entry.
