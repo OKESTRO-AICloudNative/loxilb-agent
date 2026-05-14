@@ -35,6 +35,7 @@ import (
 	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/gpumon"
 	mcpserver "github.com/loxilb-io/loxilb-ebpf-agent/pkg/mcp"
 	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/probes"
+	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/probes/memory"
 	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/probes/scheduler"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -262,9 +263,18 @@ func runAgent(opts *options.Options, cmd *cobra.Command) error {
 			return fmt.Errorf("register scheduler probe: %w", err)
 		}
 	}
+	// Phase 7 MON-02 D-03: register the memory-pressure probe. The
+	// concrete ProbeProvider lives in pkg/probes/memory — a self-
+	// contained package that owns its memory.bpf.c + attach logic +
+	// bounded-cardinality Prometheus collectors. Gated on
+	// opts.Probes.Memory.Enabled (D-08 — defaults false, opt-in).
+	if opts.Probes.Memory.Enabled {
+		if err := probesReg.Register("memory", memory.New(memory.Options{})); err != nil {
+			return fmt.Errorf("register memory probe: %w", err)
+		}
+	}
 	// Downstream probe constructors land per-plan; until then the
-	// staged slog.Info lines below mark the pending registrations:
-	//   TODO(07-10): probesReg.Register("memory", memory.New(...))
+	// staged slog.Info line below marks the pending registration:
 	//   TODO(07-11): probesReg.Register("thermal", thermal.New(...))
 
 	// Phase 7 PLUG-04 D-06: hand registries to orchestrator. The
@@ -283,10 +293,6 @@ func runAgent(opts *options.Options, cmd *cobra.Command) error {
 		exporter.ApplyPluginHealth(driversReg.Names(), probesReg.Names())
 	}
 
-	if opts.Probes.Memory.Enabled {
-		slog.Info("plugin_registered_pending", "name", "memory", "kind", "probe",
-			"note", "concrete implementation lands in Plan 07-10")
-	}
 	if opts.Probes.Thermal.Enabled {
 		slog.Info("plugin_registered_pending", "name", "thermal", "kind", "probe",
 			"note", "concrete implementation lands in Plan 07-11")

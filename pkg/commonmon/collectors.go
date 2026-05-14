@@ -530,9 +530,9 @@ func NewSchedCollector(metrics *CommonProbeMetrics) *SchedCollector {
 // Scheduler observability moved out of pkg/commonmon in Phase 7
 // (MON-01, D-03): the scheduler probe is now the self-contained
 // ProbeProvider package pkg/probes/scheduler. This collector is
-// retained only as a no-op so the MON-02/MON-03 sibling collectors
-// stay structurally symmetric until plans 07-10/07-11 land memory and
-// thermal as their own probe packages.
+// retained only as a no-op so the MON-03 sibling collector stays
+// structurally symmetric until plan 07-11 lands thermal as its own
+// probe package.
 func (c *SchedCollector) ProcessEvent(data []byte) error {
 	return nil
 }
@@ -549,9 +549,14 @@ func NewMemoryCollector(metrics *CommonProbeMetrics) *MemoryCollector {
 	}
 }
 
-// ProcessEvent processes a memory event from the ring buffer
+// ProcessEvent processes a memory event from the ring buffer.
+//
+// Memory-pressure observability moved out of pkg/commonmon in Phase 7
+// (MON-02, D-03): the memory probe is now the self-contained
+// ProbeProvider package pkg/probes/memory. This collector is retained
+// only as a no-op so the MON-03 sibling collector stays structurally
+// symmetric until plan 07-11 lands thermal as its own probe package.
 func (c *MemoryCollector) ProcessEvent(data []byte) error {
-	// Phase 7 MON-02: ProbeProvider interface stub — memory-pressure probe implemented in plugin architecture phase
 	return nil
 }
 
