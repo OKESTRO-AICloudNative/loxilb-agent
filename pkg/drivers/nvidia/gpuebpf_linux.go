@@ -474,7 +474,7 @@ func (e *ebpfMonitorImpl) GetDetailedStatistics() map[string]interface{} {
 
 	// Basic monitor stats
 	result["initialized"] = e.initialized
-	result["device_monitoring_enabled"] = false
+	result["device_monitoring_enabled"] = e.IsDeviceMonitoringEnabled()
 	result["process_stats_count"] = len(e.processStats)
 	result["last_health_check"] = e.lastHealthCheck
 	result["monitoring_mode"] = e.cudaUprobeMonitoringMode

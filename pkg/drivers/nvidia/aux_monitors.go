@@ -31,6 +31,8 @@ package nvidia
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 
 	"github.com/loxilb-io/loxilb-ebpf-agent/options"
@@ -193,23 +195,28 @@ func (a *VLLMCommonMonitors) RegisterMetrics() {
 }
 
 // Start brings the constructed auxiliary monitors online. A monitor that
-// failed to construct (nil field) is skipped; a Start error is logged but
-// never propagated — auxiliary monitors degrade-and-continue (Landmine 5
-// nil-safety contract; preserves the pre-Phase-7 GPUMonitor.Start semantics).
+// failed to construct (nil field) is skipped. All constructed monitors are
+// still attempted and per-monitor warnings are still logged
+// (degrade-and-continue), but Start now aggregates per-monitor start failures
+// with errors.Join and returns the aggregate so the orchestrator's err != nil
+// check (monitor.go:387) is live (WR-08, 07-REVIEW.md).
 func (a *VLLMCommonMonitors) Start(ctx context.Context) error {
 	if a == nil {
 		return nil
 	}
 	a.RegisterMetrics()
+	var errs []error
 	if a.vllmMarkerMon != nil {
 		if err := a.vllmMarkerMon.Start(ctx); err != nil {
 			slog.Warn("[nvidia-aux] failed to start vLLM marker monitor", "error", err.Error())
+			errs = append(errs, fmt.Errorf("vllm marker monitor: %w", err))
 		} else {
 			slog.Info("[nvidia-aux] vLLM production monitoring enabled")
 		}
 	} else if a.vllmHelloMon != nil {
 		if err := a.vllmHelloMon.Start(ctx); err != nil {
 			slog.Warn("[nvidia-aux] failed to start vLLM hello monitor", "error", err.Error())
+			errs = append(errs, fmt.Errorf("vllm hello monitor: %w", err))
 		} else {
 			slog.Info("[nvidia-aux] vLLM hello tracing enabled")
 		}
@@ -217,11 +224,17 @@ func (a *VLLMCommonMonitors) Start(ctx context.Context) error {
 	if a.commonProbeMon != nil {
 		if err := a.commonProbeMon.Start(ctx); err != nil {
 			slog.Warn("[nvidia-aux] failed to start common-probe monitor", "error", err.Error())
+			errs = append(errs, fmt.Errorf("common-probe monitor: %w", err))
 		} else {
 			slog.Info("[nvidia-aux] common-probe (Tier 1) monitoring enabled")
 		}
 	}
-	return nil
+	// WR-08 (07-REVIEW.md): surface aggregated failures so the
+	// orchestrator's err != nil check (monitor.go:387) is live. All
+	// monitors are still attempted (degrade-and-continue); a non-nil
+	// return means at least one auxiliary monitor failed to start.
+	// errors.Join(nil...) returns nil, so the all-success path is unchanged.
+	return errors.Join(errs...)
 }
 
 // Stop shuts the auxiliary monitors down. Best-effort — errors are swallowed
