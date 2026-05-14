@@ -449,6 +449,13 @@ func (o *Options) LoadConfigWithOverrides(cliOverrides map[string]bool) error {
 	cmdLineProbesSchedulerEnabled := o.Probes.Scheduler.Enabled
 	cmdLineProbesMemoryEnabled := o.Probes.Memory.Enabled
 	cmdLineProbesThermalEnabled := o.Probes.Thermal.Enabled
+	// WR-02 (07-REVIEW.md): Probes.Network has NO CLI override here by
+	// design. main.go does not register a --probes-network-enabled cobra
+	// flag — the network probe package does not exist yet (its relocation
+	// from pkg/commonmon is deferred to Phase 7.x per main.go's flag-block
+	// comment). With no CLI flag there is nothing to save/restore; the
+	// Network field is set via YAML only. When the network probe lands,
+	// add the flag in main.go AND the save/restore lines here together.
 
 	// Start with defaults
 	defaults := DefaultOptions()
