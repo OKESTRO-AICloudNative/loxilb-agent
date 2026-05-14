@@ -1123,25 +1123,33 @@ func parseEventFromBytes(data []byte) (*CUDATraceEvent, error) {
 	switch event.Header.EventType {
 	case CUDAEventMalloc, CUDAEventFree, CUDAEventMallocAsync, CUDAEventFreeAsync,
 		CUDAEventMallocHost, CUDAEventFreeHost:
-		binary.Read(buf, binary.LittleEndian, &event.Memory)
-
+		if err := binary.Read(buf, binary.LittleEndian, &event.Memory); err != nil {
+			return nil, fmt.Errorf("decode CUDA memory payload: %w", err)
+		}
 	case CUDAEventMemcpy, CUDAEventMemcpyAsync:
-		binary.Read(buf, binary.LittleEndian, &event.Memcpy)
-
+		if err := binary.Read(buf, binary.LittleEndian, &event.Memcpy); err != nil {
+			return nil, fmt.Errorf("decode CUDA memcpy payload: %w", err)
+		}
 	case CUDAEventMemset, CUDAEventMemsetAsync:
-		binary.Read(buf, binary.LittleEndian, &event.Memset)
-
+		if err := binary.Read(buf, binary.LittleEndian, &event.Memset); err != nil {
+			return nil, fmt.Errorf("decode CUDA memset payload: %w", err)
+		}
 	case CUDAEventKernelLaunch:
-		binary.Read(buf, binary.LittleEndian, &event.Kernel)
-
+		if err := binary.Read(buf, binary.LittleEndian, &event.Kernel); err != nil {
+			return nil, fmt.Errorf("decode CUDA kernel payload: %w", err)
+		}
 	case CUDAEventDeviceSync, CUDAEventStreamSync, CUDAEventEventSync:
-		binary.Read(buf, binary.LittleEndian, &event.Sync)
-
+		if err := binary.Read(buf, binary.LittleEndian, &event.Sync); err != nil {
+			return nil, fmt.Errorf("decode CUDA sync payload: %w", err)
+		}
 	case CUDAEventSetDevice, CUDAEventMemInfo:
-		binary.Read(buf, binary.LittleEndian, &event.Device)
-
+		if err := binary.Read(buf, binary.LittleEndian, &event.Device); err != nil {
+			return nil, fmt.Errorf("decode CUDA device payload: %w", err)
+		}
 	case CUDAEventLeakDetected:
-		binary.Read(buf, binary.LittleEndian, &event.Leak)
+		if err := binary.Read(buf, binary.LittleEndian, &event.Leak); err != nil {
+			return nil, fmt.Errorf("decode CUDA leak payload: %w", err)
+		}
 	}
 
 	return event, nil
