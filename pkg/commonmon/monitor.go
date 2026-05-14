@@ -169,13 +169,6 @@ static int poll_common_probe_ringbuf(struct ring_buffer *rb, int timeout_ms) {
     return ring_buffer__poll(rb, timeout_ms);
 }
 
-// Read single event from ring buffer (non-blocking peek)
-static int read_ringbuf_event(int ringbuf_fd, void *buf, size_t buf_size) {
-    // Use bpf_map_lookup_elem to peek at ring buffer
-    // This is a simplified version - real implementation needs proper ring buffer handling
-    return -1; // Not implemented yet - requires complex ring buffer logic
-}
-
 // Cleanup ring buffer
 static void close_common_probe_ringbuf(struct ring_buffer *rb) {
     if (rb) {
@@ -476,7 +469,7 @@ func (m *CommonMonitor) loadNetworkProbes() error {
 	if m.networkKprobeObj == nil {
 		return fmt.Errorf("failed to load network kprobe BPF object from %s", m.config.NetworkKprobePath)
 	}
-	slog.Info("[CommonMon] ✅ Loaded network kprobe BPF object", "path", m.config.NetworkKprobePath)
+	slog.Info("[CommonMon] Loaded network kprobe BPF object", "path", m.config.NetworkKprobePath)
 
 	// Attach kprobe to tcp_sendmsg
 	cProgSend := C.CString("tier1_tcp_sendmsg")
@@ -490,7 +483,7 @@ func (m *CommonMonitor) loadNetworkProbes() error {
 		m.networkKprobeObj = nil
 		return fmt.Errorf("failed to attach kprobe to tcp_sendmsg")
 	}
-	slog.Info("[CommonMon] ✅ Attached kprobe to tcp_sendmsg")
+	slog.Info("[CommonMon] Attached kprobe to tcp_sendmsg")
 
 	// Attach kretprobe to tcp_sendmsg for latency measurement
 	cProgSendRet := C.CString("tier1_tcp_sendmsg_ret")
@@ -498,10 +491,10 @@ func (m *CommonMonitor) loadNetworkProbes() error {
 
 	m.kretprobeSendMsg = C.attach_kretprobe(m.networkKprobeObj, cProgSendRet, cFuncSend)
 	if m.kretprobeSendMsg == nil {
-		slog.Warn("[CommonMon] ⚠️  Failed to attach kretprobe to tcp_sendmsg (latency tracking disabled)")
+		slog.Warn("[CommonMon] Failed to attach kretprobe to tcp_sendmsg (latency tracking disabled)")
 		// Don't fail - kretprobe is optional for latency tracking
 	} else {
-		slog.Info("[CommonMon] ✅ Attached kretprobe to tcp_sendmsg (latency tracking enabled)")
+		slog.Info("[CommonMon] Attached kretprobe to tcp_sendmsg (latency tracking enabled)")
 	}
 
 	// Attach kprobe to tcp_recvmsg
@@ -518,7 +511,7 @@ func (m *CommonMonitor) loadNetworkProbes() error {
 		m.networkKprobeObj = nil
 		return fmt.Errorf("failed to attach kprobe to tcp_recvmsg")
 	}
-	slog.Info("[CommonMon] ✅ Attached kprobe to tcp_recvmsg")
+	slog.Info("[CommonMon] Attached kprobe to tcp_recvmsg")
 
 	// Attach kprobe to tcp_retransmit_skb
 	cProgRetrans := C.CString("tier1_tcp_retransmit")
@@ -537,7 +530,7 @@ func (m *CommonMonitor) loadNetworkProbes() error {
 		m.networkKprobeObj = nil
 		return fmt.Errorf("failed to attach kprobe to tcp_retransmit_skb")
 	}
-	slog.Info("[CommonMon] ✅ Attached kprobe to tcp_retransmit_skb")
+	slog.Info("[CommonMon] Attached kprobe to tcp_retransmit_skb")
 
 	// Attach kprobe to tcp_v4_connect for connection establishment
 	cProgConnect := C.CString("tier1_tcp_v4_connect")
@@ -547,10 +540,10 @@ func (m *CommonMonitor) loadNetworkProbes() error {
 
 	m.kprobeConnect = C.attach_kprobe(m.networkKprobeObj, cProgConnect, cFuncConnect)
 	if m.kprobeConnect == nil {
-		slog.Warn("[CommonMon] ⚠️  Failed to attach kprobe to tcp_v4_connect (connection tracking limited)")
+		slog.Warn("[CommonMon] Failed to attach kprobe to tcp_v4_connect (connection tracking limited)")
 		// Don't fail - connection tracking is optional
 	} else {
-		slog.Info("[CommonMon] ✅ Attached kprobe to tcp_v4_connect")
+		slog.Info("[CommonMon] Attached kprobe to tcp_v4_connect")
 
 		// Attach kretprobe for connection success
 		cProgConnectRet := C.CString("tier1_tcp_v4_connect_ret")
@@ -558,9 +551,9 @@ func (m *CommonMonitor) loadNetworkProbes() error {
 
 		m.kretprobeConnect = C.attach_kretprobe(m.networkKprobeObj, cProgConnectRet, cFuncConnect)
 		if m.kretprobeConnect == nil {
-			slog.Warn("[CommonMon] ⚠️  Failed to attach kretprobe to tcp_v4_connect")
+			slog.Warn("[CommonMon] Failed to attach kretprobe to tcp_v4_connect")
 		} else {
-			slog.Info("[CommonMon] ✅ Attached kretprobe to tcp_v4_connect (connection establishment tracking enabled)")
+			slog.Info("[CommonMon] Attached kretprobe to tcp_v4_connect (connection establishment tracking enabled)")
 		}
 	}
 
@@ -572,10 +565,10 @@ func (m *CommonMonitor) loadNetworkProbes() error {
 
 	m.kprobeClose = C.attach_kprobe(m.networkKprobeObj, cProgClose, cFuncClose)
 	if m.kprobeClose == nil {
-		slog.Warn("[CommonMon] ⚠️  Failed to attach kprobe to tcp_close (connection termination tracking limited)")
+		slog.Warn("[CommonMon] Failed to attach kprobe to tcp_close (connection termination tracking limited)")
 		// Don't fail - connection tracking is optional
 	} else {
-		slog.Info("[CommonMon] ✅ Attached kprobe to tcp_close")
+		slog.Info("[CommonMon] Attached kprobe to tcp_close")
 	}
 
 	// Get ring buffer FD
@@ -588,7 +581,7 @@ func (m *CommonMonitor) loadNetworkProbes() error {
 		return fmt.Errorf("failed to get ring buffer FD")
 	}
 	m.ringbufFD = int(ringbufFD)
-	slog.Info("[CommonMon] ✅ Ring buffer FD acquired", "ringbuf_fd", m.ringbufFD)
+	slog.Info("[CommonMon] Ring buffer FD acquired", "ringbuf_fd", m.ringbufFD)
 
 	// Register monitor and get handle (avoids CGO pointer issues)
 	m.handle = registerCommonMonitor(m)
@@ -600,7 +593,7 @@ func (m *CommonMonitor) loadNetworkProbes() error {
 		unregisterCommonMonitor(m.handle)
 		return fmt.Errorf("failed to create ring buffer reader")
 	}
-	slog.Info("[CommonMon] ✅ Ring buffer reader created successfully")
+	slog.Info("[CommonMon] Ring buffer reader created successfully")
 
 	// Get BPF map FDs
 	cStatsMap := C.CString("tier1_stats_map")
@@ -617,10 +610,10 @@ func (m *CommonMonitor) loadNetworkProbes() error {
 	// Pass BPF map FDs to network collector for reading
 	if m.networkCollector != nil {
 		m.networkCollector.SetBPFMapFDs(m.statsMapFD, m.connTrackerFD)
-		slog.Info("[CommonMon] ✅ BPF map FDs passed to NetworkCollector")
+		slog.Info("[CommonMon] BPF map FDs passed to NetworkCollector")
 	}
 
-	slog.Info("[CommonMon] ✅ Network probes loaded and attached successfully")
+	slog.Info("[CommonMon] Network probes loaded and attached successfully")
 	return nil
 }
 
@@ -837,7 +830,7 @@ func (m *CommonMonitor) cleanup() {
 	// Detach network probes
 	if m.config.EnableNetwork {
 		m.detachNetworkProbes()
-		slog.Info("[CommonMon] ✅ Network probes detached")
+		slog.Info("[CommonMon] Network probes detached")
 	}
 
 	// Reset FDs
