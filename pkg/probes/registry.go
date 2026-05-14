@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"sync"
 
 	"golang.org/x/sync/errgroup"
@@ -81,6 +82,21 @@ func (r *Registry) GetAll() map[string]ProbeProvider {
 		result[k] = v
 	}
 	return result
+}
+
+// Names returns a stable (sorted) slice of registered probe names.
+// Sibling of pkg/drivers.Registry.Names — used by main.go to pre-create
+// the agent_plugin_health gauge label tuples before the first /metrics
+// scrape (Phase 7 PLUG-04 Landmine 8).
+func (r *Registry) Names() []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make([]string, 0, len(r.probes))
+	for k := range r.probes {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // LoadAndAttachAll calls LoadProbes then AttachProbes on every probe.

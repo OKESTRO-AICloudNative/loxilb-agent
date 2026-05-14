@@ -16,12 +16,20 @@
  * limitations under the License.
  */
 
-package gpumon
+package nvidia
 
 // Phase 3 Plan 02 (DEP-01) — replaces 86 inline-CGO wrappers and the former
 // link-flag against the NVML library with the github.com/NVIDIA/go-nvml typed
 // binding. libnvidia-ml.so is now loaded at runtime via dlopen by go-nvml,
 // so the agent builds without libnvidia-ml-dev installed.
+//
+// Phase 7 PLUG-05 Plan A (D-04) — relocated from pkg/gpumon/nvml_linux.go.
+// package rename gpumon -> nvidia; the orchestrator-shared GPUMetrics /
+// ProcessMetrics / HealthScore types stay in pkg/gpumon and are referenced
+// via the `gpumon` import alias. The NVMLMonitor interface (D-13) is DELETED
+// from pkg/gpumon/types.go — NewNVMLMonitorReal now returns the concrete
+// *nvmlMonitorImpl, which the NVIDIADriver adapter in driver.go wraps to
+// implement pkg/drivers.DeviceDriver + the 3 sub-interfaces (D-09).
 //
 // Throttle reason mapping (former C #defines -> go-nvml constants):
 //   GPU_IDLE       (0x01) -> nvml.ClocksThrottleReasonGpuIdle
@@ -39,7 +47,7 @@ import (
 	"time"
 
 	"github.com/NVIDIA/go-nvml/pkg/nvml"
-	"github.com/loxilb-io/loxilb-ebpf-agent/options"
+	gpumon "github.com/loxilb-io/loxilb-ebpf-agent/pkg/gpumon"
 )
 
 // NVMLConfig holds configuration for NVML monitor
@@ -58,7 +66,9 @@ func DefaultNVMLConfig() *NVMLConfig {
 	}
 }
 
-// nvmlMonitorImpl implements NVMLMonitor interface
+// nvmlMonitorImpl is the internal NVML access surface. Phase 7 D-13 deleted
+// the pkg/gpumon NVMLMonitor interface — the NVIDIADriver adapter in driver.go
+// wraps *nvmlMonitorImpl to satisfy pkg/drivers.DeviceDriver + sub-interfaces.
 type nvmlMonitorImpl struct {
 	config      *NVMLConfig
 	initialized bool
@@ -70,8 +80,8 @@ type nvmlMonitorImpl struct {
 
 	deviceCount  int
 	devices      []nvml.Device
-	deviceStats  map[int]*GPUMetrics
-	processStats map[uint32]*ProcessMetrics // Per-process memory from NVML
+	deviceStats  map[int]*gpumon.GPUMetrics
+	processStats map[uint32]*gpumon.ProcessMetrics // Per-process memory from NVML
 	statsMu      sync.RWMutex
 
 	// pollingTicker is the NVML polling ticker. Promoted from a local in
@@ -81,16 +91,18 @@ type nvmlMonitorImpl struct {
 	pollingTicker *time.Ticker
 }
 
-// NewNVMLMonitorReal creates a real NVML monitor implementation
-func NewNVMLMonitorReal(config *NVMLConfig) (NVMLMonitor, error) {
+// NewNVMLMonitorReal creates a real NVML monitor implementation. Phase 7
+// D-13: returns the concrete *nvmlMonitorImpl (the NVMLMonitor interface
+// is deleted). driver.go's NVIDIADriver wraps this.
+func NewNVMLMonitorReal(config *NVMLConfig) (*nvmlMonitorImpl, error) {
 	if config == nil {
 		config = DefaultNVMLConfig()
 	}
 
 	return &nvmlMonitorImpl{
 		config:       config,
-		deviceStats:  make(map[int]*GPUMetrics),
-		processStats: make(map[uint32]*ProcessMetrics),
+		deviceStats:  make(map[int]*gpumon.GPUMetrics),
+		processStats: make(map[uint32]*gpumon.ProcessMetrics),
 	}, nil
 }
 
@@ -116,7 +128,7 @@ func (n *nvmlMonitorImpl) Start(ctx context.Context) error {
 			slog.Warn("nvml unavailable — GPU device metrics will be empty",
 				"error", nvml.ErrorString(rc))
 			n.deviceCount = 0
-			n.deviceStats = make(map[int]*GPUMetrics)
+			n.deviceStats = make(map[int]*gpumon.GPUMetrics)
 			n.running = true
 			// No pollLoop spawned — short-circuit per D-02 step 4.
 			return nil
@@ -185,10 +197,10 @@ func (n *nvmlMonitorImpl) Stop() error {
 }
 
 // GetDeviceStats returns current device statistics
-func (n *nvmlMonitorImpl) GetDeviceStats() map[int]*GPUMetrics {
+func (n *nvmlMonitorImpl) GetDeviceStats() map[int]*gpumon.GPUMetrics {
 	n.statsMu.RLock()
 	defer n.statsMu.RUnlock()
-	result := make(map[int]*GPUMetrics, len(n.deviceStats))
+	result := make(map[int]*gpumon.GPUMetrics, len(n.deviceStats))
 	for id, stats := range n.deviceStats {
 		sc := *stats
 		result[id] = &sc
@@ -248,7 +260,7 @@ func (n *nvmlMonitorImpl) shouldMonitorDevice(i int) bool {
 
 // collectDeviceStats reads metrics from all GPU devices
 func (n *nvmlMonitorImpl) collectDeviceStats() {
-	newStats := make(map[int]*GPUMetrics)
+	newStats := make(map[int]*gpumon.GPUMetrics)
 	slog.Debug("nvml collectDeviceStats", "device_count", n.deviceCount)
 	for i := 0; i < n.deviceCount; i++ {
 		if !n.shouldMonitorDevice(i) {
@@ -281,9 +293,9 @@ const throttleMaskAny = nvml.ClocksThrottleReasonHwThermalSlowdown |
 	nvml.ClocksThrottleReasonHwSlowdown
 
 // collectDeviceMetrics collects metrics for a single device
-func (n *nvmlMonitorImpl) collectDeviceMetrics(deviceIndex int) *GPUMetrics {
+func (n *nvmlMonitorImpl) collectDeviceMetrics(deviceIndex int) *gpumon.GPUMetrics {
 	device := n.devices[deviceIndex]
-	metrics := &GPUMetrics{DeviceID: deviceIndex, LastUpdate: time.Now()}
+	metrics := &gpumon.GPUMetrics{DeviceID: deviceIndex, LastUpdate: time.Now()}
 
 	if name, rc := device.GetName(); rc == nvml.SUCCESS {
 		metrics.DeviceName = name
@@ -321,7 +333,7 @@ func (n *nvmlMonitorImpl) collectDeviceMetrics(deviceIndex int) *GPUMetrics {
 
 // collectProcessStats collects per-process GPU memory usage from NVML
 func (n *nvmlMonitorImpl) collectProcessStats() {
-	newProcessStats := make(map[uint32]*ProcessMetrics)
+	newProcessStats := make(map[uint32]*gpumon.ProcessMetrics)
 
 	slog.Debug("nvml collectProcessStats start", "device_count", n.deviceCount)
 
@@ -343,7 +355,7 @@ func (n *nvmlMonitorImpl) collectProcessStats() {
 				// Process spanning multiple GPUs: sum memory.
 				existing.GPUMemoryAllocated += memUsed
 			} else {
-				newProcessStats[pid] = &ProcessMetrics{
+				newProcessStats[pid] = &gpumon.ProcessMetrics{
 					PID:                pid,
 					GPUDeviceID:        i,
 					GPUMemoryAllocated: memUsed,
@@ -360,10 +372,10 @@ func (n *nvmlMonitorImpl) collectProcessStats() {
 }
 
 // GetProcessMetrics returns per-process GPU memory metrics from NVML
-func (n *nvmlMonitorImpl) GetProcessMetrics() map[uint32]*ProcessMetrics {
+func (n *nvmlMonitorImpl) GetProcessMetrics() map[uint32]*gpumon.ProcessMetrics {
 	n.statsMu.RLock()
 	defer n.statsMu.RUnlock()
-	result := make(map[uint32]*ProcessMetrics, len(n.processStats))
+	result := make(map[uint32]*gpumon.ProcessMetrics, len(n.processStats))
 	for pid, metrics := range n.processStats {
 		mc := *metrics
 		result[pid] = &mc
@@ -372,7 +384,7 @@ func (n *nvmlMonitorImpl) GetProcessMetrics() map[uint32]*ProcessMetrics {
 }
 
 // GetDeviceMetrics returns metrics for a specific device
-func (n *nvmlMonitorImpl) GetDeviceMetrics(deviceID int) (*GPUMetrics, error) {
+func (n *nvmlMonitorImpl) GetDeviceMetrics(deviceID int) (*gpumon.GPUMetrics, error) {
 	n.statsMu.RLock()
 	defer n.statsMu.RUnlock()
 	metrics, ok := n.deviceStats[deviceID]
@@ -383,132 +395,21 @@ func (n *nvmlMonitorImpl) GetDeviceMetrics(deviceID int) (*GPUMetrics, error) {
 	return &mc, nil
 }
 
-// SimpleHealthScoreConfig holds configuration for simple health scoring (nvml-based).
-// Defaults: temp 75/85 C, mem 0.85/0.95, util 0.90, ECC 10, weights sum to 1.0.
-type SimpleHealthScoreConfig struct {
-	TempWarning       int32
-	TempCritical      int32
-	MemoryWarning     float64
-	MemoryCritical    float64
-	UtilizationHigh   float64
-	ECCErrorThreshold uint64
-	WeightTemperature float64
-	WeightMemory      float64
-	WeightUtilization float64
-	WeightThrottling  float64
-	WeightErrors      float64
-}
-
-// DefaultHealthScoreConfig returns default health scoring configuration
-func DefaultHealthScoreConfig() *SimpleHealthScoreConfig {
-	return &SimpleHealthScoreConfig{
-		TempWarning:       75,
-		TempCritical:      85,
-		MemoryWarning:     0.85,
-		MemoryCritical:    0.95,
-		UtilizationHigh:   0.90,
-		ECCErrorThreshold: 10,
-		WeightTemperature: 0.25,
-		WeightMemory:      0.30,
-		WeightUtilization: 0.20,
-		WeightThrottling:  0.15,
-		WeightErrors:      0.10,
-	}
-}
-
-// CalculateHealthScore computes health score for a GPU device
-func CalculateHealthScore(metrics *GPUMetrics, config *SimpleHealthScoreConfig) *HealthScore {
-	if config == nil {
-		config = DefaultHealthScoreConfig()
-	}
-	score := &HealthScore{LastUpdate: time.Now()}
-
-	// Temperature: 1.0 cool, 0.0 critical, linear between warning and critical.
-	if metrics.Temperature <= config.TempWarning {
-		score.Temperature = 1.0
-	} else if metrics.Temperature >= config.TempCritical {
-		score.Temperature = 0.0
-	} else {
-		score.Temperature = float64(config.TempCritical-metrics.Temperature) /
-			float64(config.TempCritical-config.TempWarning)
-	}
-
-	// Memory: 1.0 plenty free, 0.0 full.
-	if metrics.MemoryTotal > 0 {
-		usedRatio := float64(metrics.MemoryUsed) / float64(metrics.MemoryTotal)
-		switch {
-		case usedRatio <= config.MemoryWarning:
-			score.Memory = 1.0 - (usedRatio/config.MemoryWarning)*0.3 // 1.0 -> 0.7
-		case usedRatio >= config.MemoryCritical:
-			score.Memory = 0.0
-		default:
-			score.Memory = 0.7 * (config.MemoryCritical - usedRatio) /
-				(config.MemoryCritical - config.MemoryWarning)
-		}
-	} else {
-		score.Memory = 0.5 // unknown
-	}
-
-	// GPU utilization (higher = lower availability).
-	utilRatio := float64(metrics.GPUUtilization) / 100.0
-	if utilRatio <= config.UtilizationHigh {
-		score.GPU = 1.0 - (utilRatio * 0.3) // 1.0 -> 0.7
-	} else {
-		score.GPU = 0.7 * (1.0 - utilRatio) / (1.0 - config.UtilizationHigh)
-	}
-
-	// Throttling: binary.
-	score.Throttling = metrics.IsThrottling
-	throttleScore := 1.0
-	if metrics.IsThrottling {
-		throttleScore = 0.0
-	}
-
-	// ECC errors: 1.0 none, 0.0 at/above threshold.
-	errorScore := 1.0
-	if metrics.ECCErrors > 0 {
-		if metrics.ECCErrors >= config.ECCErrorThreshold {
-			errorScore = 0.0
-		} else {
-			errorScore = 1.0 - float64(metrics.ECCErrors)/float64(config.ECCErrorThreshold)
-		}
-	}
-	score.ErrorRate = 1.0 - errorScore
-
-	score.Overall = score.Temperature*config.WeightTemperature +
-		score.Memory*config.WeightMemory +
-		score.GPU*config.WeightUtilization +
-		throttleScore*config.WeightThrottling +
-		errorScore*config.WeightErrors
-
-	// Phase 5 CONF-02: HealthScoreMin (default zero-point-four) cutoff is
-	// operator-tunable via options.Cfg().Thresholds.HealthScoreMin.
-	// Defensive nil guard for callers that bypass NewGPUMonitor.
-	healthScoreMin := 0.4
-	if c := options.Cfg(); c != nil {
-		healthScoreMin = c.Thresholds.HealthScoreMin
-	}
-	switch {
-	case score.Overall >= 0.7 && !metrics.IsThrottling:
-		score.Recommendation = "ROUTE_HERE"
-	case score.Overall >= healthScoreMin && !metrics.IsThrottling:
-		score.Recommendation = "ROUTE_IF_NEEDED"
-	case score.Overall >= 0.2:
-		score.Recommendation = "AVOID"
-	default:
-		score.Recommendation = "DO_NOT_ROUTE"
-	}
-	return score
-}
-
-// CalculateAllHealthScores computes health scores for all monitored devices
-func (n *nvmlMonitorImpl) CalculateAllHealthScores(config *SimpleHealthScoreConfig) map[int]*HealthScore {
+// CalculateAllHealthScores computes health scores for all monitored devices.
+//
+// Phase 7 PLUG-05 Plan A: the SimpleHealthScoreConfig type + the
+// CalculateHealthScore function stay in pkg/gpumon (consumed by the
+// orchestrator's grpc.go / prometheus.go on the TEST-00 golden path —
+// D-04 forbids any behavior change to that contract). This driver-side
+// helper delegates to gpumon.CalculateHealthScore so the scoring math
+// has exactly one definition.
+func (n *nvmlMonitorImpl) CalculateAllHealthScores(config *gpumon.SimpleHealthScoreConfig) map[int]*gpumon.HealthScore {
 	n.statsMu.RLock()
 	defer n.statsMu.RUnlock()
 
-	scores := make(map[int]*HealthScore, len(n.deviceStats))
+	scores := make(map[int]*gpumon.HealthScore, len(n.deviceStats))
 	for id, metrics := range n.deviceStats {
-		scores[id] = CalculateHealthScore(metrics, config)
+		scores[id] = gpumon.CalculateHealthScore(metrics, config)
 	}
 
 	return scores

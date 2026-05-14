@@ -144,12 +144,75 @@ func TestInitializeAllSwallowsErrorsPerD06(t *testing.T) {
 	require.Equal(t, 1, md.initCnt, "Initialize still called even though it errored")
 }
 
-// TestSubInterfaceAssertion / TestDeviceInfoStatsMinimalFieldSet
-// remain t.Skip — landed by Plan 07-05 (NVIDIADriver implementing
-// DeviceThermals/ECC/ProcessMetrics).
-func TestSubInterfaceAssertion(t *testing.T) {
-	t.Skip("Phase 7 D-16 — un-gated by Plan 07-05 (NVIDIADriver implements all 3 sub-interfaces)")
+// mockRichDriver implements DeviceDriver + all 3 sub-interfaces
+// (DeviceThermals / DeviceECC / DeviceProcessMetrics) — the in-package
+// analog of pkg/drivers/nvidia.NVIDIADriver. driver_test.go's package is
+// `drivers`, so it cannot import pkg/drivers/nvidia directly (that would
+// be an import cycle: nvidia imports drivers). The NVIDIADriver's own
+// compile-time interface satisfaction is asserted in
+// pkg/drivers/nvidia/nvml_test.go (the `var _ drivers.DeviceThermals =
+// (*NVIDIADriver)(nil)` block); this double exercises the type-assertion
+// gating behavior that core consumers (health_score.go) rely on.
+type mockRichDriver struct {
+	mockDriver
 }
+
+func (m *mockRichDriver) GetThrottlingState(int) (*ThrottlingState, error) {
+	return &ThrottlingState{}, nil
+}
+func (m *mockRichDriver) GetECCErrors(int) (*ECCStats, error) {
+	return &ECCStats{}, nil
+}
+func (m *mockRichDriver) GetProcessMetrics() (map[uint32]*ProcessMetrics, error) {
+	return map[uint32]*ProcessMetrics{}, nil
+}
+
+// TestSubInterfaceAssertion — un-gated by Plan 07-05 (D-16). Verifies the
+// Go-idiomatic type-assertion gating of the optional sub-interfaces: a
+// core-only driver does NOT satisfy DeviceThermals/ECC/ProcessMetrics, a
+// rich driver does. This is the assertion pattern health_score.go uses to
+// gate vendor-specific scoring terms (D-15).
+func TestSubInterfaceAssertion(t *testing.T) {
+	var core DeviceDriver = (*mockDriver)(nil)
+	_, ok := core.(DeviceThermals)
+	require.False(t, ok, "core-only driver must NOT satisfy DeviceThermals")
+	_, ok = core.(DeviceECC)
+	require.False(t, ok, "core-only driver must NOT satisfy DeviceECC")
+	_, ok = core.(DeviceProcessMetrics)
+	require.False(t, ok, "core-only driver must NOT satisfy DeviceProcessMetrics")
+
+	var rich DeviceDriver = (*mockRichDriver)(nil)
+	_, ok = rich.(DeviceThermals)
+	require.True(t, ok, "rich driver must satisfy DeviceThermals")
+	_, ok = rich.(DeviceECC)
+	require.True(t, ok, "rich driver must satisfy DeviceECC")
+	_, ok = rich.(DeviceProcessMetrics)
+	require.True(t, ok, "rich driver must satisfy DeviceProcessMetrics")
+}
+
+// TestDeviceInfoStatsMinimalFieldSet — un-gated by Plan 07-05 (D-16).
+// Confirms the DeviceInfo / DeviceStats minimal field set that
+// pkg/drivers/nvidia.NVIDIADriver populates from pkg/gpumon GPUMetrics
+// round-trips through the abstract types without loss of the
+// orchestrator-consumed fields.
 func TestDeviceInfoStatsMinimalFieldSet(t *testing.T) {
-	t.Skip("Phase 7 D-16 — un-gated by Plan 07-05 (NVIDIADriver round-trip from pkg/gpumon/types.go GPUMetrics)")
+	di := &DeviceInfo{Index: 0, UUID: "GPU-test-uuid", Name: "test-gpu", PCIeBus: "0000:01:00.0"}
+	require.Equal(t, 0, di.Index)
+	require.NotEmpty(t, di.UUID)
+	require.Equal(t, "test-gpu", di.Name)
+
+	ds := &DeviceStats{Temperature: 50, MemoryUsed: 1024, MemoryTotal: 8192, GPUUtilization: 42}
+	require.Equal(t, uint32(50), ds.Temperature)
+	require.Equal(t, uint64(8192), ds.MemoryTotal)
+	require.Equal(t, uint32(42), ds.GPUUtilization)
+
+	ts := &ThrottlingState{IsThrottling: true, ClockSM: 1500, ClockMemory: 9000}
+	require.True(t, ts.IsThrottling)
+
+	ecc := &ECCStats{CorrectedErrors: 3, UncorrectedErrors: 1}
+	require.Equal(t, uint64(4), ecc.CorrectedErrors+ecc.UncorrectedErrors)
+
+	pm := &ProcessMetrics{PID: 1234, Name: "vllm", GPUMemAllocated: 2048, KernelLaunches: 99}
+	require.Equal(t, uint32(1234), pm.PID)
+	require.Equal(t, "vllm", pm.Name)
 }

@@ -1,6 +1,10 @@
 //go:build linux
 
-package gpumon
+// Phase 7 PLUG-05 Plan A (D-04) — relocated from pkg/gpumon/nvml_graceful_test.go
+// alongside the NVML pair. Test body unchanged: still covers Phase 3 DEP-01 D-02
+// NVML graceful-boot semantics. package rename gpumon -> nvidia only.
+
+package nvidia
 
 import (
 	"bytes"

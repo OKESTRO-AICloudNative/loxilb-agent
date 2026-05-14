@@ -1,7 +1,7 @@
 //go:build !linux
 
 /*
- * Copyright (c) 2024-2025 loxilb-io
+ * Copyright (c) 2024-2026 loxilb-io
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -18,30 +18,13 @@
 
 package gpumon
 
-import (
-	"fmt"
-	"runtime"
-	"time"
-)
+// Phase 7 PLUG-05 Plan A (D-04 / D-14): non-Linux stub pair for
+// nvml_score.go. The SimpleHealthScoreConfig type + CalculateHealthScore
+// function stay in pkg/gpumon (orchestrator TEST-00 golden-path scoring
+// contract). Body preserved VERBATIM from the pre-move pkg/gpumon/nvml_stub.go
+// — Phase 4 STUB-01 invariant: identical exported signatures to nvml_score.go.
 
-// NVMLConfig holds configuration for NVML monitor (stub)
-type NVMLConfig struct {
-	PollingInterval time.Duration
-	DeviceIDs       []int
-	DebugLevel      int
-}
-
-// DefaultNVMLConfig returns default NVML configuration
-func DefaultNVMLConfig() *NVMLConfig {
-	return &NVMLConfig{
-		PollingInterval: 1 * time.Second,
-	}
-}
-
-// NewNVMLMonitorReal returns error on non-Linux platforms
-func NewNVMLMonitorReal(config *NVMLConfig) (NVMLMonitor, error) {
-	return nil, fmt.Errorf("NVML monitoring not supported on %s", runtime.GOOS)
-}
+import "time"
 
 // SimpleHealthScoreConfig holds configuration for health scoring (stub)
 type SimpleHealthScoreConfig struct {

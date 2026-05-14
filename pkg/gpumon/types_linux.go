@@ -48,34 +48,12 @@ func NewEBPFMonitor(opts interface{}) (EBPFMonitor, error) {
 	return NewEBPFMonitorReal(opts)
 }
 
-// NewNVMLMonitor creates an NVML monitor - uses real implementation on Linux
-func NewNVMLMonitor(opts interface{}) (NVMLMonitor, error) {
-	slog.Debug("NewNVMLMonitor called", "opts_type", fmt.Sprintf("%T", opts))
-
-	// Handle *options.Options (from main application)
-	if appOpts, ok := opts.(*options.Options); ok {
-		slog.Debug("converting options.Options to NVMLConfig", "enabled", appOpts.NVML.Enabled)
-		if !appOpts.NVML.Enabled {
-			slog.Debug("nvml disabled in config, using mock")
-			return &mockNVMLMonitor{}, nil
-		}
-		config := &NVMLConfig{
-			PollingInterval: appOpts.NVML.PollingInterval,
-			DeviceIDs:       nil, // Monitor all devices by default
-		}
-		return NewNVMLMonitorReal(config)
-	}
-
-	// Handle direct *NVMLConfig (from gpumon package)
-	if config, ok := opts.(*NVMLConfig); ok {
-		slog.Debug("using direct NVMLConfig")
-		return NewNVMLMonitorReal(config)
-	}
-
-	// Fall back to mock for development/testing
-	slog.Warn("NewNVMLMonitor: unknown opts type, using mock implementation", "opts_type", fmt.Sprintf("%T", opts))
-	return &mockNVMLMonitor{}, nil
-}
+// NewNVMLMonitor DELETED in Phase 7 PLUG-05 Plan A (D-13). The NVML monitor
+// implementation moved to pkg/drivers/nvidia/ and the orchestrator no longer
+// constructs it directly — main.go does drivers.Register("nvidia",
+// nvidia.New(opts)) and pkg/gpumon/monitor.go consumes it via
+// driversReg.Get("nvidia"). The NVMLConfig / NewNVMLMonitorReal symbols this
+// factory used now live in package nvidia.
 
 // Note: NewPrometheusExporter and NewGRPCServer factory functions are defined
 // in prometheus.go and grpc.go respectively to keep related code together.
