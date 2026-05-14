@@ -20,10 +20,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 
 	"golang.org/x/sync/errgroup"
 )
+
+// PluginHealthSink mirrors pkg/drivers.PluginHealthSink (decoupled
+// from gpumon's concrete exporter type — narrow interface satisfied
+// structurally).
+type PluginHealthSink interface {
+	SetPluginState(name, kind, state string)
+}
 
 // Registry manages registered ProbeProvider plugins.
 //
@@ -76,23 +84,43 @@ func (r *Registry) GetAll() map[string]ProbeProvider {
 }
 
 // LoadAndAttachAll calls LoadProbes then AttachProbes on every probe.
-// Plan 07-03 stub: fail-fast on first error.
-// Plan 07-04 will replace the body with the full degrade-and-continue
-// path per D-06 (soft-failure: failing probes are logged + marked
-// failed; the agent keeps running). This is the soft-failure path of
-// the Landmine 10 dichotomy.
-func (r *Registry) LoadAndAttachAll(ctx context.Context) error {
+// Failed probes are reported via the recordErr callback (D-06 degrade-
+// and-continue — soft-failure path of the Landmine 10 dichotomy; the
+// hard-failure path is StartAll, where runtime probe errors cancel
+// sibling errgroup workers).
+//
+// REVISION ITER-2 Option A: recordErr is supplied as a callback so
+// pkg/probes does NOT import pkg/gpumon (break-the-cycle). If
+// recordErr is nil, failures are logged via slog.Warn only. health
+// may also be nil during testing.
+func (r *Registry) LoadAndAttachAll(ctx context.Context, recordErr func(name string, err error), health PluginHealthSink) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	for name, p := range r.probes {
 		if err := p.LoadProbes(ctx); err != nil {
-			return fmt.Errorf("probe %s load: %w", name, err)
+			slog.Warn("plugin disabled", "name", name, "kind", "probe", "phase", "load", "err", err)
+			if recordErr != nil {
+				recordErr(name, fmt.Errorf("load: %w", err))
+			}
+			if health != nil {
+				health.SetPluginState(name, "probe", "failed")
+			}
+			continue
 		}
 		if err := p.AttachProbes(ctx); err != nil {
-			return fmt.Errorf("probe %s attach: %w", name, err)
+			slog.Warn("plugin disabled", "name", name, "kind", "probe", "phase", "attach", "err", err)
+			if recordErr != nil {
+				recordErr(name, fmt.Errorf("attach: %w", err))
+			}
+			if health != nil {
+				health.SetPluginState(name, "probe", "failed")
+			}
+			continue
+		}
+		if health != nil {
+			health.SetPluginState(name, "probe", "healthy")
 		}
 	}
-	return nil
 }
 
 // StartAll spawns each probe's Start(ctx, sink) on the provided errgroup.

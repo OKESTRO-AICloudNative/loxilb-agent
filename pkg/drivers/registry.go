@@ -19,8 +19,21 @@ package drivers
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"sync"
 )
+
+// PluginHealthSink updates the agent_plugin_health gauge for a single
+// plugin. Implemented by *gpumon.prometheusExporterImpl (Plan 07-04
+// wired into the orchestrator via GPUMonitor.UseDriversRegistry).
+//
+// Decoupled here so pkg/drivers/ does not import pkg/gpumon's exporter
+// type directly — the orchestrator (pkg/gpumon/monitor.go) provides
+// the concrete implementation at runtime through method-set
+// satisfaction (structural typing).
+type PluginHealthSink interface {
+	SetPluginState(name, kind, state string)
+}
 
 // Registry manages registered DeviceDriver plugins.
 //
@@ -34,9 +47,8 @@ import (
 //
 // Phase 7 D-06 inversion: unlike MonitorRegistry.StartAll which fails
 // fast on first error, InitializeAll degrades-and-continues — failing
-// drivers are logged + marked failed in agent_plugin_health, and the
-// agent keeps running. Plan 07-04 wires the health hookup; this Plan
-// 07-03 ships the fail-fast stub body.
+// drivers are logged, reported via the recordErr callback, and marked
+// failed in agent_plugin_health, and the agent keeps running.
 type Registry struct {
 	mu      sync.RWMutex
 	drivers map[string]DeviceDriver
@@ -82,18 +94,38 @@ func (r *Registry) GetAll() map[string]DeviceDriver {
 }
 
 // InitializeAll calls Initialize on every registered driver.
-// Plan 07-03 stub: fail-fast on first error.
-// Plan 07-04 will REPLACE the body with the full degrade-and-continue
-// path (slog.Warn + gpumon.RecordPluginError + plugin_health.SetState).
-func (r *Registry) InitializeAll(ctx context.Context) error {
+// Failed drivers are reported via the recordErr callback (which the
+// orchestrator wires to gpumon.MakePluginErrorRecorder) and marked
+// failed in agent_plugin_health via the health sink (D-06 degrade-
+// and-continue). The agent keeps running with the remaining drivers.
+//
+// Inverts the MonitorRegistry.StartAll fail-fast semantics
+// (pkg/aimon/common/monitor_interface.go:250-259). Plan 07-04
+// implementation per CONTEXT.md D-06 + Phase 3 DEP-01 D-02 NVML
+// graceful-boot precedent.
+//
+// REVISION ITER-2 Option A: recordErr is supplied as a callback so
+// pkg/drivers does NOT import pkg/gpumon (break-the-cycle). If
+// recordErr is nil, failures are logged via slog.Warn only.
+// health may also be nil during testing.
+func (r *Registry) InitializeAll(ctx context.Context, recordErr func(name string, err error), health PluginHealthSink) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	for name, d := range r.drivers {
 		if err := d.Initialize(ctx); err != nil {
-			return fmt.Errorf("driver %s initialize: %w", name, err)
+			slog.Warn("plugin disabled", "name", name, "kind", "driver", "err", err)
+			if recordErr != nil {
+				recordErr(name, err)
+			}
+			if health != nil {
+				health.SetPluginState(name, "driver", "failed")
+			}
+			continue
+		}
+		if health != nil {
+			health.SetPluginState(name, "driver", "healthy")
 		}
 	}
-	return nil
 }
 
 // ShutdownAll calls Shutdown on every registered driver, best-effort.

@@ -17,6 +17,7 @@
 package gpumon
 
 import (
+	"fmt"
 	"runtime"
 	"runtime/debug"
 	"sync"
@@ -61,15 +62,23 @@ const (
 	ComponentKubernetes  componentName = "kubernetes"
 	ComponentConfig      componentName = "config"
 	ComponentCardinality componentName = "cardinality"
+	ComponentPlugin      componentName = "plugin" // Phase 7 D-06 (amends Phase 6 D-11)
 )
 
 // allComponents is the canonical iteration order used by registerErrorsTotal
-// to pre-create all 8 label sets at zero. Tests assert presence of every
+// to pre-create all label sets at zero. Tests assert presence of every
 // listed value; adding a new value here is the same compile/audit moment as
 // adding the matching Component* constant above.
+//
+// Phase 7 D-06 AMENDS Phase 6 D-11: the allow-list grew from 8 → 9 values
+// with the addition of ComponentPlugin. This is a deliberate, code-review-
+// visible amendment, not a regression — plugin failures (degrade-and-
+// continue per CONTEXT D-06) surface through agent_errors_total{component=
+// "plugin"}.
 var allComponents = []componentName{
 	ComponentNVML, ComponentEBPF, ComponentGRPC, ComponentMCP,
 	ComponentPrometheus, ComponentKubernetes, ComponentConfig, ComponentCardinality,
+	ComponentPlugin, // Phase 7 D-06
 }
 
 // agentErrorsTotal is the package-level singleton incrementer for the
@@ -217,4 +226,45 @@ func installSelfMetrics() {
 		registerErrorsTotal(prometheus.DefaultRegisterer)
 		prometheus.MustRegister(collectors.NewBuildInfoCollector())
 	})
+}
+
+// RecordPluginError increments agent_errors_total{component="plugin"}.
+// Internal helper used by MakePluginErrorRecorder (below) and any
+// pkg/gpumon-internal site that needs to surface a plugin failure.
+//
+// Preserves the Phase 6 D-11 typed-enum invariant: bare-string call
+// sites remain a compile error because componentName stays unexported.
+//
+// NOTE (revision iter-2): pkg/drivers and pkg/probes do NOT call this
+// function directly — they receive a callback constructed by
+// MakePluginErrorRecorder() and invoked with (name, err) arguments.
+// This inverts the dependency direction so the registries never need
+// to import pkg/gpumon (Option A circular-import break).
+func RecordPluginError(err error) { recordError(ComponentPlugin, err) }
+
+// MakePluginErrorRecorder returns a closure of shape
+//
+//	func(name string, err error)
+//
+// that the orchestrator (pkg/gpumon/monitor.go) hands to
+// pkg/drivers/registry.go.InitializeAll and
+// pkg/probes/registry.go.LoadAndAttachAll. The closure wraps the
+// per-plugin name into the error string and forwards through
+// RecordPluginError (component=plugin) — preserving the D-11
+// typed-enum invariant.
+//
+// Why a factory and not a package-level function? The closure
+// captures the (componentName, recordError) pair so that pkg/drivers
+// and pkg/probes do NOT have to name ComponentPlugin or recordError.
+// They see ONLY a generic func(string, error) — zero gpumon types
+// cross the package boundary.
+//
+// Phase 7 PLUG-04 D-06 (revision iter-2 Option A callback).
+func MakePluginErrorRecorder() func(name string, err error) {
+	return func(name string, err error) {
+		if err == nil {
+			return
+		}
+		recordError(ComponentPlugin, fmt.Errorf("plugin %s: %w", name, err))
+	}
 }

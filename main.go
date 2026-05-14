@@ -242,11 +242,15 @@ func runAgent(opts *options.Options, cmd *cobra.Command) error {
 
 	// TODO(07-05): drivers.Register("nvidia", nvidia.New(opts)) once
 	// pkg/drivers/nvidia/ implementation lands.
-	_ = driversReg // staged for Plan 07-05
-	_ = probesReg  // staged for Plans 07-09/10/11
+	// TODO(07-09/10/11): probes.Register("scheduler"|"memory"|"thermal", ...)
+	// once the concrete probe constructors land.
 
-	// TODO(07-04): monitor.UseDriversRegistry(driversReg); monitor.UseProbesRegistry(probesReg)
-	//              once Plan 07-04 lands the orchestrator hooks.
+	// Phase 7 PLUG-04 D-06: hand registries to orchestrator. The
+	// orchestrator's Start path invokes
+	// driversReg.InitializeAll(ctx, gpumon.MakePluginErrorRecorder(), exporter)
+	// (revision iter-2 Option A — pkg/drivers does NOT import pkg/gpumon).
+	monitor.UseDriversRegistry(driversReg)
+	monitor.UseProbesRegistry(probesReg)
 
 	if opts.Drivers.NVIDIA.Enabled {
 		slog.Info("plugin_registered_pending", "name", "nvidia", "kind", "driver",

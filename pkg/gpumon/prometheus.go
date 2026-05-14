@@ -151,6 +151,12 @@ type prometheusExporterImpl struct {
 	// the physical/typed-enum surface, not by workload behaviour.
 	kernelGuard  *BoundedLabelGuard
 	processGuard *BoundedLabelGuard
+
+	// Phase 7 PLUG-04 D-07: agent_plugin_health gauge with bounded
+	// cardinality (|plugins| × {driver,probe} × {healthy,degraded,failed}).
+	// Does NOT route through Phase 6 PROD-04 cardinality LRU (D-13 explicit
+	// carve-out) — the registered plugin set is finite + known at startup.
+	pluginHealth *prometheus.GaugeVec
 }
 
 // NewPrometheusExporter creates a Prometheus exporter - wrapper that handles both real and mock
@@ -585,6 +591,24 @@ func (e *prometheusExporterImpl) initMetrics() {
 		},
 	)
 
+	// Phase 7 PLUG-04 D-07: agent_plugin_health gauge.
+	// Bounded cardinality — labels are (registered plugin name) ×
+	// {driver,probe} × {healthy,degraded,failed}. NOT routed through the
+	// PROD-04 cardinality LRU (D-13 explicit carve-out): the registered
+	// plugin set is finite and known at startup, so there is no
+	// workload-driven label explosion to guard against.
+	e.pluginHealth = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: ns,
+			Name:      "plugin_health",
+			Help: "Plugin health state — 1 if the plugin is in the given state, 0 otherwise. " +
+				"Labels: name (plugin name), kind (driver|probe), state (healthy|degraded|failed). " +
+				"Mutually exclusive states per plugin. Bounded cardinality per D-07 " +
+				"(not routed through PROD-04 LRU).",
+		},
+		[]string{"name", "kind", "state"},
+	)
+
 	// Register all metrics
 	prometheus.MustRegister(
 		e.gpuTemperature,
@@ -625,7 +649,48 @@ func (e *prometheusExporterImpl) initMetrics() {
 		e.kernelThreadExecCount,
 		e.kernelExecutionTime,
 		e.gpuDeviceMonitoringEnabled,
+		// Phase 7 PLUG-04 D-07: plugin lifecycle health
+		e.pluginHealth,
 	)
+}
+
+// ApplyPluginHealth pre-creates all (name, kind, state) tuples at 0.
+// Called from the orchestrator (GPUMonitor.Start) AFTER registries are
+// populated and BEFORE the first /metrics scrape so the first scrape
+// sees a complete label space (avoids Phase 7 Landmine 8: gauge label
+// observability gap).
+//
+// Per D-07: |plugins| × |kinds| × |states| = bounded cardinality, NOT
+// routed through Phase 6 PROD-04 cardinality LRU (D-13 carve-out).
+func (e *prometheusExporterImpl) ApplyPluginHealth(driverNames []string, probeNames []string) {
+	states := []string{"healthy", "degraded", "failed"}
+	for _, name := range driverNames {
+		for _, s := range states {
+			e.pluginHealth.WithLabelValues(name, "driver", s).Set(0)
+		}
+	}
+	for _, name := range probeNames {
+		for _, s := range states {
+			e.pluginHealth.WithLabelValues(name, "probe", s).Set(0)
+		}
+	}
+}
+
+// SetPluginState updates the plugin_health gauge for a single plugin.
+// states are mutually exclusive — setting one state to 1 sets the
+// others to 0. Called by the drivers/probes registries from
+// InitializeAll/LoadAndAttachAll via the PluginHealthSink interface
+// hook (no pkg/gpumon import — narrow interface satisfied implicitly
+// by structural typing).
+func (e *prometheusExporterImpl) SetPluginState(name, kind, newState string) {
+	states := []string{"healthy", "degraded", "failed"}
+	for _, s := range states {
+		if s == newState {
+			e.pluginHealth.WithLabelValues(name, kind, s).Set(1)
+		} else {
+			e.pluginHealth.WithLabelValues(name, kind, s).Set(0)
+		}
+	}
 }
 
 // Start begins the Prometheus HTTP server
