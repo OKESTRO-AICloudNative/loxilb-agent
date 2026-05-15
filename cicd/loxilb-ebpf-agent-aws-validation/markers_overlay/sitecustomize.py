@@ -21,19 +21,42 @@ def _load_markers_overlay():
     """Best-effort import + install of markers_overlay.
 
     Returns True on success, False otherwise. Never raises.
+
+    F-08 diagnostic improvement (Phase 8 testbed): emits stderr lines at each
+    decision point so operators can `docker logs vllm` to confirm whether the
+    overlay installed. Previously the success path was silent, making it
+    indistinguishable from "sitecustomize never ran" — a real failure mode
+    we hit on the first L4 validation.
     """
-    if os.environ.get("VLLM_MARKERS_OVERLAY_ENABLED", "0") not in ("1", "true", "True", "yes"):
+    enabled = os.environ.get("VLLM_MARKERS_OVERLAY_ENABLED", "0")
+    if enabled not in ("1", "true", "True", "yes"):
+        # Silent no-op when disabled — keeps stderr clean for stock vLLM.
         return False
+
+    sys.stderr.write(
+        f"sitecustomize: VLLM_MARKERS_OVERLAY_ENABLED={enabled}, "
+        f"attempting markers_overlay install (pid={os.getpid()})\n"
+    )
+    sys.stderr.flush()
     try:
         import markers_overlay
+        sys.stderr.write(
+            f"sitecustomize: imported markers_overlay from {markers_overlay.__file__}\n"
+        )
         markers_overlay.install()
+        sys.stderr.write("sitecustomize: markers_overlay.install() returned cleanly\n")
+        sys.stderr.flush()
         return True
     except Exception as exc:
-        # Non-fatal — vLLM keeps running without overlay
+        # Non-fatal — vLLM keeps running without overlay (and LD_PRELOAD
+        # still ensures libvllm_markers.so is loaded so the agent can find
+        # the process; events just won't fire from vLLM unless the overlay
+        # is fixed in F-08B).
         sys.stderr.write(
             "sitecustomize: markers_overlay install failed (non-fatal): "
             f"{type(exc).__name__}: {exc}\n"
         )
+        sys.stderr.flush()
         return False
 
 

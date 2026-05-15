@@ -941,15 +941,54 @@ func (m *CUDAUprobeMonitor) IsDeviceMonitoringHealthy() bool {
 		m.attached.syncVariants.Load() > 0
 }
 
-// Stop halts the monitor
+// Stop halts the monitor.
+//
+// F-01 fix (Phase 8 testbed): the previous ordering — close(stopCh) → wg.Wait()
+// → cleanup() — deadlocked because ringBufferPollLoop is blocked inside
+// m.ringReader.Read(), a synchronous call that only returns on the next event
+// arrival OR when the reader is explicitly closed. At shutdown with no CUDA
+// activity, Read() blocks indefinitely; wg.Wait() then blocks for the full 10s
+// top-level shutdown timeout (Phase 6 PROD-01 SLO breach).
+//
+// Correct order:
+//  1. signal stopCh (defensive; the poll loop's outer select still races
+//     against Read(), but if it's not currently in Read() it'll see this)
+//  2. close the ring buffer reader → Read() returns ringbuf.ErrClosed → the
+//     poll loop's err-path exits cleanly
+//  3. wait on the wg with a 2s safety bound (matches vllm_hello_monitor.go's
+//     pattern from F-05 part A)
+//  4. tear down remaining resources via cleanup()
 func (m *CUDAUprobeMonitor) Stop() {
 	if !atomic.CompareAndSwapInt64(&m.running, 1, 0) {
 		return
 	}
 
 	slog.Info("[CUDA-UPROBE] Stopping monitor")
+
+	// 1) Defensive signal — wakes goroutines whose loop body is in the outer
+	//    select rather than Read().
 	close(m.stopCh)
-	m.wg.Wait()
+
+	// 2) Unblock ringReader.Read() so the poll loop can exit.
+	if m.ringReader != nil {
+		_ = m.ringReader.Close()
+		m.ringReader = nil
+	}
+
+	// 3) Bounded wait on the goroutines.
+	done := make(chan struct{})
+	go func() {
+		m.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		slog.Info("[CUDA-UPROBE] All goroutines exited cleanly")
+	case <-time.After(2 * time.Second):
+		slog.Warn("[CUDA-UPROBE] Goroutines did not exit within 2s safety bound — proceeding to cleanup")
+	}
+
+	// 4) Release uprobe links + eBPF objects.
 	m.cleanup()
 }
 
@@ -1252,24 +1291,50 @@ func discoverAllCUDARuntimeLibraries(primaryPath string, additionalPaths []strin
 				continue
 			}
 
-			// Resolve symlinks
-			realPath, err := filepath.EvalSymlinks(pathname)
+			// F-02 fix (Phase 8 testbed): the pathname comes from a target
+			// process's view of its mount namespace. If that process is in a
+			// container (different mount ns from the agent), the path doesn't
+			// exist on the host filesystem and link.OpenExecutable() will fail
+			// with "no such file or directory". Translate to the host-visible
+			// /proc/<pid>/root/<path> form which kernel exposes regardless of
+			// mount-ns boundaries. Verify by stat'ing both candidates.
+			hostPath := pathname
+			if _, err := os.Stat(pathname); err != nil {
+				candidate := "/proc/" + entry + "/root" + pathname
+				if _, err := os.Stat(candidate); err == nil {
+					hostPath = candidate
+				} else {
+					// Path inaccessible from host (container exited between
+					// /proc read and stat, or unusual mount ns). Skip.
+					slog.Debug("[CUDA-UPROBE] Discovered libcudart not accessible from host, skipping",
+						"pid", entry, "in_container_path", pathname)
+					continue
+				}
+			}
+
+			// Resolve symlinks. May fail through /proc symlinks — F-07's fix
+			// demoted that to Debug; we fall back to the un-resolved hostPath.
+			realPath, err := filepath.EvalSymlinks(hostPath)
 			if err != nil {
-				realPath = pathname // Use original if symlink resolution fails
+				realPath = hostPath
 			}
 
 			if _, exists := pathSet[realPath]; !exists {
 				pathSet[realPath] = true
 
-				// Identify the source (PyTorch, TensorFlow, etc.)
+				// Identify the source (PyTorch, TensorFlow, etc.). Match the
+				// pathname (the in-container view) for source detection, since
+				// patterns like "torch.*libcudart" describe the canonical path
+				// layout, not /proc/<pid>/root/... overlays.
 				var source string
-				if pytorchPattern.MatchString(realPath) {
+				switch {
+				case pytorchPattern.MatchString(pathname):
 					source = "PyTorch"
-				} else if tensorflowPattern.MatchString(realPath) {
+				case tensorflowPattern.MatchString(pathname):
 					source = "TensorFlow"
-				} else if strings.Contains(realPath, "/usr/local/cuda") {
+				case strings.Contains(pathname, "/usr/local/cuda"):
 					source = "System CUDA"
-				} else {
+				default:
 					source = "Unknown"
 				}
 

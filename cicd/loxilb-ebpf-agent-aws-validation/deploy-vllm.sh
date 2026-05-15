@@ -46,9 +46,20 @@ build_markers_docker_args() {
   py_ver=$(ssh "${SSH_OPTS[@]}" ubuntu@"$node_pub" "cat /opt/vllm-markers/.python_version 2>/dev/null || echo python3.12")
   py_ver="${py_ver:-python3.12}"
   local sp="/usr/local/lib/${py_ver}/dist-packages"
+  # F-08A fix (Phase 8 testbed): LD_PRELOAD libvllm_markers.so so the library
+  # is mmap'd into every process the container forks — API server, EngineCore
+  # workers, child shells, everything. This is the "fail-safe" mechanism that
+  # decouples the agent's marker-discovery pipeline from the Python-side
+  # overlay's monkey-patching correctness (F-08B, separate). With LD_PRELOAD,
+  # the agent's auto-discovery scan reliably finds vLLM processes; if the
+  # overlay also patches correctly, marker events fire. If the overlay
+  # misbehaves, the .so is still present so external markers can be driven.
+  # libvllm_markers.so is no-op-only (all vllm_mark_* functions return without
+  # side effects), so LD_PRELOAD is safe — no behaviour change to vLLM itself.
   cat <<EOF
 -e VLLM_MARKERS_OVERLAY_ENABLED=1
 -e LD_LIBRARY_PATH=/usr/local/lib
+-e LD_PRELOAD=/usr/local/lib/libvllm_markers.so
 -v /opt/vllm-markers/libvllm_markers.so:/usr/local/lib/libvllm_markers.so:ro
 -v /opt/vllm-markers/markers_overlay.py:${sp}/markers_overlay.py:ro
 -v /opt/vllm-markers/sitecustomize.py:${sp}/sitecustomize.py:ro

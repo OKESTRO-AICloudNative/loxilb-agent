@@ -165,6 +165,9 @@ VLLM_RUNNING=$(ssh_x 'docker ps --filter name=vllm --filter status=running --for
 if [[ "${VLLM_RUNNING}" != "vllm" ]]; then
   echo "  vLLM not running — starting it ($([ ${WITH_MARKERS} -eq 1 ] && echo "with overlay" || echo "stock"))..."
   if [[ ${WITH_MARKERS} -eq 1 ]]; then
+    # F-08A: LD_PRELOAD libvllm_markers.so so it's mmap'd into every container
+    # process unconditionally. Decouples agent marker discovery from the Python
+    # overlay's monkey-patching reliability (F-08B). Lib is no-op-only — safe.
     ssh_x '
       docker rm -f vllm 2>/dev/null || true
       sp="/usr/local/lib/python3.12/dist-packages"
@@ -173,6 +176,7 @@ if [[ "${VLLM_RUNNING}" != "vllm" ]]; then
         -v /opt/vllm/logs:/var/log/vllm \
         -e VLLM_MARKERS_OVERLAY_ENABLED=1 \
         -e LD_LIBRARY_PATH=/usr/local/lib \
+        -e LD_PRELOAD=/usr/local/lib/libvllm_markers.so \
         -v /opt/vllm-markers/libvllm_markers.so:/usr/local/lib/libvllm_markers.so:ro \
         -v /opt/vllm-markers/markers_overlay.py:${sp}/markers_overlay.py:ro \
         -v /opt/vllm-markers/sitecustomize.py:${sp}/sitecustomize.py:ro \
@@ -406,9 +410,22 @@ sudo bash -c 'nohup setsid python3 /tmp/marker_driver.py > /tmp/marker_driver.lo
   ATTACHED=$(ssh_x 'sudo grep -c "successfully attached to pid" /tmp/agent.log || true')
   REQUESTS_TOTAL=$(ssh_x "curl -s http://127.0.0.1:9090/metrics | awk '/^loxilb_agent_requests_total.*status=\"success\"/{sum+=\$NF} END{print sum+0}'" || echo 0)
   AI_FRAMEWORK_ERRORS=$(ssh_x 'curl -s http://127.0.0.1:9090/metrics | grep -c "^loxilb_agent_ai_framework_errors_total" || true')
-  echo "  agent attached to pids:                       ${ATTACHED}"
-  echo "  loxilb_agent_requests_total{status=success}:  ${REQUESTS_TOTAL}"
-  echo "  loxilb_agent_ai_framework_errors_total lines: ${AI_FRAMEWORK_ERRORS}"
+
+  # F-08A check: LD_PRELOAD should have caused libvllm_markers.so to be mmap'd
+  # into the vLLM container's root process. The agent's auto-discovery should
+  # find that process by name (Python + libvllm_markers.so in maps) and the
+  # F-02 fix should translate the container-internal libcudart paths to
+  # /proc/<pid>/root/... for clean uprobe attachment. Verify by checking that
+  # the agent's log mentions a vLLM-side pid (different from the driver pid).
+  VLLM_HOST_PID_FOR_L4=$(ssh_x 'docker inspect vllm --format "{{.State.Pid}}" 2>/dev/null' || true)
+  VLLM_LIB_LOADED=$(ssh_x "sudo grep -c libvllm_markers /proc/${VLLM_HOST_PID_FOR_L4}/maps 2>/dev/null || true")
+  VLLM_DISCOVERED=$(ssh_x "sudo grep -c 'found new vllm process.*pid=${VLLM_HOST_PID_FOR_L4}' /tmp/agent.log || true")
+
+  echo "  agent attached to pids:                          ${ATTACHED}"
+  echo "  loxilb_agent_requests_total{status=success}:     ${REQUESTS_TOTAL}"
+  echo "  loxilb_agent_ai_framework_errors_total lines:    ${AI_FRAMEWORK_ERRORS}"
+  echo "  libvllm_markers.so mmap'd in vLLM (LD_PRELOAD):  ${VLLM_LIB_LOADED}"
+  echo "  agent discovered vLLM root pid ${VLLM_HOST_PID_FOR_L4}: ${VLLM_DISCOVERED}"
 
   # F-05: end-to-end pipeline working. attached > 0 + requests_total > 0 proves:
   # bpf2go embed → uprobe attach → ringbuf event → Go event handler → metric increment
@@ -416,6 +433,9 @@ sudo bash -c 'nohup setsid python3 /tmp/marker_driver.py > /tmp/marker_driver.lo
   assert "F-05: requests_total incremented from BPF events" "[ ${REQUESTS_TOTAL} -gt 0 ]"
   # F-06: renamed metric exposed (no Prometheus duplicate-registration conflict)
   assert "F-06: ai_framework_errors_total registered (not the dupe errors_total)" "[ ${AI_FRAMEWORK_ERRORS} -gt 0 ]"
+  # F-08A: LD_PRELOAD made libvllm_markers.so present in vLLM's address space,
+  # so the agent's auto-discovery finds it without relying on Python overlay.
+  assert "F-08A: libvllm_markers.so mmap'd in vLLM via LD_PRELOAD" "[ ${VLLM_LIB_LOADED} -gt 0 ]"
 
   ssh_x 'sudo pkill -f marker_driver.py 2>/dev/null || true'
 fi

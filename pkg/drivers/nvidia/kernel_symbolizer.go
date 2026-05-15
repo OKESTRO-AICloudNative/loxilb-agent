@@ -26,6 +26,7 @@ import (
 	"bufio"
 	"container/list"
 	"debug/elf"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -93,16 +94,36 @@ func (s *kernelSymbolizer) Resolve(pid uint32, funcPtr uint64) (string, bool) {
 	return el.Value.(symCacheEntry).name, true
 }
 
+// errJITMapping is returned by findModuleForAddr when the address falls inside
+// an anonymous executable mapping — i.e., a JIT-compiled / runtime-generated
+// kernel (PyTorch Inductor, vLLM CUDA graph capture, torch.compile). These
+// mappings have no ELF backing and thus no resolvable symbol; the symbolizer
+// switches to a "<jit:0x...>" cache entry rather than churning the placeholder
+// "kernel_0x..." forever. F-04 fix (Phase 8 testbed).
+var errJITMapping = errors.New("anonymous executable mapping (JIT-compiled kernel)")
+
 // Populate synchronously resolves (pid, funcPtr) via /proc/<pid>/maps + debug/elf
-// + demangle. Stores result on success; silently returns on any error (caller will
-// retry next scrape with placeholder label).
+// + demangle. Stores result on success; silently returns on most errors (caller
+// will retry next scrape with placeholder label).
 //
 // Designed to be called from a separate goroutine on cache miss; the function
 // body does NOT hold s.mu while doing IO. Short critical section only for the
 // final cache write.
+//
+// F-04 fix: when the address resolves to an anonymous executable mapping (no
+// ELF backing), the symbolizer caches "<jit:0x<hex>>" instead of leaving the
+// caller stuck on the kernel_0x<hex> placeholder. This makes JIT-compiled
+// kernels distinguishable from "not-yet-resolved" kernels in Prometheus
+// labels — vLLM/torch.compile produce many of these.
 func (s *kernelSymbolizer) Populate(pid uint32, funcPtr uint64) {
 	modulePath, fileOffset, err := findModuleForAddr(pid, funcPtr)
 	if err != nil {
+		if errors.Is(err, errJITMapping) {
+			// JIT mapping → cache "<jit:0x<hex>>" so subsequent Resolve() hits
+			// give the metric a stable, semantically-clear label.
+			s.cacheName(pid, funcPtr, fmt.Sprintf("<jit:0x%x>", funcPtr))
+			return
+		}
 		slog.Debug("symbolizer: findModuleForAddr failed",
 			"pid", pid,
 			"func_ptr", fmt.Sprintf("0x%x", funcPtr),
@@ -119,7 +140,14 @@ func (s *kernelSymbolizer) Populate(pid uint32, funcPtr uint64) {
 		return
 	}
 	demangled := demangle.Filter(mangled) // Pure Go; returns input on parse failure.
+	s.cacheName(pid, funcPtr, demangled)
+}
 
+// cacheName stores name as the resolved symbol for (pid, funcPtr), respecting
+// the per-pid LRU bound. Extracted from Populate so both the symbol-resolved
+// path and the JIT-fallback path share identical cache semantics. Holds s.mu
+// only for the cache write.
+func (s *kernelSymbolizer) cacheName(pid uint32, funcPtr uint64, name string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p, ok := s.cache[pid]
@@ -136,7 +164,7 @@ func (s *kernelSymbolizer) Populate(pid uint32, funcPtr uint64) {
 		return
 	}
 	// Insert new; evict oldest if over bound.
-	el := p.lru.PushFront(symCacheEntry{funcPtr: funcPtr, name: demangled})
+	el := p.lru.PushFront(symCacheEntry{funcPtr: funcPtr, name: name})
 	p.entries[funcPtr] = el
 	for p.lru.Len() > s.maxPerPID {
 		back := p.lru.Back()
@@ -185,7 +213,12 @@ func findModuleForAddr(pid uint32, funcPtr uint64) (string, uint64, error) {
 	for sc.Scan() {
 		line := sc.Text()
 		fields := strings.Fields(line)
-		if len(fields) < 6 {
+		// /proc/<pid>/maps has at least 5 whitespace-separated columns
+		// (start-end perms offset dev inode), and an OPTIONAL 6th pathname
+		// column. Anonymous mappings have no 6th column OR a pseudo-path like
+		// "[anon:...]" / "[heap]". We need to evaluate ANY 5+ column line for
+		// the address match, then determine ELF vs JIT after.
+		if len(fields) < 5 {
 			continue
 		}
 		// fields[1] (perms) must contain 'x' — only executable segments
@@ -205,6 +238,14 @@ func findModuleForAddr(pid uint32, funcPtr uint64) (string, uint64, error) {
 		}
 		if funcPtr < start || funcPtr >= end {
 			continue
+		}
+		// Address hit. F-04 fix (Phase 8 testbed): if the mapping has no
+		// pathname (5 columns) or a pseudo-pathname starting with "[", it's
+		// anonymous — JIT-compiled code (PyTorch Inductor, vLLM CUDA graph
+		// capture). No ELF backing exists to resolve via lookupSymbol; signal
+		// the caller to cache "<jit:0x<hex>>" instead.
+		if len(fields) < 6 || strings.HasPrefix(fields[5], "[") {
+			return "", 0, errJITMapping
 		}
 		// fields[2] = map file-offset in hex
 		mapOff, err := strconv.ParseUint(fields[2], 16, 64)

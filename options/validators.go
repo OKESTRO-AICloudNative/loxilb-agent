@@ -37,6 +37,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -160,11 +161,27 @@ func validateLibraryPath(field, p string, allowedRoots []string) error {
 	if !filepath.IsAbs(cleaned) {
 		return fmt.Errorf("%s: path %q must be absolute", field, p)
 	}
+
+	// F-03 fix (Phase 8 testbed): also accept /proc/<pid>/root/<anything> —
+	// the kernel-provided host-visible view into a target process's mount
+	// namespace. This is the canonical way for the agent (running on the host)
+	// to address libraries inside containers. The pattern is narrow: only
+	// /proc/<digits>/root/... qualifies; /proc/version, /proc/cmdline, etc.
+	// stay rejected as they're not under any /<pid>/root/ subtree.
+	if procRootPathPattern.MatchString(cleaned) {
+		return nil
+	}
+
 	for _, root := range allowedRoots {
 		rootClean := filepath.Clean(root)
 		if cleaned == rootClean || strings.HasPrefix(cleaned, rootClean+string(filepath.Separator)) {
 			return nil
 		}
 	}
-	return fmt.Errorf("%s: path %q not under any allowed root %v", field, p, allowedRoots)
+	return fmt.Errorf("%s: path %q not under any allowed root %v (or /proc/<pid>/root/...)", field, p, allowedRoots)
 }
+
+// procRootPathPattern matches /proc/<pid>/root/<anything>, the host-visible
+// path into a target process's mount namespace. Used by validateLibraryPath
+// to accept cross-namespace library paths (Phase 8 F-03 fix).
+var procRootPathPattern = regexp.MustCompile(`^/proc/\d+/root(/.*)?$`)
