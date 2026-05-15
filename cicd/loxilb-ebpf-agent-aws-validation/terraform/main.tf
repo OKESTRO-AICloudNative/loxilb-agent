@@ -170,8 +170,8 @@ resource "aws_instance" "llb1" {
   }
 
   tags = {
-    Name      = "llb1"
-    Testbed   = "loxilb-ebpf-agent-validation"
+    Name    = "llb1"
+    Testbed = "loxilb-ebpf-agent-validation"
   }
 }
 
@@ -197,8 +197,8 @@ resource "aws_instance" "l3h1" {
   }
 
   tags = {
-    Name      = "l3h1"
-    Testbed   = "loxilb-ebpf-agent-validation"
+    Name    = "l3h1"
+    Testbed = "loxilb-ebpf-agent-validation"
   }
 }
 
@@ -238,9 +238,9 @@ resource "aws_instance" "l3ep1" {
   }
 
   tags = {
-    Name      = "l3ep1"
-    Role      = "prefill+agent"
-    Testbed   = "loxilb-ebpf-agent-validation"
+    Name    = "l3ep1"
+    Role    = "prefill+agent"
+    Testbed = "loxilb-ebpf-agent-validation"
   }
 }
 
@@ -279,8 +279,8 @@ resource "aws_instance" "l3ep3" {
   }
 
   tags = {
-    Name      = "l3ep3"
-    Role      = "decode+agent"
-    Testbed   = "loxilb-ebpf-agent-validation"
+    Name    = "l3ep3"
+    Role    = "decode+agent"
+    Testbed = "loxilb-ebpf-agent-validation"
   }
 }
