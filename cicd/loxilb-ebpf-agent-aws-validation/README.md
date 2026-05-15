@@ -1,0 +1,148 @@
+# loxilb-ebpf-agent AWS Validation Testbed
+
+This testbed validates the **loxilb-ebpf-agent** on real AWS GPU hardware against the production loxilb image. It is the scope-freeze gate for v1.0 — proving every Phase 1–7 contract on Linux/GPU **before** v1 ships new surface area (full K8s integration, fleet controller, etc. are v1.1).
+
+It is a sibling of [`cicd/vllm-loxilb-kvcache-aws-small/`](../vllm-loxilb-kvcache-aws-small/) and intentionally mirrors its architecture, Terraform shape, and operational discipline so operators only learn one pattern. See `.planning/phases/08-testbed-validation/08-CONTEXT.md` for the strategic context.
+
+---
+
+## What this proves (and what it doesn't)
+
+| Proves | Doesn't prove |
+|---|---|
+| Agent builds + tests pass on real Linux/GPU (closes Phase 7 carry-overs) | K8s pod-context enrichment — that's Phase 10 |
+| Every Prometheus metric family is populated by real NVIDIA A10G data | Multi-cluster behavior — v1.1 fleet controller scope |
+| eBPF uprobes attach to real `libcudart.so` from a vLLM container | DaemonSet / Helm chart deployment — Phase 10 |
+| Phase 1 TEST-00 gRPC golden schema is preserved end-to-end | ARM64 / multi-arch images — v1.1 (PKG-03) |
+| loxilb routes traffic based on agent health scores | Cosign signatures / SBOM — v1.1 (PKG-08) |
+| Graceful shutdown, cardinality guards, TLS, plugin health, degrade-and-continue all hold under real load | Fleet aggregation across nodes — v1.1 (K8S-04/05) |
+| CAP_BPF + PERFMON + NET_ADMIN is sufficient (no `--privileged`) on kernel 6.x | K8s admission webhook for marker injection — v1.1 (K8S-02 full) |
+
+---
+
+## Prerequisites
+
+### AWS credentials
+```bash
+export AWS_PROFILE=your-profile        # or AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY
+export TF_VAR_key_name="aws-netlox"    # existing EC2 key pair
+export TF_VAR_key_path="/path/to/aws-netlox.pem"
+```
+
+### GHCR credentials (for the loxilb production image)
+```bash
+export GHCR_USER="your-github-username"
+export GHCR_TOKEN="your-ghcr-pat"
+```
+
+### Tools on the host running the scripts
+- `terraform` ≥ 1.6
+- `jq`
+- `aws` CLI
+- `ssh` / `scp`
+- `docker` (for the local `docker save` of the agent image — see "Agent image distribution" below)
+
+### Agent image distribution
+
+For v1.0, the agent ships to the EC2 nodes via `docker save` + `scp` + `docker load` (no registry push). Build the image locally first:
+
+```bash
+# From the repo root
+make docker-build   # produces loxilb/ebpf-agent:latest
+```
+
+`deploy-agent.sh` then handles the save → scp → load → run flow against `l3ep1` and `l3ep3`.
+
+---
+
+## Infrastructure Architecture
+
+Same shape as `vllm-loxilb-kvcache-aws-small` — provisioned into the existing `MainVPC` (`vpc-0d0dfa8c510dbb920`) in **ap-northeast-2** with a new `/24` subnet (default `172.31.97.0/24`, chosen to avoid colliding with the kvcache testbed's `172.31.96.0/24` if both are running). Cluster placement group for low-latency intra-VPC.
+
+| Node | Instance | Private IP (default) | Role |
+|---|---|---|---|
+| `llb1` | t3.medium | 172.31.97.10 | **loxilb** — LB `:9000-9001`, REST `:11111` |
+| `l3h1` | t3.small | 172.31.97.11 | **Client** — sends test inference requests, runs `gpu-burn` driver |
+| `l3ep1` | g5.xlarge (A10G) | 172.31.97.21 | **Prefill** — vLLM `:8100` **+ loxilb-ebpf-agent** (`:9090`, `:50051`, `:8888`) |
+| `l3ep3` | g5.xlarge (A10G) | 172.31.97.31 | **Decode** — vLLM `:8200` **+ loxilb-ebpf-agent** (`:9090`, `:50051`, `:8888`) |
+
+**Total cost:** ~$2.90/hr on-demand, ~$1.00/hr spot (ap-northeast-2). A full pipeline run (provision + deploy + 6 waves + teardown) takes ~3 hours → ~$8.70 on-demand / ~$3 spot. See `COST-LOG.md` for tracked runs.
+
+All private IPs are read dynamically from Terraform outputs by all shell scripts — no hardcoded IPs anywhere.
+
+---
+
+## Wave Structure
+
+Six validation waves + a build-gate Wave 0, mapped 1:1 to ROADMAP §Phase 8 Success Criteria 1–7.
+
+| Wave | What it proves | Closes |
+|---|---|---|
+| **Wave 0** | `make build` + `go test -race ./...` pass on the Linux GPU host; bpf2go probe generation; `pkg/probes/memory` test-build fix | Phase 7's 3 Linux-runtime carry-overs + memory probe test fix |
+| **Wave 1** | Standalone agent Docker run: `/healthz` + `/readyz`, every Prometheus metric family, gRPC schema vs TEST-00 goldens, 10s graceful shutdown | Phase 6 PROD-01..06 contracts on real HW |
+| **Wave 2** | Agent + vLLM workload: eBPF uprobes attach to real `libcudart.so`, kernel metrics populate with `{pid, kernel_name}`, plugin health stays clean | Phase 2.1 METRICS-01a..d + Phase 7 D-07 |
+| **Wave 3** | Both GPU nodes running agent + vLLM in 1P+1D; per-node metrics independent, no cross-node interference | Phase 7 driver registry, multi-node |
+| **Wave 4** | loxilb on `llb1` consumes agent `:50051` via `GetEndpointHealth`; `gpu-burn` flips routing decisions | gRPC contract end-to-end (Phase 1 TEST-00) |
+| **Wave 5** | Failure-mode harness: NVML-absent, eBPF-load-fail, cardinality flood, SIGTERM under load, SEC-01 bad-cert refusal | Phase 3 D-02, Phase 6 PROD-04, Phase 7 D-06, Phase 6 SEC-01 |
+| **Wave 6** | Agent loads eBPF with `--cap-add BPF/PERFMON/NET_ADMIN` (no `--privileged`); documents the capability set Phase 10 K8S-07 will inherit | K8S-07 dress rehearsal |
+
+See `VALIDATION_GUIDE.md` for the full wave-by-wave test definitions.
+
+---
+
+## Pipeline Execution
+
+### Full automated pipeline
+```bash
+cd cicd/loxilb-ebpf-agent-aws-validation
+./run-aws-cicd.sh
+```
+Steps: provision → deploy vLLM → deploy loxilb → deploy agent → pre-flight → Wave 0 → Wave 1 → Wave 2 → Wave 3 → Wave 4 → Wave 5 → Wave 6 → teardown.
+
+### Manual step-by-step
+```bash
+./provision-aws-infra.sh
+./deploy-vllm.sh                  # vLLM + loxilb (mirrors kvcache deploy-vllm.sh)
+./deploy-agent.sh                 # NEW — docker save/scp/load/run for the agent
+./pre-flight-check.sh             # 15 checks (11 kvcache base + 4 agent-specific)
+./run-aws-validation-agent.sh --wave 0
+./run-aws-validation-agent.sh --wave 1
+./run-aws-validation-agent.sh --wave 2
+./run-aws-validation-agent.sh --wave 3
+./run-aws-validation-agent.sh --wave 4
+./run-aws-validation-agent.sh --wave 5
+./run-aws-validation-agent.sh --wave 6
+./teardown-aws-testbed.sh
+```
+
+### Iteration flags
+```bash
+SKIP_PROVISION=true   # Reuse existing infra (saves ~12 min)
+SKIP_TEARDOWN=true    # Keep infra after test (for debugging)
+PRESERVE_ON_FAIL=true # Default: preserve on failure for post-mortem SSH
+USE_SPOT=true         # Override instance market_type to spot (~$0.90/hr vs $2.82/hr)
+```
+
+On success the infra is auto-torn down. On failure it is preserved for SSH inspection:
+```bash
+ssh -i $TF_VAR_key_path ubuntu@<l3ep1_public_ip> 'docker logs gpu-agent | tail -100'
+ssh -i $TF_VAR_key_path ubuntu@<llb1_public_ip>  'docker logs loxilb | tail -100'
+ssh -i $TF_VAR_key_path ubuntu@<l3ep1_public_ip> 'sudo bpftool prog list | grep gpu_'
+```
+
+---
+
+## Cost discipline
+
+Update `COST-LOG.md` after each run with: date, mode (on-demand/spot), waves run, total duration, total cost. Phase 8 has an indicative budget of ~$300 on-demand / ~$100 spot for the full validation campaign (~30 full pipeline iterations).
+
+---
+
+## Relationship to the kvcache testbed
+
+This testbed and `cicd/vllm-loxilb-kvcache-aws-small/` are siblings:
+
+- **kvcache testbed** validates loxilb's KV-cache-aware Tier 1.5 routing (P/D disaggregation + KV inventory)
+- **agent testbed** validates the **loxilb-ebpf-agent itself** (GPU observability, gRPC contract, plugin lifecycle)
+
+They share patterns (terraform shape, common_aws.sh helpers, deploy-vllm.sh flow, GHCR discipline) but run independently — each in its own `/24` subnet, each with its own Terraform state. The agent testbed's `common_aws.sh` `source`s the kvcache testbed's helpers where logic is identical, and overrides where agent-specific behavior is needed.

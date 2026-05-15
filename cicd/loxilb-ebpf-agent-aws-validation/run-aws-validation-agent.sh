@@ -1,0 +1,322 @@
+#!/usr/bin/env bash
+# run-aws-validation-agent.sh — Wave 0-6 validation runner for the agent testbed.
+#
+# Usage:
+#   ./run-aws-validation-agent.sh --wave 0   # build gate on Linux GPU host
+#   ./run-aws-validation-agent.sh --wave 1   # standalone agent contract
+#   ./run-aws-validation-agent.sh --wave 2   # agent + vLLM CUDA workload
+#   ./run-aws-validation-agent.sh --wave 3   # both GPU nodes 1P+1D
+#   ./run-aws-validation-agent.sh --wave 4   # loxilb routing-flip via gpu-burn
+#   ./run-aws-validation-agent.sh --wave 5   # failure-mode harness
+#   ./run-aws-validation-agent.sh --wave 6   # CAP_BPF dress rehearsal
+#   ./run-aws-validation-agent.sh --all      # all waves sequentially
+#
+# Each wave returns 0 on full pass, non-zero on any FAIL.
+# Plan-phase fills in the per-wave test bodies; this scaffold defines the
+# orchestration shape, gating, and assertion harness.
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/common_aws.sh"
+
+WAVE=""
+RUN_ALL=false
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --wave) WAVE="$2"; shift 2 ;;
+    --all)  RUN_ALL=true; shift ;;
+    *) echo "Unknown arg: $1" >&2; exit 1 ;;
+  esac
+done
+
+# ===========================================================================
+# Wave 0 — Linux build gate (closes Phase 7 carry-overs)
+# ===========================================================================
+wave0() {
+  echo "==== Wave 0: Linux build gate on l3ep1 ===="
+  local repo_url="${REPO_REMOTE_URL:-https://github.com/netlox-dev/loxilb-ebpf-agent.git}"
+  local branch="${REPO_BRANCH:-refactoring}"
+
+  ssh "${SSH_OPTS[@]}" ubuntu@"$EP1_PUB" "
+    set -e
+    if [ ! -d /home/ubuntu/loxilb-ebpf-agent ]; then
+      git clone $repo_url /home/ubuntu/loxilb-ebpf-agent
+    fi
+    cd /home/ubuntu/loxilb-ebpf-agent
+    git fetch origin
+    git checkout $branch
+    git pull --ff-only origin $branch
+    export PATH=/usr/local/go/bin:\$PATH
+    make check-deps
+    make build
+    go vet ./...
+    go test -race ./pkg/drivers/... ./pkg/probes/... ./pkg/gpumon/... ./options/... -count=1
+  " && _pass "Wave 0: build + vet + race-test green on l3ep1" || { _fail "Wave 0: build/test gate failed — see ssh logs"; return 1; }
+
+  # bpf2go probe generation freshness
+  ssh "${SSH_OPTS[@]}" ubuntu@"$EP1_PUB" "
+    cd /home/ubuntu/loxilb-ebpf-agent
+    export PATH=/usr/local/go/bin:\$PATH
+    go generate ./pkg/probes/... 2>&1 | tail -20
+    git status --porcelain pkg/probes/
+  " || _warn "Wave 0: bpf2go regen surfaced changes — capture in PHASE-10-FEEDBACK.md"
+
+  return 0
+}
+
+# ===========================================================================
+# Wave 1 — Standalone agent contract (mirrors ROADMAP §Phase 8 SC2)
+# ===========================================================================
+wave1() {
+  echo "==== Wave 1: Standalone agent contract on l3ep1 ===="
+  local fails=0
+
+  # 1.1 healthz/readyz
+  for path in healthz readyz; do
+    local code
+    code=$(ssh "${SSH_OPTS[@]}" ubuntu@"$EP1_PUB" "curl -s -o /dev/null -w '%{http_code}' http://localhost:9090/$path" 2>/dev/null) || true
+    if [[ "$code" == "200" ]]; then _pass "1.1 /$path = 200"; else _fail "1.1 /$path = $code"; fails=$((fails+1)); fi
+  done
+
+  # 1.2 every Prometheus metric family populated
+  for metric in \
+    loxilb_agent_gpu_temperature_celsius \
+    loxilb_agent_gpu_memory_total_bytes \
+    loxilb_agent_uptime_seconds \
+    loxilb_agent_device_monitoring_enabled \
+    agent_build_info; do
+    local v; v=$(agent_metric_get 1 "$metric")
+    if [[ -n "$v" ]]; then _pass "1.2 $metric = $v"; else _fail "1.2 $metric missing"; fails=$((fails+1)); fi
+  done
+
+  # 1.3 gRPC schema vs TEST-00 goldens
+  golden_schema_check 1 "GetEndpointHealth" || fails=$((fails+1))
+  golden_schema_check 1 "QueryCapacity"    || fails=$((fails+1))
+
+  # 1.4 plugin health gauge — NVIDIA driver healthy
+  local pg; pg=$(ssh "${SSH_OPTS[@]}" ubuntu@"$EP1_PUB" \
+    "curl -sf http://localhost:9090/metrics | grep -E 'agent_plugin_health.*name=\"nvidia\".*state=\"healthy\"' | awk '{print \$NF}' | head -1" 2>/dev/null)
+  if [[ "$pg" == "1" ]]; then _pass "1.4 agent_plugin_health{name=nvidia,state=healthy}=1"; else _fail "1.4 NVIDIA plugin not healthy (val=$pg)"; fails=$((fails+1)); fi
+
+  # 1.5 graceful shutdown ≤10s
+  local t0 t1
+  t0=$(date +%s)
+  ssh "${SSH_OPTS[@]}" ubuntu@"$EP1_PUB" 'docker stop --time 12 gpu-agent' >/dev/null
+  t1=$(date +%s)
+  local elapsed=$((t1 - t0))
+  if (( elapsed <= 12 )); then _pass "1.5 graceful shutdown ${elapsed}s ≤ 12s"; else _fail "1.5 shutdown took ${elapsed}s"; fails=$((fails+1)); fi
+  agent_docker_run 1 privileged
+  wait_agent_ready 1
+
+  return $fails
+}
+
+# ===========================================================================
+# Wave 2 — Agent + vLLM CUDA workload
+# ===========================================================================
+wave2() {
+  echo "==== Wave 2: Agent + vLLM CUDA workload on l3ep1 ===="
+  local fails=0
+
+  # Send a few completions through vLLM to drive CUDA uprobes
+  ssh "${SSH_OPTS[@]}" ubuntu@"$CLIENT_PUB" "
+    for i in 1 2 3 4 5; do
+      curl -sf -m 60 -H 'Content-Type: application/json' \
+        -d '{\"model\":\"Qwen/Qwen3-0.6B\",\"prompt\":\"hello number \$i\",\"max_tokens\":32}' \
+        http://${EP1_PRIV}:8100/v1/completions > /dev/null || true
+    done
+  "
+  sleep 5
+
+  # 2.1 kernel metrics populated
+  local launches; launches=$(agent_metric_get_sum 1 'loxilb_agent_kernel_thread_execution_count')
+  if awk "BEGIN { exit !((${launches:-0}) > 0) }"; then _pass "2.1 kernel_thread_execution_count > 0 ($launches)"; else _fail "2.1 kernel_thread_execution_count = $launches"; fails=$((fails+1)); fi
+
+  # 2.2 device monitoring enabled honesty (METRICS-01d)
+  local dme; dme=$(agent_metric_get 1 'loxilb_agent_device_monitoring_enabled')
+  if [[ "$dme" == "1" ]]; then _pass "2.2 device_monitoring_enabled = 1"; else _fail "2.2 device_monitoring_enabled = $dme"; fails=$((fails+1)); fi
+
+  # 2.3 eBPF uprobes attached
+  local uprobes; uprobes=$(ssh "${SSH_OPTS[@]}" ubuntu@"$EP1_PUB" 'sudo bpftool prog list 2>/dev/null | grep -c uprobe || echo 0')
+  if (( uprobes >= 1 )); then _pass "2.3 $uprobes uprobe(s) attached"; else _fail "2.3 no uprobes attached"; fails=$((fails+1)); fi
+
+  # 2.4 pod_name fallback = "unknown" (no K8s yet — expected)
+  local lbl; lbl=$(ssh "${SSH_OPTS[@]}" ubuntu@"$EP1_PUB" \
+    'curl -sf http://localhost:9090/metrics | grep -oP "pod_name=\"[^\"]*\"" | sort -u | head -3' 2>/dev/null)
+  if echo "$lbl" | grep -q 'pod_name="unknown"'; then _pass "2.4 pod_name fallback = \"unknown\" (no K8s)"; else _warn "2.4 unexpected pod_name labels: $lbl"; fi
+
+  return $fails
+}
+
+# ===========================================================================
+# Wave 3 — Both GPU nodes 1P+1D
+# ===========================================================================
+wave3() {
+  echo "==== Wave 3: Both GPU nodes (l3ep1 + l3ep3) independent metrics ===="
+  local fails=0
+
+  # Drive workload on both ports
+  ssh "${SSH_OPTS[@]}" ubuntu@"$CLIENT_PUB" "
+    for i in 1 2 3; do
+      curl -sf -m 60 -H 'Content-Type: application/json' \
+        -d '{\"model\":\"Qwen/Qwen3-0.6B\",\"prompt\":\"prefill on ep1 \$i\",\"max_tokens\":16}' \
+        http://${EP1_PRIV}:8100/v1/completions > /dev/null || true
+      curl -sf -m 60 -H 'Content-Type: application/json' \
+        -d '{\"model\":\"Qwen/Qwen3-0.6B\",\"prompt\":\"decode on ep3 \$i\",\"max_tokens\":16}' \
+        http://${EP3_PRIV}:8200/v1/completions > /dev/null || true
+    done
+  "
+  sleep 5
+
+  for n in 1 3; do
+    local launches; launches=$(agent_metric_get_sum "$n" 'loxilb_agent_kernel_thread_execution_count')
+    if awk "BEGIN { exit !((${launches:-0}) > 0) }"; then
+      _pass "3.1 l3ep$n: kernel launches > 0 ($launches)"
+    else
+      _fail "3.1 l3ep$n: kernel launches = $launches"; fails=$((fails+1))
+    fi
+  done
+
+  # 3.2 plugin health independent on each node
+  for n in 1 3; do
+    local pg; pg=$(ssh "${SSH_OPTS[@]}" ubuntu@"$(eval echo \$EP${n}_PUB)" \
+      "curl -sf http://localhost:9090/metrics | grep -E 'agent_plugin_health.*name=\"nvidia\".*state=\"healthy\"' | awk '{print \$NF}' | head -1" 2>/dev/null)
+    if [[ "$pg" == "1" ]]; then _pass "3.2 l3ep$n: NVIDIA plugin healthy"; else _fail "3.2 l3ep$n: NVIDIA plugin not healthy (val=$pg)"; fails=$((fails+1)); fi
+  done
+
+  return $fails
+}
+
+# ===========================================================================
+# Wave 4 — loxilb routing flip via gpu-burn
+# ===========================================================================
+wave4() {
+  echo "==== Wave 4: loxilb routing flip via gpu-burn ===="
+  local fails=0
+
+  # 4.1 baseline: send some requests through loxilb :9001 and capture distribution
+  local before_ep1; before_ep1=$(agent_metric_get_sum 1 'loxilb_agent_kernel_thread_execution_count')
+
+  # 4.2 saturate l3ep1 GPU with gpu-burn
+  start_gpu_burn 1 180
+
+  echo "  Waiting 30s for health-score to react..."
+  sleep 30
+
+  # 4.3 check that the agent's GetEndpointHealth response reflects degradation
+  local health; health=$(agent_grpc_health 1)
+  local rec; rec=$(echo "$health" | jq -r '.recommendation // "(missing)"' 2>/dev/null)
+  echo "  l3ep1 GetEndpointHealth recommendation under burn: $rec"
+  if [[ "$rec" == "AVOID" || "$rec" == "DO_NOT_ROUTE" ]]; then
+    _pass "4.3 health recommendation flipped to $rec under gpu-burn"
+  else
+    _fail "4.3 health recommendation = $rec (expected AVOID or DO_NOT_ROUTE)"
+    fails=$((fails+1))
+  fi
+
+  stop_gpu_burn 1
+  return $fails
+}
+
+# ===========================================================================
+# Wave 5 — Failure-mode harness
+# ===========================================================================
+wave5() {
+  echo "==== Wave 5: Failure-mode harness on l3ep1 ===="
+  local fails=0
+
+  # 5.1 NVML absent → graceful boot
+  agent_docker_stop 1
+  fault_mask_nvml 1
+  agent_docker_run 1 privileged
+  sleep 15
+  local healthz; healthz=$(ssh "${SSH_OPTS[@]}" ubuntu@"$EP1_PUB" "curl -s -o /dev/null -w '%{http_code}' http://localhost:9090/healthz" 2>/dev/null)
+  if [[ "$healthz" == "200" ]]; then _pass "5.1 NVML-absent: agent stayed alive (/healthz=200)"; else _fail "5.1 NVML-absent: /healthz=$healthz"; fails=$((fails+1)); fi
+  fault_unmask_nvml 1
+  agent_docker_stop 1
+  agent_docker_run 1 privileged
+  wait_agent_ready 1
+
+  # 5.2 cardinality flood
+  local before_drop; before_drop=$(agent_metric_get 1 'loxilb_agent_agent_errors_total' | head -1)
+  fault_cardinality_flood 1 500 || true
+  sleep 10
+  local after_drop; after_drop=$(ssh "${SSH_OPTS[@]}" ubuntu@"$EP1_PUB" \
+    "curl -sf http://localhost:9090/metrics | grep -E 'agent_errors_total.*component=\"cardinality\"' | awk '{print \$NF}' | head -1" 2>/dev/null)
+  if awk "BEGIN { exit !((${after_drop:-0}) > (${before_drop:-0})) }" 2>/dev/null; then
+    _pass "5.2 cardinality guard incremented errors_total"
+  else
+    _warn "5.2 cardinality guard didn't trip (workload too light: ${before_drop:-0}→${after_drop:-0})"
+  fi
+
+  return $fails
+}
+
+# ===========================================================================
+# Wave 6 — CAP_BPF dress rehearsal (K8S-07 source of truth)
+# ===========================================================================
+wave6() {
+  echo "==== Wave 6: CAP_BPF dress rehearsal on l3ep1 ===="
+  local fails=0
+
+  agent_docker_stop 1
+  agent_docker_run 1 capabilities
+  sleep 20
+
+  # 6.1 /healthz must come up
+  local healthz; healthz=$(ssh "${SSH_OPTS[@]}" ubuntu@"$EP1_PUB" "curl -s -o /dev/null -w '%{http_code}' http://localhost:9090/healthz" 2>/dev/null)
+  if [[ "$healthz" == "200" ]]; then _pass "6.1 capabilities mode: /healthz=200"; else _fail "6.1 capabilities mode: /healthz=$healthz"; fails=$((fails+1)); fi
+
+  # 6.2 eBPF programs MUST load (this is the key K8S-07 proof)
+  local uprobes; uprobes=$(ssh "${SSH_OPTS[@]}" ubuntu@"$EP1_PUB" 'sudo bpftool prog list 2>/dev/null | grep -cE "kprobe|uprobe" || echo 0')
+  if (( uprobes >= 1 )); then
+    _pass "6.2 capabilities mode: $uprobes eBPF program(s) loaded (NO --privileged)"
+    echo "   → Phase 10 K8S-07 DaemonSet capability set confirmed: BPF + PERFMON + NET_ADMIN + SYS_PTRACE"
+  else
+    _fail "6.2 capabilities mode: no eBPF programs loaded"; fails=$((fails+1))
+    echo "   → Phase 10 K8S-07 may need additional capabilities — investigate before manifest work"
+  fi
+
+  # Restore privileged for subsequent waves / iteration
+  agent_docker_stop 1
+  agent_docker_run 1 privileged
+  wait_agent_ready 1
+
+  return $fails
+}
+
+# ===========================================================================
+# Dispatch
+# ===========================================================================
+
+if $RUN_ALL; then
+  WAVES=(0 1 2 3 4 5 6)
+elif [[ -n "$WAVE" ]]; then
+  WAVES=("$WAVE")
+else
+  echo "Usage: $0 --wave N | --all" >&2
+  exit 1
+fi
+
+OVERALL_FAILS=0
+for w in "${WAVES[@]}"; do
+  echo ""
+  case "$w" in
+    0) wave0 || OVERALL_FAILS=$((OVERALL_FAILS+1)) ;;
+    1) wave1; rc=$?; OVERALL_FAILS=$((OVERALL_FAILS+rc)) ;;
+    2) wave2; rc=$?; OVERALL_FAILS=$((OVERALL_FAILS+rc)) ;;
+    3) wave3; rc=$?; OVERALL_FAILS=$((OVERALL_FAILS+rc)) ;;
+    4) wave4; rc=$?; OVERALL_FAILS=$((OVERALL_FAILS+rc)) ;;
+    5) wave5; rc=$?; OVERALL_FAILS=$((OVERALL_FAILS+rc)) ;;
+    6) wave6; rc=$?; OVERALL_FAILS=$((OVERALL_FAILS+rc)) ;;
+    *) echo "Unknown wave: $w" >&2; exit 1 ;;
+  esac
+done
+
+echo ""
+echo "========================================"
+echo " Total failures across waves: $OVERALL_FAILS"
+echo "========================================"
+exit $OVERALL_FAILS

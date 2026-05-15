@@ -1,0 +1,357 @@
+#!/bin/bash
+# common_aws.sh — Shared helper library for the loxilb-ebpf-agent AWS testbed.
+#
+# Sibling of cicd/vllm-loxilb-kvcache-aws-small/common_aws.sh. Where logic is
+# identical (terraform-output → bash-var resolution, SSH/SCP shape, wait
+# functions, fault injection, basic Prometheus scrape) we mirror the proven
+# patterns. Agent-specific helpers (agent_metric_get, agent_grpc_health,
+# agent_logs, fault_deny_cap_bpf, fault_mask_nvml, fault_cardinality_flood,
+# agent_docker_run) are NEW and live below the kvcache-mirror block.
+#
+# Source this file, do not execute directly.
+# Usage:  source "$(dirname "${BASH_SOURCE[0]}")/common_aws.sh"
+#
+# Topology (1P+1D, 4 nodes total, 2 × g5.xlarge):
+#   llb1   (t3.medium)  — loxilb, LB :9000-9001, REST API :11111
+#   l3h1   (t3.small)   — client + gpu-burn launcher
+#   l3ep1  (g5.xlarge)  — vLLM :8100, NIXL :5600, AGENT :9090 :50051 :8888
+#   l3ep3  (g5.xlarge)  — vLLM :8200, NIXL :5600, AGENT :9090 :50051 :8888
+
+set -euo pipefail
+
+TF_DIR="$(dirname "${BASH_SOURCE[0]}")/terraform"
+
+# --- SSH key resolution (identical to kvcache testbed) ---
+KEY_PATH="${SSH_KEY_PATH:-${TF_VAR_key_path:-}}"
+if [[ -z "$KEY_PATH" ]]; then
+  KEY_PATH=$(terraform -chdir="$TF_DIR" output -raw key_path 2>/dev/null || true)
+fi
+if [[ -z "$KEY_PATH" ]]; then
+  echo "ERROR: SSH key path not set. Export SSH_KEY_PATH or TF_VAR_key_path, or ensure terraform output key_path is set." >&2
+  return 1
+fi
+
+# --- Container image versions ---
+VLLM_IMAGE="${VLLM_IMAGE:-vllm/vllm-openai:v0.17.0}"
+LOXILB_IMAGE="${LOXILB_IMAGE:-ghcr.io/netlox-dev/loxilb-enterprise:latest}"
+AGENT_IMAGE="${AGENT_IMAGE:-loxilb/ebpf-agent:latest}"
+GPU_BURN_IMAGE="${GPU_BURN_IMAGE:-oguzpastirmaci/gpu-burn:latest}"
+
+# --- Host resolution from terraform outputs ---
+TF_OUTPUTS=$(terraform -chdir="$TF_DIR" output -json 2>/dev/null || echo '{}')
+
+LLB_PUB=$(echo    "$TF_OUTPUTS" | jq -r '.llb1_public_ip.value    // empty')
+CLIENT_PUB=$(echo "$TF_OUTPUTS" | jq -r '.client_public_ip.value  // empty')
+EP1_PUB=$(echo    "$TF_OUTPUTS" | jq -r '.ep1_public_ip.value     // empty')
+EP3_PUB=$(echo    "$TF_OUTPUTS" | jq -r '.ep3_public_ip.value     // empty')
+
+LLB_PRIV=$(echo    "$TF_OUTPUTS" | jq -r '.llb1_private_ip.value   // empty')
+CLIENT_PRIV=$(echo "$TF_OUTPUTS" | jq -r '.client_private_ip.value // empty')
+EP1_PRIV=$(echo    "$TF_OUTPUTS" | jq -r '.ep1_private_ip.value    // empty')
+EP3_PRIV=$(echo    "$TF_OUTPUTS" | jq -r '.ep3_private_ip.value    // empty')
+
+# --- Arrays for iteration ---
+GPU_NODES_PUB=("$EP1_PUB" "$EP3_PUB")
+GPU_NODES_PRIV=("$EP1_PRIV" "$EP3_PRIV")
+GPU_NODE_NAMES=("l3ep1" "l3ep3")
+
+# --- SSH / SCP options (identical to kvcache testbed) ---
+SSH_OPTS=(-o StrictHostKeyChecking=no -o ConnectTimeout=30 -o BatchMode=yes -i "$KEY_PATH"
+          -o ControlMaster=auto -o ControlPath=/tmp/ssh-agentbed-%r@%h:%p -o ControlPersist=120s)
+SCP_OPTS=(-o StrictHostKeyChecking=no -o ConnectTimeout=30 -i "$KEY_PATH")
+
+# ===========================================================================
+# Section 1 — SSH/SCP execution + wait helpers (mirrored from kvcache testbed)
+# ===========================================================================
+
+ssh_llb()    { ssh "${SSH_OPTS[@]}" ubuntu@"$LLB_PUB"    "$1"; }
+ssh_client() { ssh "${SSH_OPTS[@]}" ubuntu@"$CLIENT_PUB" "$1"; }
+ssh_ep() {
+  local n="$1"; local cmd="$2"; local var="EP${n}_PUB"
+  ssh "${SSH_OPTS[@]}" ubuntu@"${!var}" "$cmd"
+}
+
+scp_to() {
+  local host_pub="$1"; local local_src="$2"; local remote_dst="$3"
+  scp "${SCP_OPTS[@]}" "$local_src" ubuntu@"$host_pub":"$remote_dst"
+}
+
+wait_ssh() {
+  local host_pub="$1"; local label="$2"
+  local max_retries=70
+  for ((i = 1; i <= max_retries; i++)); do
+    if ssh "${SSH_OPTS[@]}" ubuntu@"$host_pub" 'echo ok' 2>/dev/null; then
+      echo "SSH ready on $label"; return 0
+    fi
+    echo "Waiting for SSH on $label (attempt $i/$max_retries)..."; sleep 30
+  done
+  echo "ERROR: SSH not available on $label after $max_retries attempts" >&2
+  return 1
+}
+
+wait_gpu_ready() {
+  local host_pub="$1"; local label="$2"
+  local max_retries=10
+  for ((i = 1; i <= max_retries; i++)); do
+    if ssh "${SSH_OPTS[@]}" ubuntu@"$host_pub" 'nvidia-smi' >/dev/null 2>&1; then
+      echo "NVIDIA driver ready on $label"; return 0
+    fi
+    echo "Waiting for NVIDIA driver on $label (attempt $i/$max_retries)..."; sleep 15
+  done
+  echo "ERROR: NVIDIA driver not loaded on $label — check /var/log/user-data.log" >&2
+  return 1
+}
+
+wait_vllm_ready() {
+  local n="$1"; local port="$2"; local var="EP${n}_PUB"; local ep_pub="${!var}"
+  local max_retries=60
+  for ((i = 1; i <= max_retries; i++)); do
+    if ssh "${SSH_OPTS[@]}" ubuntu@"$ep_pub" "curl -sf http://localhost:${port}/health" >/dev/null 2>&1; then
+      echo "vLLM healthy on l3ep${n}:${port}"; return 0
+    fi
+    echo "Waiting for vLLM on l3ep${n}:${port} (attempt $i/$max_retries)..."; sleep 30
+  done
+  echo "ERROR: vLLM not healthy on l3ep${n}:${port}" >&2
+  return 1
+}
+
+wait_loxilb_ready() {
+  local max_retries=40
+  for ((i = 1; i <= max_retries; i++)); do
+    local code
+    code=$(ssh "${SSH_OPTS[@]}" ubuntu@"$LLB_PUB" \
+      "curl --connect-timeout 3 -s -o /dev/null -w '%{http_code}' http://localhost:11111/netlox/v1/config/loadbalancer/all 2>/dev/null; true" \
+      2>/dev/null) || true
+    if [[ "${code:-000}" =~ ^2 ]]; then
+      echo "loxilb API ready on llb1:11111 (HTTP $code)"; return 0
+    fi
+    echo "Waiting for loxilb API (attempt $i/$max_retries, HTTP ${code:-000})..."; sleep 5
+  done
+  echo "ERROR: loxilb API not responding on llb1:11111" >&2
+  return 1
+}
+
+wait_ssh_all() {
+  wait_ssh "$LLB_PUB"    "llb1"
+  wait_ssh "$CLIENT_PUB" "l3h1"
+  wait_ssh "$EP1_PUB"    "l3ep1"
+  wait_gpu_ready "$EP1_PUB" "l3ep1"
+  wait_ssh "$EP3_PUB"    "l3ep3"
+  wait_gpu_ready "$EP3_PUB" "l3ep3"
+}
+
+wait_vllm_all() {
+  wait_vllm_ready 1 8100
+  wait_vllm_ready 3 8200
+}
+
+# ===========================================================================
+# Section 2 — Agent-specific helpers (NEW in this testbed)
+# ===========================================================================
+
+# wait_agent_ready N — wait until the agent on l3epN reports /readyz=200
+wait_agent_ready() {
+  local n="$1"; local var="EP${n}_PUB"; local ep_pub="${!var}"
+  local max_retries=30
+  for ((i = 1; i <= max_retries; i++)); do
+    local code
+    code=$(ssh "${SSH_OPTS[@]}" ubuntu@"$ep_pub" \
+      "curl --connect-timeout 3 -s -o /dev/null -w '%{http_code}' http://localhost:9090/readyz 2>/dev/null; true" 2>/dev/null) || true
+    if [[ "${code:-000}" =~ ^2 ]]; then
+      echo "agent /readyz ready on l3ep${n} (HTTP $code)"; return 0
+    fi
+    echo "Waiting for agent on l3ep${n}:9090/readyz (attempt $i/$max_retries, HTTP ${code:-000})..."; sleep 10
+  done
+  echo "ERROR: agent /readyz not ready on l3ep${n}" >&2
+  return 1
+}
+
+wait_agent_all() {
+  wait_agent_ready 1
+  wait_agent_ready 3
+}
+
+# agent_metric_get N METRIC — scrape :9090/metrics on l3epN, return the value
+agent_metric_get() {
+  local n="$1"; local metric="$2"; local var="EP${n}_PUB"; local ep_pub="${!var}"
+  ssh "${SSH_OPTS[@]}" ubuntu@"$ep_pub" \
+    "curl -sf http://localhost:9090/metrics 2>/dev/null \
+     | grep -E '^${metric}[{ ]' | awk '{print \$NF}' | head -1" 2>/dev/null || echo ""
+}
+
+# agent_metric_get_sum N METRIC — sum across all label variants
+agent_metric_get_sum() {
+  local n="$1"; local metric="$2"; local var="EP${n}_PUB"; local ep_pub="${!var}"
+  ssh "${SSH_OPTS[@]}" ubuntu@"$ep_pub" \
+    "curl -sf http://localhost:9090/metrics 2>/dev/null \
+     | grep -E '^${metric}' | awk '{s+=\$NF} END{print s+0}'" 2>/dev/null || echo "0"
+}
+
+# agent_grpc_health N — return JSON from GetEndpointHealth on l3epN:50051
+agent_grpc_health() {
+  local n="$1"; local var="EP${n}_PUB"; local ep_pub="${!var}"
+  ssh "${SSH_OPTS[@]}" ubuntu@"$ep_pub" \
+    "grpcurl --plaintext -d '{}' localhost:50051 GPUHealthService/GetEndpointHealth 2>/dev/null" \
+    2>/dev/null || echo "{}"
+}
+
+agent_grpc_capacity() {
+  local n="$1"; local var="EP${n}_PUB"; local ep_pub="${!var}"
+  ssh "${SSH_OPTS[@]}" ubuntu@"$ep_pub" \
+    "grpcurl --plaintext -d '{}' localhost:50051 GPUHealthService/QueryCapacity 2>/dev/null" \
+    2>/dev/null || echo "{}"
+}
+
+# agent_logs N [TAIL] — tail the agent container logs on l3epN
+agent_logs() {
+  local n="$1"; local tail="${2:-200}"; local var="EP${n}_PUB"; local ep_pub="${!var}"
+  ssh "${SSH_OPTS[@]}" ubuntu@"$ep_pub" "docker logs --tail $tail gpu-agent 2>&1"
+}
+
+# agent_docker_run N MODE — start the agent on l3epN
+#   MODE=privileged          : --privileged (Waves 1-5)
+#   MODE=capabilities        : --cap-add BPF/PERFMON/NET_ADMIN (Wave 6 K8S-07 dress)
+agent_docker_run() {
+  local n="$1"; local mode="${2:-privileged}"; local var="EP${n}_PUB"; local ep_pub="${!var}"
+  local sec_opts
+  case "$mode" in
+    privileged)
+      sec_opts="--privileged --cap-add SYS_ADMIN"
+      ;;
+    capabilities)
+      sec_opts="--cap-add BPF --cap-add PERFMON --cap-add NET_ADMIN --cap-add SYS_PTRACE"
+      ;;
+    *)
+      echo "ERROR: agent_docker_run mode must be 'privileged' or 'capabilities' (got: $mode)" >&2
+      return 1
+      ;;
+  esac
+
+  ssh "${SSH_OPTS[@]}" ubuntu@"$ep_pub" \
+    "docker rm -f gpu-agent 2>/dev/null || true
+     docker run -d --name gpu-agent \
+       --gpus all $sec_opts \
+       --network host --pid host \
+       -v /sys/kernel/debug:/sys/kernel/debug \
+       -v /sys/fs/bpf:/sys/fs/bpf \
+       -v /lib/modules:/lib/modules:ro \
+       -v /opt/loxilb-agent/logs:/var/log/loxilb-agent \
+       -v /opt/loxilb-agent/config:/etc/loxilb-agent \
+       --restart unless-stopped \
+       $AGENT_IMAGE \
+       --log-level=info --prometheus-addr=:9090"
+  echo "Started gpu-agent on l3ep${n} in $mode mode"
+}
+
+agent_docker_stop() {
+  local n="$1"; local var="EP${n}_PUB"; local ep_pub="${!var}"
+  ssh "${SSH_OPTS[@]}" ubuntu@"$ep_pub" 'docker rm -f gpu-agent 2>/dev/null || true'
+}
+
+# ===========================================================================
+# Section 3 — Assertion helpers (mirrored kvcache pattern)
+# ===========================================================================
+
+_pass() { echo "  PASS  $1"; }
+_fail() { echo "  FAIL  $1"; }
+_warn() { echo "  WARN  $1"; }
+
+assert_metric_gt() {
+  local val="${1:-0}"; local threshold="$2"; local label="$3"
+  if awk "BEGIN { exit !(($val) > ($threshold)) }" 2>/dev/null; then
+    _pass "$label ($val > $threshold)"; return 0
+  fi
+  _fail "$label ($val !> $threshold)"; return 1
+}
+
+assert_metric_eq() {
+  local val="${1:-0}"; local expected="$2"; local label="$3"
+  if [[ "$val" == "$expected" ]]; then
+    _pass "$label ($val == $expected)"; return 0
+  fi
+  _fail "$label ($val != $expected)"; return 1
+}
+
+# ===========================================================================
+# Section 4 — Failure-injection helpers for Wave 5
+# ===========================================================================
+
+# Mask libnvidia-ml.so on l3epN to force NVML graceful-boot path (Phase 3 DEP-01 D-02)
+fault_mask_nvml() {
+  local n="$1"; local var="EP${n}_PUB"; local ep_pub="${!var}"
+  ssh "${SSH_OPTS[@]}" ubuntu@"$ep_pub" \
+    "sudo mv /usr/lib/x86_64-linux-gnu/libnvidia-ml.so.1 /usr/lib/x86_64-linux-gnu/libnvidia-ml.so.1.MASKED 2>/dev/null || true"
+}
+
+fault_unmask_nvml() {
+  local n="$1"; local var="EP${n}_PUB"; local ep_pub="${!var}"
+  ssh "${SSH_OPTS[@]}" ubuntu@"$ep_pub" \
+    "sudo mv /usr/lib/x86_64-linux-gnu/libnvidia-ml.so.1.MASKED /usr/lib/x86_64-linux-gnu/libnvidia-ml.so.1 2>/dev/null || true"
+}
+
+# Run the agent without CAP_BPF — expects Phase 7 D-06 degrade-and-continue
+fault_deny_cap_bpf() {
+  local n="$1"; local var="EP${n}_PUB"; local ep_pub="${!var}"
+  agent_docker_stop "$n"
+  ssh "${SSH_OPTS[@]}" ubuntu@"$ep_pub" \
+    "docker run -d --name gpu-agent \
+       --gpus all \
+       --network host --pid host \
+       -v /sys/fs/bpf:/sys/fs/bpf \
+       --restart unless-stopped \
+       $AGENT_IMAGE \
+       --log-level=info --prometheus-addr=:9090"
+  echo "Started gpu-agent on l3ep${n} WITHOUT CAP_BPF (expect degrade-and-continue)"
+}
+
+# Spawn N short-lived CUDA processes to flood {pid, kernel_name} cardinality
+fault_cardinality_flood() {
+  local n="$1"; local count="${2:-2000}"; local var="EP${n}_PUB"; local ep_pub="${!var}"
+  ssh "${SSH_OPTS[@]}" ubuntu@"$ep_pub" \
+    "for i in \$(seq 1 $count); do
+       docker run --rm --gpus all $VLLM_IMAGE \
+         python -c 'import torch; x=torch.zeros(1).cuda(); del x' >/dev/null 2>&1 &
+     done; wait" || true
+}
+
+# ===========================================================================
+# Section 5 — gpu-burn driver (Wave 4 saturation)
+# ===========================================================================
+
+start_gpu_burn() {
+  local n="$1"; local duration_sec="${2:-180}"; local var="EP${n}_PUB"; local ep_pub="${!var}"
+  ssh "${SSH_OPTS[@]}" ubuntu@"$ep_pub" \
+    "docker rm -f gpu-burn 2>/dev/null || true
+     docker run -d --name gpu-burn --rm --gpus all $GPU_BURN_IMAGE $duration_sec"
+  echo "gpu-burn started on l3ep${n} for ${duration_sec}s"
+}
+
+stop_gpu_burn() {
+  local n="$1"; local var="EP${n}_PUB"; local ep_pub="${!var}"
+  ssh "${SSH_OPTS[@]}" ubuntu@"$ep_pub" 'docker rm -f gpu-burn 2>/dev/null || true'
+}
+
+# ===========================================================================
+# Section 6 — TEST-00 golden fixture schema check (Wave 1)
+# ===========================================================================
+
+# golden_schema_check N — compare live grpcurl output's top-level keys with
+# the committed golden fixture in testdata/golden/. Returns 0 on schema match.
+golden_schema_check() {
+  local n="$1"; local rpc="$2"  # "GetEndpointHealth" or "QueryCapacity"
+  local golden="testdata/golden/grpc_${rpc}.json"
+  if [[ ! -f "$(dirname "${BASH_SOURCE[0]}")/../../${golden}" ]]; then
+    _warn "golden fixture not found at $golden — schema check skipped"
+    return 0
+  fi
+  local live; live=$(agent_grpc_health "$n")
+  local live_keys golden_keys
+  live_keys=$(echo "$live"   | jq -r 'keys | sort | .[]' 2>/dev/null | tr '\n' ',')
+  golden_keys=$(jq -r 'keys | sort | .[]' "$(dirname "${BASH_SOURCE[0]}")/../../${golden}" 2>/dev/null | tr '\n' ',')
+  if [[ "$live_keys" == "$golden_keys" ]]; then
+    _pass "TEST-00 ${rpc} top-level schema matches"
+    return 0
+  fi
+  _fail "TEST-00 ${rpc} schema drift (live=$live_keys vs golden=$golden_keys)"
+  return 1
+}
