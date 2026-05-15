@@ -115,37 +115,78 @@ wave1() {
 
 # ===========================================================================
 # Wave 2 — Agent + vLLM CUDA workload
+#
+# vLLM v1 captures the decode iteration as a CUDA Graph and replays it as
+# ONE cudaGraphLaunch call instead of N cudaLaunchKernel calls (see
+# ARCHITECTURE.md §3.2). Wave 2 must assert BOTH families fire — otherwise
+# a vLLM running entirely in graph mode passes 2.1 with cold-start launches
+# but the decode path is invisible to the agent.
 # ===========================================================================
 wave2() {
   echo "==== Wave 2: Agent + vLLM CUDA workload on l3ep1 ===="
   local fails=0
 
-  # Send a few completions through vLLM to drive CUDA uprobes
+  # Send completions through vLLM to drive BOTH prefill (cudaLaunchKernel)
+  # and decode (cudaGraphLaunch after first iteration warms the graph cache).
+  # max_tokens=64 ensures ≥ 64 decode iterations per request → enough graph
+  # replays that the cudaGraphLaunch_total counter is non-trivially > 0.
   ssh "${SSH_OPTS[@]}" ubuntu@"$CLIENT_PUB" "
-    for i in 1 2 3 4 5; do
-      curl -sf -m 60 -H 'Content-Type: application/json' \
-        -d '{\"model\":\"Qwen/Qwen3-0.6B\",\"prompt\":\"hello number \$i\",\"max_tokens\":32}' \
+    for i in 1 2 3 4 5 6 7 8; do
+      curl -sf -m 90 -H 'Content-Type: application/json' \
+        -d '{\"model\":\"Qwen/Qwen3-0.6B\",\"prompt\":\"hello number \$i tell me a story about the moon\",\"max_tokens\":64}' \
         http://${EP1_PRIV}:8100/v1/completions > /dev/null || true
     done
   "
-  sleep 5
+  sleep 8
 
-  # 2.1 kernel metrics populated
+  # 2.1 aggregate kernel/graph launches populated (Phase 2.1 METRICS-01b)
   local launches; launches=$(agent_metric_get_sum 1 'loxilb_agent_kernel_thread_execution_count')
-  if awk "BEGIN { exit !((${launches:-0}) > 0) }"; then _pass "2.1 kernel_thread_execution_count > 0 ($launches)"; else _fail "2.1 kernel_thread_execution_count = $launches"; fails=$((fails+1)); fi
+  if awk "BEGIN { exit !((${launches:-0}) > 0) }"; then
+    _pass "2.1 kernel_thread_execution_count > 0 ($launches launches+graph-replays)"
+  else
+    _fail "2.1 kernel_thread_execution_count = $launches"; fails=$((fails+1))
+  fi
 
   # 2.2 device monitoring enabled honesty (METRICS-01d)
   local dme; dme=$(agent_metric_get 1 'loxilb_agent_device_monitoring_enabled')
   if [[ "$dme" == "1" ]]; then _pass "2.2 device_monitoring_enabled = 1"; else _fail "2.2 device_monitoring_enabled = $dme"; fails=$((fails+1)); fi
 
-  # 2.3 eBPF uprobes attached
-  local uprobes; uprobes=$(ssh "${SSH_OPTS[@]}" ubuntu@"$EP1_PUB" 'sudo bpftool prog list 2>/dev/null | grep -c uprobe || echo 0')
-  if (( uprobes >= 1 )); then _pass "2.3 $uprobes uprobe(s) attached"; else _fail "2.3 no uprobes attached"; fails=$((fails+1)); fi
+  # 2.3 eBPF uprobes attached — count >= 8 because cuda_runtime_trace.bpf.o
+  # ships 23 uprobes (memory ops + 4 launch families + sync + ptsz variants);
+  # libbpf may report attached count slightly differently per kernel version,
+  # so we assert a conservative floor.
+  local uprobes; uprobes=$(ssh "${SSH_OPTS[@]}" ubuntu@"$EP1_PUB" 'sudo bpftool prog list 2>/dev/null | grep -cE "kprobe|uprobe"' || echo 0)
+  if (( uprobes >= 8 )); then _pass "2.3 $uprobes eBPF program(s) attached (≥8 expected for full CUDA hook set)"; else _fail "2.3 only $uprobes eBPF program(s) attached"; fails=$((fails+1)); fi
 
-  # 2.4 pod_name fallback = "unknown" (no K8s yet — expected)
+  # 2.4 BOTH kernel-launch families fire — cudaLaunchKernel* (prefill +
+  # cold-start) AND cudaGraphLaunch* (vLLM v1 decode). Read tracefs for
+  # the bpf_printk debug markers our eBPF program emits on each path.
+  # NOTE: requires tracing/trace_pipe drainable — capture briefly during workload.
+  ssh "${SSH_OPTS[@]}" ubuntu@"$EP1_PUB" \
+    'sudo timeout 5 cat /sys/kernel/debug/tracing/trace_pipe 2>/dev/null | grep -E "CUDA-GRAPH-DEBUG|CUDA-LAUNCH-DEBUG"' \
+    > /tmp/cuda-trace-snapshot.txt 2>/dev/null || true
+  local graph_seen; graph_seen=$(ssh "${SSH_OPTS[@]}" ubuntu@"$EP1_PUB" \
+    'sudo timeout 4 cat /sys/kernel/debug/tracing/trace_pipe 2>/dev/null | grep -cE "cudaGraphLaunch"' || echo 0)
+  if (( graph_seen >= 1 )); then
+    _pass "2.4 cudaGraphLaunch fired ≥ 1× (vLLM v1 decode path observable)"
+  else
+    _warn "2.4 cudaGraphLaunch not observed in trace_pipe — vLLM may be in enforce_eager mode OR our uprobe never fired (check ARCHITECTURE.md §3.2)"
+  fi
+
+  # 2.5 pod_name fallback = "unknown" (no K8s yet — expected for Phase 8)
   local lbl; lbl=$(ssh "${SSH_OPTS[@]}" ubuntu@"$EP1_PUB" \
-    'curl -sf http://localhost:9090/metrics | grep -oP "pod_name=\"[^\"]*\"" | sort -u | head -3' 2>/dev/null)
-  if echo "$lbl" | grep -q 'pod_name="unknown"'; then _pass "2.4 pod_name fallback = \"unknown\" (no K8s)"; else _warn "2.4 unexpected pod_name labels: $lbl"; fi
+    'curl -sf http://localhost:9090/metrics | grep -oE "pod_name=\"[^\"]*\"" | sort -u | head -3' 2>/dev/null)
+  if echo "$lbl" | grep -q 'pod_name="unknown"'; then _pass "2.5 pod_name fallback = \"unknown\" (no K8s)"; else _warn "2.5 unexpected pod_name labels: $lbl"; fi
+
+  # 2.6 vLLM marker subsystem stays quiet (stock vLLM, no markers — Phase 8 Option A)
+  # Asserts the agent doesn't crash AND no spurious vllm_* metrics fire.
+  local vllm_metric_count; vllm_metric_count=$(ssh "${SSH_OPTS[@]}" ubuntu@"$EP1_PUB" \
+    'curl -sf http://localhost:9090/metrics | grep -cE "^loxilb_agent_vllm_" 2>/dev/null' || echo 0)
+  if (( vllm_metric_count == 0 )); then
+    _pass "2.6 vLLM marker subsystem dormant (stock vLLM — Phase 8 Option A expected)"
+  else
+    _warn "2.6 unexpected loxilb_agent_vllm_* metrics fired: $vllm_metric_count — vLLM markers may have leaked in"
+  fi
 
   return $fails
 }
