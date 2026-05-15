@@ -337,16 +337,17 @@ This means **Phase 8 with stock vLLM cleanly validates that the agent gracefully
 
 | Option | How | Effort | Pros | Cons |
 |---|---|---|---|---|
-| **A — Skip Path C** (Phase 8 v1.0 default) | docker pull stock `vllm/vllm-openai:v0.17.0` | Zero | Cheapest, fastest, 80% of agent surface validated | `vllm_*` metrics stay 0; Path C marker subsystem unvalidated on hardware in v1 |
-| **B — Runtime monkey-patch overlay** | Bind-mount `markers_overlay.py` + `sitecustomize.py` into the vLLM container; monkey-patch `Scheduler.schedule`, `execute_model`, `Sampler.forward`, `KVCacheManager.allocate_slots/free` with marker-emitting wrappers | ~1 day initial, ~1h per vLLM minor version | No fork, no custom image, opt-in via env var | Fragile vs. vLLM internal API changes — silently goes quiet when method signatures shift |
+| **A — Skip Path C** (Phase 8 default) | docker pull stock `vllm/vllm-openai:v0.17.0` | Zero | Cheapest, fastest, 80% of agent surface validated | `vllm_*` metrics stay 0; Path C marker subsystem unvalidated on hardware in v1 |
+| **B — Runtime monkey-patch overlay** ✅ implemented at `cicd/loxilb-ebpf-agent-aws-validation/markers_overlay/` | Bind-mount `libvllm_markers.so` + `markers_overlay.py` + `sitecustomize.py` into the vLLM container; a Python `MetaPathFinder` lazy-patches `Scheduler.schedule`, `execute_model`, `Sampler.forward`, `KVCacheManager.allocate_slots/free` with marker-emitting wrappers | Opt-in via `VLLM_MARKERS_OVERLAY_ENABLED=true` env var; ~1h re-target on each vLLM minor version | No fork, no custom image, opt-in only; every wrapper try/excepted — silently degrades on signature mismatch without breaking vLLM | Fragile vs. vLLM internal API changes — affected metric category goes silent (not a crash, but easy to miss) |
 | **C — Custom vLLM image** | `FROM vllm/vllm-openai:v0.17.0`, apply a `.patch` to vLLM site-packages, rebuild as `netlox/vllm-with-markers:v0.17.0`, push to GHCR | ~2 days initial, ~half-day per vLLM upgrade | Pinned, stable, clearly reproducible, version-traceable | New artifact to maintain, GHCR pipeline, breaks on every vLLM upgrade |
 
-**Phase 8 v1.0 recommendation: Option A.** Reasoning:
+**Phase 8 default: Option A.** Reasoning:
 1. The phase contract is "prove what exists on real GPU hardware." Paths A + B are 80% of the agent and they're load-bearing.
 2. The marker monitor's contract — that it doesn't crash when no marker events fire — is testable on Wave 5 (failure-mode harness) without Path C activity.
-3. Path C deserves its own validation cycle alongside the v1.1 K8S-02 InitContainer reference work, where the marker library distribution + injection lifecycle is the focus.
 
-**If Option B or C is wanted later**, this document is the contract the patch sites must respect.
+**Option B is implemented and available**: set `VLLM_MARKERS_OVERLAY_ENABLED=true` on `run-aws-cicd.sh` (or invoke `./deploy-markers.sh` + re-run `./deploy-vllm.sh` on an existing testbed). The pipeline runs `deploy-markers.sh` between `deploy-vllm.sh` and `deploy-agent.sh`, builds `libvllm_markers.so` locally from `ai-framework-markers/vllm/`, scps to each GPU node at `/opt/vllm-markers/`, restarts vLLM containers with the overlay bind-mounts, and Wave 2 swaps assertion 2.6 to require `loxilb_agent_vllm_*` metrics > 0 + adds 2.7 to assert the overlay successfully installed inside the vLLM container. See `cicd/loxilb-ebpf-agent-aws-validation/markers_overlay/README.md` for the version-compatibility matrix.
+
+**Option C deferred to v1.1** alongside the K8S-02 InitContainer reference work, where marker library distribution + injection lifecycle is the focus.
 
 ---
 

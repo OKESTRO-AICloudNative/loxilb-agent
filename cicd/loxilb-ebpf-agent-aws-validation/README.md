@@ -102,9 +102,10 @@ Steps: provision → deploy vLLM → deploy loxilb → deploy agent → pre-flig
 ### Manual step-by-step
 ```bash
 ./provision-aws-infra.sh
-./deploy-vllm.sh                  # vLLM + loxilb (mirrors kvcache deploy-vllm.sh)
-./deploy-agent.sh                 # NEW — docker save/scp/load/run for the agent
-./pre-flight-check.sh             # 15 checks (11 kvcache base + 4 agent-specific)
+./deploy-vllm.sh                  # vLLM + loxilb
+./deploy-markers.sh               # OPTIONAL — Phase 8 Option B vLLM markers overlay
+./deploy-agent.sh                 # docker save/scp/load/run for the agent
+./pre-flight-check.sh             # 15 checks
 ./run-aws-validation-agent.sh --wave 0
 ./run-aws-validation-agent.sh --wave 1
 ./run-aws-validation-agent.sh --wave 2
@@ -115,12 +116,29 @@ Steps: provision → deploy vLLM → deploy loxilb → deploy agent → pre-flig
 ./teardown-aws-testbed.sh
 ```
 
+### vLLM markers overlay (Option B) — opt-in Path C testing
+
+Phase 8 default (Option A) runs stock vLLM with no source modification — Paths A (CUDA uprobes) and B (NVML) are validated, Path C (vLLM markers) stays dormant. To also exercise Path C, set `VLLM_MARKERS_OVERLAY_ENABLED=true`:
+
+```bash
+# Full pipeline with overlay:
+VLLM_MARKERS_OVERLAY_ENABLED=true ./run-aws-cicd.sh
+
+# Add overlay to an already-running testbed (no re-provision):
+VLLM_MARKERS_OVERLAY_ENABLED=true ./deploy-markers.sh
+VLLM_MARKERS_OVERLAY_ENABLED=true ./deploy-vllm.sh    # restarts vLLM with overlay bind-mounts
+./run-aws-validation-agent.sh --wave 2                # Wave 2 will assert vllm_* metrics > 0
+```
+
+The overlay (`markers_overlay/`) builds `libvllm_markers.so` from the repo's own `ai-framework-markers/vllm/`, distributes it + `markers_overlay.py` + `sitecustomize.py` to each GPU node at `/opt/vllm-markers/`, and bind-mounts them into the vLLM container. A Python `MetaPathFinder` lazy-patches `Scheduler.schedule`, `GPUModelRunner.execute_model`, `Sampler.forward`, and `KVCacheManager.allocate_slots/free` with marker-emitting wrappers. Every wrapper is fully try/excepted — if a vLLM upgrade breaks a target signature, the affected `vllm_*` metric stays 0 but vLLM keeps running. See `markers_overlay/README.md` for the design.
+
 ### Iteration flags
 ```bash
-SKIP_PROVISION=true   # Reuse existing infra (saves ~12 min)
-SKIP_TEARDOWN=true    # Keep infra after test (for debugging)
-PRESERVE_ON_FAIL=true # Default: preserve on failure for post-mortem SSH
-USE_SPOT=true         # Override instance market_type to spot (~$0.90/hr vs $2.82/hr)
+SKIP_PROVISION=true                  # Reuse existing infra (saves ~12 min)
+SKIP_TEARDOWN=true                   # Keep infra after test (for debugging)
+PRESERVE_ON_FAIL=true                # Default: preserve on failure for post-mortem SSH
+USE_SPOT=true                        # Override instance market_type to spot (~$0.90/hr vs $2.82/hr)
+VLLM_MARKERS_OVERLAY_ENABLED=true    # Phase 8 Option B — opt-in Path C testing
 ```
 
 On success the infra is auto-torn down. On failure it is preserved for SSH inspection:

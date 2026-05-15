@@ -175,7 +175,37 @@ graph_seen=$(ssh ubuntu@$EP1_PUB \
 
 ### What about vLLM markers in Wave 2?
 
-**Stock vLLM does not call `vllm_mark_*()` — so no `vllm_*` metrics will appear.** This is **correct behavior** for Phase 8 v1.0 (Option A — see ARCHITECTURE.md §5.4). The vLLM marker monitor will log `No vLLM process with marker library found` or `Attached 21 uprobes to PID N` (if `libvllm_markers.so` happens to be in LD_LIBRARY_PATH) but the uprobes won't fire because vLLM never calls into them. **Do not treat zero `vllm_*` metrics as a failure in Phase 8.**
+**Option A (default):** Stock vLLM does not call `vllm_mark_*()` — so no `vllm_*` metrics will appear. **This is correct behavior** (assertion 2.6 expects zero). The vLLM marker monitor will log `No vLLM process with marker library found` or `Attached 21 uprobes to PID N` (if `libvllm_markers.so` happens to be in LD_LIBRARY_PATH) but the uprobes won't fire because vLLM never calls into them.
+
+**Option B (opt-in, `VLLM_MARKERS_OVERLAY_ENABLED=true`):** The overlay (see `markers_overlay/README.md`) bind-mounts `libvllm_markers.so` + a Python monkey-patcher into the vLLM container. Wave 2 then changes its assertions:
+
+| Sub-assertion | Option A (default) | Option B (overlay) |
+|---|---|---|
+| 2.6 `vllm_*` metric count | PASS if = 0 | FAIL if = 0; PASS if > 0 |
+| 2.7 overlay install log | (skipped) | PASS if `docker logs vllm` shows `markers_overlay: lazy patcher installed for vLLM target modules: …` |
+| 2.7b patch evidence | (skipped) | PASS if `docker logs vllm` shows ≥1 `markers_overlay: patched vllm.…` line |
+
+**Good Option B output:**
+```
+==== Wave 2: Agent + vLLM CUDA workload on l3ep1 ====
+  PASS  2.1 kernel_thread_execution_count > 0 (12384)
+  PASS  2.2 device_monitoring_enabled = 1
+  PASS  2.3 12 eBPF program(s) attached
+  PASS  2.4 cudaGraphLaunch fired ≥ 1× (vLLM v1 decode path observable)
+  PASS  2.5 pod_name fallback = "unknown" (no K8s)
+  PASS  2.6 [Option B] vLLM marker subsystem firing — 18 loxilb_agent_vllm_* metric lines
+  PASS  2.7 [Option B] markers_overlay finder installed in vLLM container
+  PASS  2.7b [Option B] 4 vLLM target(s) successfully monkey-patched
+```
+
+**Common Option B failures:**
+
+| Symptom | Cause | Debug |
+|---|---|---|
+| 2.6 FAIL, 2.7 PASS | Overlay installed but wrappers never ran (vLLM might be in a code path that doesn't hit our patch sites) | Send more diverse vLLM requests; check `docker logs vllm 2>&1 \| grep "patched"` |
+| 2.6 FAIL, 2.7 FAIL | Overlay didn't install — bind-mount missing or env var didn't propagate | Check `docker exec vllm env \| grep VLLM_MARKERS`; verify `/usr/local/lib/python3.12/dist-packages/sitecustomize.py` exists inside the container |
+| 2.6 FAIL, "patch failed for X" in logs | vLLM internal API changed for a target | `docker logs vllm 2>&1 \| grep "FAILED patching"` — update the wrapper in `markers_overlay.py` to match the new signature |
+| 2.7 PASS but only 1-2 patches reported | Some target modules weren't imported yet | Normal early — run a few more requests then re-scrape |
 
 ---
 
