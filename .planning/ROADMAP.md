@@ -2,7 +2,9 @@
 
 ## Overview
 
-This roadmap transforms a functional but debt-laden GPU observability agent into a production-grade system. The journey follows a strict dependency chain: remove dead code first (bpftime), fix correctness bugs, modernize the tech stack, stabilize the build system, make configuration dynamic, harden for production, introduce plugin architecture for future extensibility, then validate everything with a fresh test suite and CI pipeline. Every phase builds on the previous one -- shortcuts cause cascading problems.
+This roadmap transforms a functional but debt-laden GPU observability agent into a production-grade system. The journey follows a strict dependency chain: remove dead code first (bpftime), fix correctness bugs, modernize the tech stack, stabilize the build system, make configuration dynamic, harden for production, introduce plugin architecture for future extensibility, **validate the cleaned agent on a real AWS GPU testbed with loxilb integration**, then a narrowed test suite, narrowed K8s + packaging, and a narrowed CI pipeline. Every phase builds on the previous one -- shortcuts cause cascading problems.
+
+**Scope freeze (2026-05-15):** Phases 1–7 cleanup work is complete on Darwin but unproven on real Linux/GPU hardware. Before adding new surface area (fleet controller, full K8s auto-discovery, multi-arch packaging, supply-chain signing), v1 stops accumulating and proves what exists works end-to-end on AWS GPU instances against the production loxilb image. The original Phase 8 fleet-controller / pod-auto-discovery design is preserved verbatim at `.planning/deferred/v1-1-kubernetes-integration/` and ships in v1.1. See `cicd/loxilb-ebpf-agent-aws-validation/` for the testbed.
 
 ## Phases
 
@@ -21,10 +23,10 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 5: Dynamic Configuration** - Move all hardcoded paths and constants to validated configuration (feature work complete 2026-04-28; phase-close docs alignment per D-25 pending)
 - [x] **Phase 6: Production Hardening** - Add health endpoints, graceful shutdown, self-metrics, and error handling
 - [x] **Phase 7: Plugin Architecture** - Define driver/probe interfaces and refactor NVIDIA as first plugin
-- [ ] **Phase 8: Kubernetes Integration** - Auto-detect vLLM pods, marker injection, pod labels, fleet controller
-- [ ] **Phase 9: Test Suite** - Fresh unit and integration tests aligned with cleaned architecture
-- [ ] **Phase 10: Packaging & Distribution** - Static binary, Docker images, Helm charts, install script
-- [ ] **Phase 11: CI/CD Infrastructure** - Automated lint, build, test, release pipeline with GitHub Actions
+- [ ] **Phase 8: Testbed Validation & Hardening** - Run the cleaned agent on AWS g5.xlarge GPUs against production loxilb, fix what real hardware reveals (replaces v1.0 K8s Integration; full K8s/fleet-controller design deferred to v1.1)
+- [ ] **Phase 9: Test Suite (narrowed)** - Fresh unit tests for the packages the testbed exercises; race detector; gRPC golden fixture preservation
+- [ ] **Phase 10: K8s + Packaging (narrowed)** - K8s pod-context enrichment (K8S-01/03/07) + static binary + Docker image + DaemonSet Helm chart + install script + supported-platform matrix
+- [ ] **Phase 11: CI (narrowed)** - `make ci` orchestration + GitHub Actions workflow; integration target may invoke the AWS testbed if budget allows
 
 ## Phase Details
 
@@ -225,57 +227,57 @@ Plans:
 - bpf2go go:generate directive uses ../../../gpu-ebpf/ 3-level relative paths
 - Phase 1 TEST-00 golden fixtures unchanged
 
-### Phase 8: Kubernetes Integration
-**Goal**: The agent enriches metrics with K8s pod context, provides reference marker injection specs, and a fleet controller aggregates data across nodes
+### Phase 8: Testbed Validation & Hardening
+**Goal**: The cleaned agent runs end-to-end on real AWS GPU hardware against the production loxilb image, every Prometheus / gRPC contract observed in Darwin is verified in production conditions, and every Linux-gate gap left open from Phases 1–7 is closed. This is the **scope-freeze gate** before adding new surface area in Phase 10.
 **Depends on**: Phase 7
-**Requirements**: K8S-00, K8S-01, K8S-02, K8S-03, K8S-04, K8S-05, K8S-06, K8S-07, K8S-08
+**Requirements**: (none — phase has no REQ-IDs of its own; gated entirely by Success Criteria below. Folds in carry-over closure for Phase 7's 3 Linux-runtime items + pkg/probes/memory test fix + bpf2go probe generation, per PROJECT.md §Constraints D-07 build-discipline gate.)
+**Testbed**: `cicd/loxilb-ebpf-agent-aws-validation/` — 1P+1D topology mirroring `cicd/vllm-loxilb-kvcache-aws-small/`: `llb1` (t3.medium, loxilb), `l3h1` (t3.small, client), `l3ep1` (g5.xlarge A10G, vLLM prefill + agent), `l3ep3` (g5.xlarge A10G, vLLM decode + agent). Reuses MainVPC (`vpc-0d0dfa8c510dbb920`), `aws-netlox` keypair, ap-northeast-2 region.
 **Success Criteria** (what must be TRUE):
-  1. DaemonSet agent reads pod labels/annotations from K8s API on its node to enrich metrics with pod context (explicit config with K8s enrichment)
-  2. Reference InitContainer spec + shared volume configuration documented for operators to add marker injection to vLLM deployments (automatic injection via Mutating Webhook is v2 scope — requires separate design doc)
-  3. All Prometheus metrics include pod_name, namespace, and service labels for multi-tenant attribution
-  4. Fleet controller Deployment aggregates GPU capacity from all DaemonSet agents and exposes fleet-wide API (NOTE: requires architecture design doc — new binary with gRPC schema, data store, failure handling)
-  5. Controller distributes configuration updates to DaemonSet agents via gRPC/HTTP channel
-  6. On a kernel-5.8+ test node the DaemonSet runs with `CAP_BPF + CAP_PERFMON + CAP_NET_ADMIN` instead of `privileged: true` and still loads eBPF programs successfully; a separate values/manifest flag re-enables privileged mode for older kernels
-  7. With auto-discovery enabled (feature flag + label selector), a newly-created pod carrying the configured labels appears in agent-side attribution within 30 seconds without any additional config change
-**Plans**: TBD
+  1. **Wave 0 (Linux build gate):** `./scripts/remote-gate.sh "make build"` AND `go test -race ./...` exit 0 on the Linux GPU host — closes Phase 7's 3 outstanding Linux-runtime items, fixes the `pkg/probes/memory` `memory_test.go:56` `const -100 overflows uint16` failure, and regenerates bpf2go bindings for `pkg/probes/{scheduler,memory,thermal}/*.bpf.c`.
+  2. **Wave 1 (Standalone agent on bare GPU):** `gpu-agent` runs as a Docker container on `l3ep1` with `--gpus all --privileged --network host`; `/healthz` returns 200, `/readyz` returns 200 within 30s; every Prometheus metric family is populated by real T4/A10G data (gpu_temperature_celsius, gpu_memory_*, kernel_execution_time_seconds, kernel_thread_execution_count, kernel_thread_exit_time_ns, device_monitoring_enabled=1); SIGTERM completes graceful shutdown within 10s (Phase 6 PROD-01); `grpcurl --plaintext :50051` against `GetEndpointHealth`/`QueryCapacity` returns responses schema-compatible with `testdata/golden/grpc_*.json`.
+  3. **Wave 2 (Agent + vLLM workload):** With vLLM `Qwen3-0.6B` running in its container on the same node, the agent's eBPF uprobes attach to vLLM's `libcudart.so` (verified via `bpftool prog list`); CUDA workload (vLLM inference) produces non-zero values on `loxilb_agent_kernel_*` metrics with `{pid, kernel_name}` labels; the agent's `pod_name`/`namespace` label slots stay `"unknown"` (correct — no K8s yet); `agent_plugin_health{name="nvidia", state="healthy"}` reports clean.
+  4. **Wave 3 (Both GPU nodes + 1P+1D):** Both `l3ep1` (prefill) and `l3ep3` (decode) run the agent; vLLM kvcache testbed's P/D workflow runs unchanged; agent on each node reports independent per-process metrics; no cross-node interference.
+  5. **Wave 4 (loxilb gRPC integration):** loxilb on `llb1` is configured to query each agent's `:50051` `GetEndpointHealth` endpoint on every routing decision interval; a `gpu-burn` workload drives `l3ep1`'s GPU utilization above the health-score threshold; loxilb's routing decision for new requests flips from including `l3ep1` to excluding it (verified via loxilb `:11111/netlox/v1/metrics` and request distribution).
+  6. **Wave 5 (Failure-mode harness):** Every Phase 3/6/7 contract holds on real hardware — NVML library absent → graceful boot (Phase 3 DEP-01 D-02); eBPF load fails (deny CAP_BPF) → degrade-and-continue with `agent_plugin_health{state="failed"}` (Phase 7 D-06); cardinality flood (2000 short-lived CUDA processes) → `agent_errors_total{component="cardinality"}` increments, no metric explosion (Phase 6 PROD-04); SIGTERM under load → 10s drain (Phase 3 D-11); Phase 6 SEC-01 TLS with bad client cert → handshake refused at gRPC.
+  7. **Wave 6 (CAP_BPF dry-run):** A privileged Docker run of the agent works AND a stripped run with `--cap-add BPF --cap-add PERFMON --cap-add NET_ADMIN` (no `--privileged`) also successfully loads eBPF programs on the g5.xlarge kernel (kernel 6.x). Documents the operator-visible capability set the v1.1 K8S-07 DaemonSet will inherit.
+**Plans**: TBD (target: 6–8 plans, one per wave + a phase-close docs-alignment plan)
 
-### Phase 9: Test Suite
-**Goal**: The cleaned architecture has comprehensive automated tests that catch regressions before they reach production
+### Phase 9: Test Suite (narrowed)
+**Goal**: The packages the AWS testbed exercises have unit-test coverage with the race detector enabled, and the gRPC golden-fixture contract is preserved
 **Depends on**: Phase 8
-**Requirements**: TEST-01, TEST-02, TEST-03, TEST-04, TEST-05, TEST-06, TEST-07, TEST-08
+**Requirements**: TEST-01, TEST-02, TEST-03, TEST-04, TEST-05, TEST-07 (TEST-06 plugin-lifecycle integration tests fold into Phase 8 Wave 5 / 6; TEST-08 config-validation tests fold into Phase 5 baseline + Phase 8 deferred-items only if testbed flags real gaps)
 **Success Criteria** (what must be TRUE):
   1. `go test -race ./...` passes with zero data races detected across all packages
   2. Unit tests cover per-CPU aggregation, connection tracking, event parsing (with fuzz), and config validation
-  3. Integration tests verify the gRPC API contract matches golden fixtures captured from the pre-cleanup agent
-  4. Plugin lifecycle tests verify registration, health checking, and graceful degradation
-  5. Test coverage exceeds 60% on core packages (correlator, collector, export, plugin)
+  3. Integration tests verify the gRPC API contract matches golden fixtures captured from the pre-cleanup agent (TEST-00 already captured at Phase 1 close)
+  4. Test coverage exceeds 60% on core packages (correlator, collector, export, plugin)
 **Plans**: TBD
 
-### Phase 10: Packaging & Distribution
-**Goal**: The agent is distributable as static binary, Docker image, and Helm charts for both bare-metal and K8s environments
+### Phase 10: K8s + Packaging (narrowed)
+**Goal**: The agent is distributable as a static binary, Docker image, and Helm-chart DaemonSet — with v1 K8s pod-context enrichment (cgroup parser + informer) and CAP_BPF least-privilege deployment
 **Depends on**: Phase 9
-**Requirements**: PKG-01, PKG-02, PKG-03, PKG-04, PKG-05, PKG-06, PKG-07, PKG-08, SUPPORT-01
+**Requirements**: **K8S-01** (pod-context enrichment via cgroup + node-scoped informer), **K8S-03** (pod_name + namespace + service labels — `tenant` deferred per scope-freeze D-08), **K8S-07** (CAP_BPF DaemonSet manifest + privileged fallback), **PKG-01** (static binary), **PKG-02** (Docker image), **PKG-04** (DaemonSet Helm chart), **PKG-06** (install script), **PKG-07** (`make release`), **SUPPORT-01** (supported-platform matrix). K8S-02 keeps the existing LD_PRELOAD+hostPath sample as the v1 reference (the InitContainer + emptyDir rewrite is v1.1).
 **Success Criteria** (what must be TRUE):
-  1. Single static binary with embedded eBPF programs runs on bare-metal GPU nodes without additional dependencies
-  2. Docker image works with `docker run --gpus all --privileged` on bare-metal and inside K8s
-  3. Helm chart installs DaemonSet with `helm install gpu-agent ./charts/agent` and all config exposed via values.yaml
-  4. Fleet controller installs with `helm install gpu-controller ./charts/controller`
-  5. Install script detects platform, downloads binary, installs systemd service + default config
-  6. `make release` builds all artifacts (binary, images, charts) with version tagging
-  7. Each release publishes SHA256 checksums and cosign signatures to GitHub Releases, and an SBOM (CycloneDX or SPDX via syft) is attached per artifact; `cosign verify-blob` succeeds against the release key
-  8. `docs/support.md` (and README section) document the supported kernel/K8s/NVIDIA-driver matrix; CI exercises at least one kernel from each supported tier
+  1. Single static binary with embedded eBPF programs runs on bare-metal GPU nodes without additional runtime dependencies
+  2. Docker image works with `docker run --gpus all --privileged --network host` on a clean Ubuntu 22.04 GPU node
+  3. Helm chart installs the DaemonSet via `helm install gpu-agent ./charts/loxilb-ebpf-agent` with all config exposed in values.yaml
+  4. Agent populates `pod_name`/`namespace`/`service` labels on process metrics via cgroup-path parsing + a node-scoped K8s informer (RBAC already in `manifests/rbac.yaml`)
+  5. On a kernel-5.8+ test node the DaemonSet runs with `securityContext.capabilities.add: [BPF, PERFMON, NET_ADMIN]` instead of `privileged: true` and still loads eBPF programs successfully; a sibling `daemonset-privileged.yaml` manifest re-enables `privileged: true` for older kernels (Phase 8 Wave 6 already proved this works at the Docker level)
+  6. Install script detects platform, downloads binary, installs systemd unit + default config
+  7. `make release` builds all v1 artifacts (binary, Docker image, Helm chart) with version tagging; SHA256 checksums published
+  8. `docs/support.md` documents the supported kernel/K8s/NVIDIA-driver matrix
 **Plans**: TBD
 
-### Phase 11: CI/CD Infrastructure
-**Goal**: Every push and PR is automatically validated by a pipeline that catches build, lint, test, and security issues
+### Phase 11: CI (narrowed)
+**Goal**: `make ci` runs the full local pipeline (lint, build, test, coverage) and a GitHub Actions workflow exercises it on every push/PR/tag
 **Depends on**: Phase 10
-**Requirements**: CICD-01, CICD-02, CICD-03, CICD-04, CICD-05, CICD-06, CICD-07
+**Requirements**: CICD-01 (`make test -race`), CICD-02 (`make lint` golangci-lint), CICD-03 (`make test-coverage` 60% gate), CICD-05 (`make ci` orchestrator), CICD-07 (GitHub Actions workflow). CICD-04 integration-test target may optionally invoke `cicd/loxilb-ebpf-agent-aws-validation/run-aws-cicd.sh` if AWS credentials and budget are configured.
 **Success Criteria** (what must be TRUE):
-  1. `make ci` runs the full pipeline (lint, build, test, integration test, coverage) and exits nonzero on any failure
-  2. `make lint` runs golangci-lint with project-specific configuration that matches the team's style
-  3. `make test-coverage` enforces a minimum coverage threshold and fails the build if not met
-  4. `make security` runs govulncheck and reports known vulnerabilities in dependencies
-  5. GitHub Actions workflow runs on push/PR/tag — builds, tests, and creates releases on tag
+  1. `make ci` runs lint → build → test → coverage in a single command and exits nonzero on any failure
+  2. `make lint` runs golangci-lint with project-specific configuration
+  3. `make test-coverage` enforces ≥60% on core packages and fails the build if not met
+  4. GitHub Actions workflow runs on push/PR/tag — Darwin + Linux matrix; builds, tests, lints; creates releases on tag
+**Plans**: TBD
 
 ## Progress
 
@@ -292,8 +294,24 @@ Phases execute in numeric order: 1 -> 2 -> 2.0.5 -> 2.1 -> 3 -> 4 -> 5 -> 6 -> 7
 | 4. Build System & Stub Consistency | 7/7 | Complete | 2026-04-27 |
 | 5. Dynamic Configuration | 7/7 | Complete    | 2026-04-28 |
 | 6. Production Hardening | 9/9 | Complete | 2026-05-11 |
-| 7. Plugin Architecture | 12/12 | Complete | 2026-05-15 |
-| 8. Kubernetes Integration | 0/TBD | Not started | - |
-| 9. Test Suite | 0/TBD | Not started | - |
-| 10. Packaging & Distribution | 0/TBD | Not started | - |
-| 11. CI/CD Infrastructure | 0/TBD | Not started | - |
+| 7. Plugin Architecture | 19/19 | Complete (re-verified 5/5 code-level; 3 Linux-gate runtime items folded into Phase 8 Wave 0) | 2026-05-15 |
+| 8. Testbed Validation & Hardening | 0/TBD | Not started — scope-freeze gate (replaces v1.0 K8s Integration) | - |
+| 9. Test Suite (narrowed) | 0/TBD | Not started | - |
+| 10. K8s + Packaging (narrowed) | 0/TBD | Not started — K8S-01/03/07 + PKG-01/02/04/06/07 + SUPPORT-01 | - |
+| 11. CI (narrowed) | 0/TBD | Not started — CICD-01/02/03/05/07 | - |
+
+## Deferred to v1.1
+
+The original full Phase 8 design (fleet controller, controller↔DaemonSet streaming, controller Helm chart, K8S-08 workload auto-discovery, K8S-02 InitContainer + emptyDir rewrite) is preserved verbatim at `.planning/deferred/v1-1-kubernetes-integration/` with its full CONTEXT.md and DISCUSSION-LOG.md. Items deferred to v1.1:
+
+- **K8S-00** — Fleet controller architecture design doc
+- **K8S-02 (full)** — InitContainer + emptyDir marker injection (v1 keeps the existing LD_PRELOAD + hostPath sample)
+- **K8S-04** — Fleet controller Deployment
+- **K8S-05** — Controller↔DaemonSet bidi gRPC stream
+- **K8S-06** — Fleet controller Helm chart
+- **K8S-08** — Workload auto-discovery (label selector + 30s SLA)
+- **PKG-03** — ARM64 multi-arch images
+- **PKG-05** — Fleet controller Helm chart
+- **PKG-08** — cosign signatures + SBOM (CycloneDX/SPDX)
+- **CICD-04** — `make test-integration` target (may land in Phase 11 if AWS testbed wraps cleanly)
+- **CICD-06** — `make security` / govulncheck

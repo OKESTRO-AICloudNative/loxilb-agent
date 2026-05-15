@@ -126,7 +126,7 @@
 - [ ] **K8S-00**: Fleet controller architecture design doc — covers: binary entry point, gRPC schema between controller and DaemonSet agents, data store selection (in-memory vs etcd vs CRD), node failure handling, and resource requirements. Must exist before K8S-04/05/06 planning begins.
 - [ ] **K8S-01**: vLLM pod awareness — agent reads pod labels/annotations from K8s API on its node to enrich metrics with pod context (NOTE: full auto-discovery deferred per FEATURES.md anti-feature decision; initial implementation uses explicit config with K8s label enrichment, not automatic workload detection)
 - [ ] **K8S-02**: Marker library injection reference — provide reference InitContainer spec + shared volume mount configuration for operators to add to vLLM deployments (NOTE: automatic injection requires a Mutating Admission Webhook — design doc required before implementation; manual operator-added InitContainer is the v1 approach)
-- [ ] **K8S-03**: Pod label propagation — all metrics include pod name, namespace, service, and tenant labels for multi-tenant attribution
+- [ ] **K8S-03**: Pod label propagation — all process metrics include `pod_name`, `namespace`, and `service` labels for multi-tenant attribution. (`tenant` label deferred to v1.1 per 2026-05-15 scope-freeze D-08; ambiguous derivation + cardinality dimension; ROADMAP §Phase 10 SC4 is the authoritative gate.)
 - [ ] **K8S-04**: Fleet controller Deployment — aggregates DaemonSet agent data across nodes, provides fleet-wide GPU capacity and routing API to loxilb
 - [ ] **K8S-05**: Controller-to-DaemonSet communication — gRPC or HTTP channel for config distribution and health aggregation
 - [ ] **K8S-06**: Helm chart for controller — separate chart values for controller Deployment (replicas, resources, loxilb endpoint)
@@ -259,40 +259,43 @@
 | TEST-07 | Phase 9: Test Suite | Pending |
 | TEST-08 | Phase 9: Test Suite | Pending |
 | TEST-00 | Phase 1: Dead Code Removal (pre-work) | Pending |
-| K8S-00 | Phase 8: Kubernetes Integration (pre-work) | Pending |
-| K8S-01 | Phase 8: Kubernetes Integration | Pending |
-| K8S-02 | Phase 8: Kubernetes Integration | Pending |
-| K8S-03 | Phase 8: Kubernetes Integration | Pending |
-| K8S-04 | Phase 8: Kubernetes Integration | Pending |
-| K8S-05 | Phase 8: Kubernetes Integration | Pending |
-| K8S-06 | Phase 8: Kubernetes Integration | Pending |
-| K8S-07 | Phase 8: Kubernetes Integration | Pending |
-| K8S-08 | Phase 8: Kubernetes Integration | Pending |
-| PKG-01 | Phase 10: Packaging & Distribution | Pending |
-| PKG-02 | Phase 10: Packaging & Distribution | Pending |
-| PKG-03 | Phase 10: Packaging & Distribution | Pending |
-| PKG-04 | Phase 10: Packaging & Distribution | Pending |
-| PKG-05 | Phase 10: Packaging & Distribution | Pending |
-| PKG-06 | Phase 10: Packaging & Distribution | Pending |
-| PKG-07 | Phase 10: Packaging & Distribution | Pending |
-| PKG-08 | Phase 10: Packaging & Distribution | Pending |
-| SUPPORT-01 | Phase 10: Packaging & Distribution | Pending |
-| CICD-01 | Phase 11: CI/CD Infrastructure | Pending |
-| CICD-02 | Phase 11: CI/CD Infrastructure | Pending |
-| CICD-03 | Phase 11: CI/CD Infrastructure | Pending |
-| CICD-04 | Phase 11: CI/CD Infrastructure | Pending |
-| CICD-05 | Phase 11: CI/CD Infrastructure | Pending |
-| CICD-06 | Phase 11: CI/CD Infrastructure | Pending |
-| CICD-07 | Phase 11: CI/CD Infrastructure | Pending |
+| K8S-00 | **Deferred to v1.1** (`.planning/deferred/v1-1-kubernetes-integration/`) | Deferred |
+| K8S-01 | Phase 10: K8s + Packaging (narrowed) | Pending |
+| K8S-02 | Phase 10: K8s + Packaging (narrowed) — v1 keeps existing LD_PRELOAD + hostPath sample; InitContainer + emptyDir rewrite deferred to v1.1 | Pending |
+| K8S-03 | Phase 10: K8s + Packaging (narrowed) — pod_name + namespace + service; tenant deferred to v1.1 | Pending |
+| K8S-04 | **Deferred to v1.1** (fleet controller Deployment) | Deferred |
+| K8S-05 | **Deferred to v1.1** (controller↔DaemonSet bidi gRPC stream) | Deferred |
+| K8S-06 | **Deferred to v1.1** (fleet controller Helm chart) | Deferred |
+| K8S-07 | Phase 10: K8s + Packaging (narrowed) — Phase 8 Wave 6 validates the capability set at Docker level first | Pending |
+| K8S-08 | **Deferred to v1.1** (workload auto-discovery + 30s SLA) | Deferred |
+| PKG-01 | Phase 10: K8s + Packaging (narrowed) | Pending |
+| PKG-02 | Phase 10: K8s + Packaging (narrowed) | Pending |
+| PKG-03 | **Deferred to v1.1** (ARM64 multi-arch) | Deferred |
+| PKG-04 | Phase 10: K8s + Packaging (narrowed) | Pending |
+| PKG-05 | **Deferred to v1.1** (fleet controller Helm chart) | Deferred |
+| PKG-06 | Phase 10: K8s + Packaging (narrowed) | Pending |
+| PKG-07 | Phase 10: K8s + Packaging (narrowed) | Pending |
+| PKG-08 | **Deferred to v1.1** (cosign + SBOM) | Deferred |
+| SUPPORT-01 | Phase 10: K8s + Packaging (narrowed) | Pending |
+| CICD-01 | Phase 11: CI (narrowed) | Pending |
+| CICD-02 | Phase 11: CI (narrowed) | Pending |
+| CICD-03 | Phase 11: CI (narrowed) | Pending |
+| CICD-04 | **Deferred to v1.1** (may promote to Phase 11 if AWS testbed wraps cleanly) | Deferred |
+| CICD-05 | Phase 11: CI (narrowed) | Pending |
+| CICD-06 | **Deferred to v1.1** (govulncheck) | Deferred |
+| CICD-07 | Phase 11: CI (narrowed) | Pending |
 
 **Coverage:**
 - v1 requirements: 84 total (includes TEST-00 and K8S-00 pre-work; 14 requirements added in the 2026-04-20 Step 0 review)
+- **v1.0 (frozen 2026-05-15):** 73 active (TEST-08, MON-04 absent; **11 deferred** — K8S-00/04/05/06/08, PKG-03/05/08, CICD-04/06)
+- **v1.1:** 11 deferred requirements above + the design preserved at `.planning/deferred/v1-1-kubernetes-integration/`
 - Mapped to phases: 84
 - Unmapped: 0
 
 ---
 *Requirements defined: 2026-03-29*
-*Last updated: 2026-05-15 — Phase 7 (PLUG-01..06 + MON-01..03) closed; DeviceDriver + ProbeProvider interfaces + registries shipped; NVIDIA refactored into pkg/drivers/nvidia/; scheduler/memory/thermal reference probes landed in pkg/probes/.*
+*Last updated: 2026-05-15 — **Scope freeze for v1.0**: Phase 8 redefined as Testbed Validation & Hardening (AWS GPU + production loxilb). Fleet controller + workload auto-discovery + InitContainer marker rewrite + ARM64 + cosign/SBOM + govulncheck deferred to v1.1. K8S-03 reworded to drop "and tenant". Phases 9/10/11 narrowed. See ROADMAP.md §Deferred to v1.1.*
+*Previous: 2026-05-15 — Phase 7 (PLUG-01..06 + MON-01..03) closed; DeviceDriver + ProbeProvider interfaces + registries shipped; NVIDIA refactored into pkg/drivers/nvidia/; scheduler/memory/thermal reference probes landed in pkg/probes/.*
 *Previous: 2026-05-11 — Phase 6 (PROD-01..06 + SEC-01) closed; gRPC TLS/mTLS opt-in; cardinality guards + structured errors + bounded MCP shipped.*
 *Earlier: 2026-04-26 — Phase 3 (DEP-01..05) closed; logrus removed; NVML on go-nvml; bounded errgroup shutdown.*
 *Earlier: 2026-04-20 — Step 0 review additions: METRICS-01a-d (Phase 2.1), DEP-05 (Go ≥1.21), CONF-06 (SIGHUP hot-reload), SEC-01 (gRPC TLS), MON-01/02/03 (probe impls promoted from v2), K8S-07 (CAP_BPF), K8S-08 (auto-discovery promoted from v2 OPS-01), PKG-08 (release hosting + cosign + SBOM), SUPPORT-01 (kernel/K8s matrix). Wording fixes: BUG-01 TODO-comment note, BUG-04/STUB-01 scope disambiguation, CONF-03 namespace wording, CICD-03 60% threshold. Earlier (2026-03-30): BUG-01 corrected (ebpf.PossibleCPU), BUG-04 clarified, K8S-01/02 scoped down, CONF-04 security added, DEP-01/PKG-03 annotated, TEST-00 added, traceability phase numbers fixed.*
