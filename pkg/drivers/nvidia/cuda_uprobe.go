@@ -1175,10 +1175,17 @@ func discoverAllCUDARuntimeLibraries(primaryPath string, additionalPaths []strin
 
 		slog.Debug("[CUDA-UPROBE] Processing configured path", "path", path)
 
-		// Resolve symlinks for configured paths
+		// Resolve symlinks for configured paths. EvalSymlinks may fail when the
+		// chain crosses a mount namespace boundary (e.g. /opt/foo →
+		// /proc/<pid>/root/usr/local/...) — lstat can't walk those paths from the
+		// host, but os.Stat / link.OpenExecutable can resolve them lazily at
+		// open time. Treating the failure as soft is safe: the subsequent
+		// os.Stat is the real gate (and emits its own Warn if the path is
+		// genuinely missing). F-07 fix: demoted from Warn to Debug to silence
+		// false-positive noise from container-bind-mount scenarios.
 		realPath, err := filepath.EvalSymlinks(path)
 		if err != nil {
-			slog.Warn("[CUDA-UPROBE] Failed to resolve configured path",
+			slog.Debug("[CUDA-UPROBE] EvalSymlinks could not resolve through chain (falling back to raw path; os.Stat will be the real gate)",
 				"path", path, "error", err.Error())
 			realPath = path // Use original if resolution fails
 		}

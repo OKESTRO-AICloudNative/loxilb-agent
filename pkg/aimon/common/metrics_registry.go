@@ -143,11 +143,19 @@ func NewCommonMetrics(namespace string) *CommonMetrics {
 			append(labels, "type"),
 		),
 
+		// F-06 fix: renamed from "errors_total" to "ai_framework_errors_total" to avoid
+		// collision with the canonical {component}-labelled loxilb_agent_errors_total
+		// registered by pkg/gpumon/self_metrics.go (Phase 6 PROD-04). The two have
+		// different label shapes ({component} vs {instance, device_id, type}) and
+		// different help strings, so Prometheus rejected the second registration.
+		// This metric is the AI-framework-scoped rollup (vLLM today; PyTorch /
+		// TensorFlow probes when added). The canonical agent-wide errors_total
+		// keeps reporting subsystem-level errors via {component}.
 		ErrorsTotal: prometheus.NewCounterVec(
 			prometheus.CounterOpts{
 				Namespace: namespace,
-				Name:      "errors_total",
-				Help:      "Total number of errors",
+				Name:      "ai_framework_errors_total",
+				Help:      "Total errors observed by AI framework probes, partitioned by instance, device, and error type.",
 			},
 			append(labels, "type"),
 		),

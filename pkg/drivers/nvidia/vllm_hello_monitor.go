@@ -1,5 +1,7 @@
 //go:build linux
 
+//go:generate go run github.com/cilium/ebpf/cmd/bpf2go -target amd64 vllmHello ../../../gpu-ebpf/programs/vllm_hello_trace.bpf.c -- -I../../../gpu-ebpf/programs -I../../../gpu-ebpf/headers -I../../../gpu-ebpf/libbpf/src/build/usr/include
+
 /*
  * vllm_hello_monitor.go: vLLM Hello World Uprobe Monitor
  * Copyright (c) 2024-2026 loxilb-io
@@ -20,250 +22,22 @@
  * events from the ring buffer for end-to-end pipeline verification.
  *
  * Reference: docs/VLLM_HELLO_WORLD_QUICKSTART.md
+ *
+ * F-05 fix (Phase 8 testbed): refactored from a libbpf CGO wrapper to the
+ * pure-Go cilium/ebpf API + bpf2go-embedded bytecode. Matches the
+ * cuda_uprobe.go pattern (Phase 7 PLUG-05 Plan B) and removes ~230 lines of
+ * CGO/libbpf glue. The legacy options.Paths.VLLMHelloBPFPath config key is
+ * silently ignored (kept in options.go for backward compat); the BPF spec
+ * is now embedded in the agent binary via go:embed via bpf2go.
  */
 
 package nvidia
 
-/*
-// Pin libbpf headers to the in-tree submodule build artifact (D-03; phase 02.0.5).
-// Phase 7 PLUG-05 Plan C (D-04): relocated from pkg/gpumon/ to pkg/drivers/nvidia/;
-// the ${SRCDIR} relative paths gain one extra ../ for the deeper location
-// (Landmine 3: this #cgo comment block stays the LAST thing before import "C").
-#cgo CFLAGS: -I${SRCDIR}/../../../gpu-ebpf/libbpf/src/build/usr/include
-#cgo LDFLAGS: ${SRCDIR}/../../../gpu-ebpf/kernel/libgpudp.a -lelf -lz
-
-#include <stdlib.h>
-#include <stdint.h>
-#include <unistd.h>
-#include <bpf/bpf.h>
-#include <bpf/libbpf.h>
-#include <errno.h>
-#include <string.h>
-#include <gelf.h>
-#include <fcntl.h>
-
-// Event type constant - must match vllm_hello_event.h
-#define VLLM_EVENT_TYPE_HELLO 900
-
-// Hello event structure - must match vllm_hello_event.h
-struct vllm_hello_event {
-    uint64_t timestamp_ns;
-    uint32_t event_type;
-    uint32_t pid;
-    uint32_t tid;
-    uint32_t reserved;
-    uint64_t magic;
-    uint32_t sequence;
-    uint32_t padding;
-} __attribute__((packed));
-
-// Ring buffer callback context
-typedef int (*ring_buffer_sample_fn)(void *ctx, void *data, size_t size);
-
-// Forward declaration of Go callback (implemented via //export)
-extern int goHandleHelloEvent(uintptr_t handle, void* data, size_t size);
-
-// Ring buffer context - stores monitor handle (integer, not pointer)
-struct hello_ring_buffer_ctx {
-    uintptr_t monitor_handle;
-};
-
-// Global ring buffer context (stores monitor handle, freed explicitly)
-static struct hello_ring_buffer_ctx *g_hello_monitor_ctx = NULL;
-
-// C callback that forwards to Go - static to avoid multiple definition
-static int ring_buffer_event_cb_hello(void *ctx, void *data, size_t data_sz) {
-    (void)ctx;  // Unused, we use global context
-    if (g_hello_monitor_ctx == NULL) {
-        return 0;
-    }
-
-    // Forward to Go with handle (no pointer passing)
-    return goHandleHelloEvent(g_hello_monitor_ctx->monitor_handle, data, data_sz);
-}
-
-// Load BPF object file
-static struct bpf_object* load_bpf_object(const char *path) {
-    struct bpf_object *obj;
-    int err;
-
-    obj = bpf_object__open(path);
-    if (!obj) {
-        return NULL;
-    }
-
-    err = bpf_object__load(obj);
-    if (err) {
-        bpf_object__close(obj);
-        return NULL;
-    }
-
-    return obj;
-}
-
-// Find symbol offset in ELF binary
-// Returns the offset of the symbol, or 0 if not found
-static uint64_t find_symbol_offset(const char *binary_path, const char *symbol_name) {
-    int fd;
-    Elf *elf;
-    GElf_Ehdr ehdr;
-    Elf_Scn *scn = NULL;
-    GElf_Shdr shdr;
-    Elf_Data *data;
-    uint64_t offset = 0;
-
-    if (elf_version(EV_CURRENT) == EV_NONE) {
-        return 0;
-    }
-
-    fd = open(binary_path, O_RDONLY);
-    if (fd < 0) {
-        return 0;
-    }
-
-    elf = elf_begin(fd, ELF_C_READ, NULL);
-    if (!elf) {
-        close(fd);
-        return 0;
-    }
-
-    if (gelf_getehdr(elf, &ehdr) == NULL) {
-        elf_end(elf);
-        close(fd);
-        return 0;
-    }
-
-    // Iterate through sections to find symbol tables
-    while ((scn = elf_nextscn(elf, scn)) != NULL) {
-        if (gelf_getshdr(scn, &shdr) != &shdr) {
-            continue;
-        }
-
-        // Look for .dynsym (dynamic symbols) or .symtab (symbol table)
-        if (shdr.sh_type != SHT_SYMTAB && shdr.sh_type != SHT_DYNSYM) {
-            continue;
-        }
-
-        data = elf_getdata(scn, NULL);
-        if (!data) {
-            continue;
-        }
-
-        int symbol_count = shdr.sh_size / shdr.sh_entsize;
-
-        for (int i = 0; i < symbol_count; i++) {
-            GElf_Sym sym;
-            if (gelf_getsym(data, i, &sym) == NULL) {
-                continue;
-            }
-
-            const char *name = elf_strptr(elf, shdr.sh_link, sym.st_name);
-            if (name && strcmp(name, symbol_name) == 0) {
-                offset = sym.st_value;
-                goto cleanup;
-            }
-        }
-    }
-
-cleanup:
-    elf_end(elf);
-    close(fd);
-    return offset;
-}
-
-// Attach uprobe to a function
-static struct bpf_link* attach_uprobe(struct bpf_object *obj, const char *prog_name,
-                                      const char *binary_path, const char *func_name) {
-    struct bpf_program *prog;
-    struct bpf_link *link;
-
-    prog = bpf_object__find_program_by_name(obj, prog_name);
-    if (!prog) {
-        return NULL;
-    }
-
-    // Find the symbol offset in the binary
-    uint64_t offset = find_symbol_offset(binary_path, func_name);
-    if (offset == 0) {
-        fprintf(stderr, "Failed to find symbol %s in %s\n", func_name, binary_path);
-        return NULL;
-    }
-
-    // Attach uprobe using the symbol offset
-    // pid=-1 means attach to all processes
-    link = bpf_program__attach_uprobe(prog, false, -1, binary_path, offset);
-    return link;
-}
-
-// Get ring buffer FD from BPF object
-static int get_ringbuf_fd(struct bpf_object *obj, const char *map_name) {
-    struct bpf_map *map;
-
-    map = bpf_object__find_map_by_name(obj, map_name);
-    if (!map) {
-        return -1;
-    }
-
-    return bpf_map__fd(map);
-}
-
-// Create ring buffer reader
-static struct ring_buffer* create_ringbuf_reader(int map_fd, uintptr_t handle) {
-    if (map_fd < 0) {
-        return NULL;
-    }
-
-    // Allocate context in C memory (stores integer handle, not pointer)
-    g_hello_monitor_ctx = (struct hello_ring_buffer_ctx*)malloc(sizeof(struct hello_ring_buffer_ctx));
-    if (!g_hello_monitor_ctx) {
-        return NULL;
-    }
-    g_hello_monitor_ctx->monitor_handle = handle;
-
-    // Create ring buffer with static callback (callback is passed internally, not from Go)
-    struct ring_buffer *rb = ring_buffer__new(map_fd, ring_buffer_event_cb_hello, NULL, NULL);
-    if (!rb) {
-        free(g_hello_monitor_ctx);
-        g_hello_monitor_ctx = NULL;
-        return NULL;
-    }
-
-    return rb;
-}
-
-// Poll ring buffer
-static int poll_ringbuf(struct ring_buffer *rb, int timeout_ms) {
-    return ring_buffer__poll(rb, timeout_ms);
-}
-
-// Cleanup functions
-static void close_bpf_link(struct bpf_link *link) {
-    if (link) {
-        bpf_link__destroy(link);
-    }
-}
-
-static void close_bpf_object(struct bpf_object *obj) {
-    if (obj) {
-        bpf_object__close(obj);
-    }
-}
-
-static void close_ringbuf(struct ring_buffer *rb) {
-    if (rb) {
-        ring_buffer__free(rb);
-    }
-    // Free and clear global context
-    if (g_hello_monitor_ctx) {
-        free(g_hello_monitor_ctx);
-        g_hello_monitor_ctx = NULL;
-    }
-}
-*/
-import "C"
-
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -271,58 +45,45 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/link"
+	"github.com/cilium/ebpf/ringbuf"
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/loxilb-io/loxilb-ebpf-agent/options"
 )
 
-// Global handle registry for monitors (avoids CGO pointer issues)
-var (
-	monitorHandles   = make(map[uintptr]*VLLMHelloMonitor)
-	monitorHandlesMu sync.RWMutex
-	nextHandle       uintptr = 1
-)
+// VLLMEventTypeHello is the event type discriminator emitted by the
+// trace_vllm_hello BPF program (must match VLLM_EVENT_TYPE_HELLO in
+// gpu-ebpf/headers/vllm_hello_event.h).
+const VLLMEventTypeHello uint32 = 900
 
-// registerMonitor stores a monitor and returns a handle
-func registerMonitor(m *VLLMHelloMonitor) uintptr {
-	monitorHandlesMu.Lock()
-	defer monitorHandlesMu.Unlock()
-	handle := nextHandle
-	nextHandle++
-	monitorHandles[handle] = m
-	return handle
+// VLLMHelloEvent mirrors the C-side struct emitted by the BPF program. Field
+// layout must match gpu-ebpf/headers/vllm_hello_event.h exactly (packed).
+type VLLMHelloEvent struct {
+	TimestampNs uint64
+	EventType   uint32
+	Pid         uint32
+	Tid         uint32
+	Reserved    uint32
+	Magic       uint64
+	Sequence    uint32
+	Padding     uint32
 }
 
-// unregisterMonitor removes a monitor from the registry
-func unregisterMonitor(handle uintptr) {
-	monitorHandlesMu.Lock()
-	defer monitorHandlesMu.Unlock()
-	delete(monitorHandles, handle)
-}
-
-// getMonitor retrieves a monitor by handle
-func getMonitor(handle uintptr) *VLLMHelloMonitor {
-	monitorHandlesMu.RLock()
-	defer monitorHandlesMu.RUnlock()
-	return monitorHandles[handle]
-}
-
-// VLLMHelloMonitor monitors vLLM hello marker events
+// VLLMHelloMonitor monitors vLLM hello marker events.
 type VLLMHelloMonitor struct {
-	bpfObj      *C.struct_bpf_object
-	uprobeLink  *C.struct_bpf_link
-	ringbuf     *C.struct_ring_buffer
-	ringbufFD   int
+	collection  *ebpf.Collection
+	uprobeLink  link.Link
+	ringBuf     *ringbuf.Reader
 	enabled     bool
 	initialized bool
 	mu          sync.RWMutex
 	stopCh      chan struct{}
 	wg          sync.WaitGroup
-	handle      uintptr // Handle for CGO callbacks
 
 	// Configuration
-	bpfObjectPath string
-	libraryPath   string
+	libraryPath string // Path to libvllm_markers.so
 
 	// Statistics
 	eventsTotal   uint64
@@ -339,22 +100,27 @@ type VLLMHelloMonitor struct {
 	lastPIDGauge   prometheus.Gauge
 }
 
-// VLLMHelloMonitorConfig holds configuration for the hello monitor
+// VLLMHelloMonitorConfig holds configuration for the hello monitor.
+//
+// BPFObjectPath is retained for backward compat with callers that build the
+// config from options.Paths.VLLMHelloBPFPath; it is silently ignored.
 type VLLMHelloMonitorConfig struct {
-	BPFObjectPath string
+	BPFObjectPath string // DEPRECATED — BPF spec is now embedded via bpf2go (F-05)
 	LibraryPath   string // Path to libvllm_markers.so
 	EnableMetrics bool
 }
 
 // NewVLLMHelloMonitor creates a new vLLM hello trace monitor.
-// Phase 5 CONF-01: when config is nil, defaults are sourced from
+//
+// When config is nil, defaults are sourced from
 // options.DefaultOptions().Paths.{VLLMHelloBPFPath, MarkerLibPath} so the
-// PathsConfig is the single source of truth (D-04 + D-19 backward-compat).
+// PathsConfig stays the single source of truth (Phase 5 CONF-01 D-04 /
+// D-19 backward-compat). VLLMHelloBPFPath is ignored as of F-05.
 func NewVLLMHelloMonitor(config *VLLMHelloMonitorConfig) (*VLLMHelloMonitor, error) {
 	if config == nil {
 		defaults := options.DefaultOptions()
 		config = &VLLMHelloMonitorConfig{
-			BPFObjectPath: defaults.Paths.VLLMHelloBPFPath,
+			BPFObjectPath: defaults.Paths.VLLMHelloBPFPath, // ignored
 			LibraryPath:   defaults.Paths.MarkerLibPath,
 			EnableMetrics: true,
 		}
@@ -363,8 +129,6 @@ func NewVLLMHelloMonitor(config *VLLMHelloMonitorConfig) (*VLLMHelloMonitor, err
 	monitor := &VLLMHelloMonitor{
 		stopCh:         make(chan struct{}),
 		metricsEnabled: config.EnableMetrics,
-		ringbufFD:      -1,
-		bpfObjectPath:  config.BPFObjectPath,
 		libraryPath:    config.LibraryPath,
 	}
 
@@ -375,7 +139,7 @@ func NewVLLMHelloMonitor(config *VLLMHelloMonitorConfig) (*VLLMHelloMonitor, err
 	return monitor, nil
 }
 
-// initMetrics initializes Prometheus metrics
+// initMetrics initializes Prometheus metrics.
 func (m *VLLMHelloMonitor) initMetrics() {
 	m.eventsCounter = prometheus.NewCounter(
 		prometheus.CounterOpts{
@@ -404,13 +168,12 @@ func (m *VLLMHelloMonitor) initMetrics() {
 		},
 	)
 
-	// Register metrics
 	prometheus.MustRegister(m.eventsCounter)
 	prometheus.MustRegister(m.lastSeqGauge)
 	prometheus.MustRegister(m.lastPIDGauge)
 }
 
-// Start initializes and starts the hello trace monitor
+// Start initializes and starts the hello trace monitor.
 func (m *VLLMHelloMonitor) Start(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -420,156 +183,155 @@ func (m *VLLMHelloMonitor) Start(ctx context.Context) error {
 	}
 
 	slog.Info("starting vllm hello trace monitor",
-		"bpf_object", m.bpfObjectPath,
+		"source", "embedded (bpf2go)",
 		"library_path", m.libraryPath)
 
-	// Load BPF object
-	cBPFPath := C.CString(m.bpfObjectPath)
-	defer C.free(unsafe.Pointer(cBPFPath))
-
-	m.bpfObj = C.load_bpf_object(cBPFPath)
-	if m.bpfObj == nil {
-		return fmt.Errorf("failed to load BPF object from %s", m.bpfObjectPath)
+	// 1) Load embedded BPF spec via bpf2go-generated loader.
+	spec, err := loadVllmHello()
+	if err != nil {
+		return fmt.Errorf("failed to load embedded BPF spec: %w", err)
 	}
-	slog.Info("bpf object loaded")
 
-	// Attach uprobe to vllm_mark_hello
-	cProgName := C.CString("trace_vllm_hello")
-	cLibPath := C.CString(m.libraryPath)
-	cFuncName := C.CString("vllm_mark_hello")
-	defer C.free(unsafe.Pointer(cProgName))
-	defer C.free(unsafe.Pointer(cLibPath))
-	defer C.free(unsafe.Pointer(cFuncName))
+	coll, err := ebpf.NewCollection(spec)
+	if err != nil {
+		return fmt.Errorf("failed to create BPF collection: %w", err)
+	}
 
-	m.uprobeLink = C.attach_uprobe(m.bpfObj, cProgName, cLibPath, cFuncName)
-	if m.uprobeLink == nil {
-		C.close_bpf_object(m.bpfObj)
-		m.bpfObj = nil
-		return fmt.Errorf("failed to attach uprobe to vllm_mark_hello in %s", m.libraryPath)
+	// 2) Resolve the trace_vllm_hello program by section name.
+	prog := coll.Programs["trace_vllm_hello"]
+	if prog == nil {
+		coll.Close()
+		return fmt.Errorf("program 'trace_vllm_hello' not found in BPF collection")
+	}
+
+	// 3) Attach uprobe to vllm_mark_hello inside libvllm_markers.so.
+	//    pid=-1 (default) attaches system-wide so any process that loads the
+	//    marker library hits the probe.
+	ex, err := link.OpenExecutable(m.libraryPath)
+	if err != nil {
+		coll.Close()
+		return fmt.Errorf("failed to open marker library %s: %w", m.libraryPath, err)
+	}
+
+	ul, err := ex.Uprobe("vllm_mark_hello", prog, nil)
+	if err != nil {
+		coll.Close()
+		return fmt.Errorf("failed to attach uprobe vllm_mark_hello in %s: %w",
+			m.libraryPath, err)
 	}
 	slog.Info("uprobe attached", "function", "vllm_mark_hello")
 
-	// Get ring buffer FD
-	cMapName := C.CString("vllm_hello_events")
-	defer C.free(unsafe.Pointer(cMapName))
-
-	ringbufFD := C.get_ringbuf_fd(m.bpfObj, cMapName)
-	if ringbufFD < 0 {
-		C.close_bpf_link(m.uprobeLink)
-		C.close_bpf_object(m.bpfObj)
-		m.uprobeLink = nil
-		m.bpfObj = nil
-		return fmt.Errorf("failed to get ring buffer FD")
+	// 4) Open ring buffer reader for the vllm_hello_events map.
+	rb, err := ringbuf.NewReader(coll.Maps["vllm_hello_events"])
+	if err != nil {
+		ul.Close()
+		coll.Close()
+		return fmt.Errorf("failed to open ring buffer: %w", err)
 	}
-	m.ringbufFD = int(ringbufFD)
-	slog.Info("ring buffer fd obtained", "fd", m.ringbufFD)
 
-	// Register monitor and get handle (avoids CGO pointer issues)
-	m.handle = registerMonitor(m)
-
-	// Create ring buffer reader with handle (not pointer)
-	m.ringbuf = C.create_ringbuf_reader(ringbufFD, C.uintptr_t(m.handle))
-	if m.ringbuf == nil {
-		C.close_bpf_link(m.uprobeLink)
-		C.close_bpf_object(m.bpfObj)
-		m.uprobeLink = nil
-		m.bpfObj = nil
-		return fmt.Errorf("failed to create ring buffer reader")
-	}
-	slog.Info("ring buffer reader created")
-
+	m.collection = coll
+	m.uprobeLink = ul
+	m.ringBuf = rb
 	m.initialized = true
 	m.enabled = true
 
-	// Start event processing loop
+	// 5) Start event processing loop.
 	m.wg.Add(1)
 	go m.pollLoop(ctx)
 
 	slog.Info("vllm hello monitor initialized and ready to receive events")
-	slog.Info("to test run 'python3 vllm-markers/test_hello.py'")
+	slog.Info("to test, run a Python process that dlopens libvllm_markers.so and calls vllm_mark_hello() (e.g. the Option B markers overlay)")
 
 	return nil
 }
 
-// pollLoop continuously polls the ring buffer for events
+// pollLoop continuously reads events from the ring buffer.
 func (m *VLLMHelloMonitor) pollLoop(ctx context.Context) {
 	defer m.wg.Done()
-
 	slog.Info("event polling loop started")
 
+	eventSize := int(unsafe.Sizeof(VLLMHelloEvent{}))
+
 	for {
+		// Honour explicit stop signals first so a Close on the ringbuf doesn't
+		// race a pending Read.
 		select {
 		case <-m.stopCh:
-			slog.Info("polling loop stopped")
+			slog.Info("polling loop stopped via stopCh")
 			return
 		case <-ctx.Done():
 			slog.Info("context cancelled, stopping polling")
 			return
 		default:
-			// Poll ring buffer with 100ms timeout
-			ret := C.poll_ringbuf(m.ringbuf, 100)
-			if ret < 0 {
-				slog.Error("ring buffer poll error", "ret", ret)
-			}
 		}
+
+		record, err := m.ringBuf.Read()
+		if err != nil {
+			if errors.Is(err, ringbuf.ErrClosed) {
+				slog.Info("ring buffer closed, exiting poll loop")
+				return
+			}
+			slog.Error("ring buffer read error", "error", err)
+			continue
+		}
+
+		if len(record.RawSample) < eventSize {
+			atomic.AddUint64(&m.eventsDropped, 1)
+			slog.Warn("ring buffer record too small",
+				"got", len(record.RawSample), "want", eventSize)
+			continue
+		}
+
+		var event VLLMHelloEvent
+		if err := binary.Read(bytes.NewReader(record.RawSample),
+			binary.LittleEndian, &event); err != nil {
+			atomic.AddUint64(&m.eventsDropped, 1)
+			slog.Warn("failed to decode hello event", "error", err)
+			continue
+		}
+
+		m.handleEvent(&event)
 	}
 }
 
-//export goHandleHelloEvent
-func goHandleHelloEvent(handle C.uintptr_t, data unsafe.Pointer, size C.size_t) C.int {
-	if size != C.size_t(unsafe.Sizeof(C.struct_vllm_hello_event{})) {
-		return -1
+// handleEvent processes a single hello event.
+func (m *VLLMHelloMonitor) handleEvent(event *VLLMHelloEvent) {
+	if event.EventType != VLLMEventTypeHello {
+		atomic.AddUint64(&m.eventsDropped, 1)
+		slog.Warn("unexpected event type", "got", event.EventType, "want", VLLMEventTypeHello)
+		return
 	}
 
-	// Get monitor by handle
-	monitor := getMonitor(uintptr(handle))
-	if monitor == nil {
-		return -1
+	atomic.AddUint64(&m.eventsTotal, 1)
+
+	m.mu.Lock()
+	m.lastSequence = event.Sequence
+	m.lastPID = event.Pid
+	m.lastMagic = event.Magic
+	m.lastEventTime = time.Now()
+	m.mu.Unlock()
+
+	if m.metricsEnabled {
+		m.eventsCounter.Inc()
+		m.lastSeqGauge.Set(float64(event.Sequence))
+		m.lastPIDGauge.Set(float64(event.Pid))
 	}
 
-	event := (*C.struct_vllm_hello_event)(data)
-
-	// Extract event fields
-	timestampNs := uint64(event.timestamp_ns)
-	eventType := uint32(event.event_type)
-	pid := uint32(event.pid)
-	tid := uint32(event.tid)
-	magic := uint64(event.magic)
-	sequence := uint32(event.sequence)
-
-	// Verify event type
-	if eventType != C.VLLM_EVENT_TYPE_HELLO {
-		return -1
-	}
-
-	// Update statistics
-	atomic.AddUint64(&monitor.eventsTotal, 1)
-	monitor.mu.Lock()
-	monitor.lastSequence = sequence
-	monitor.lastPID = pid
-	monitor.lastMagic = magic
-	monitor.lastEventTime = time.Now()
-	monitor.mu.Unlock()
-
-	// Update Prometheus metrics
-	if monitor.metricsEnabled {
-		monitor.eventsCounter.Inc()
-		monitor.lastSeqGauge.Set(float64(sequence))
-		monitor.lastPIDGauge.Set(float64(pid))
-	}
-
-	// Log the event
 	slog.Debug("vllm hello event",
-		"magic", fmt.Sprintf("0x%x", magic),
-		"sequence", sequence,
-		"pid", pid,
-		"tid", tid,
-		"timestamp_ns", timestampNs)
-
-	return 0
+		"magic", fmt.Sprintf("0x%x", event.Magic),
+		"sequence", event.Sequence,
+		"pid", event.Pid,
+		"tid", event.Tid,
+		"timestamp_ns", event.TimestampNs)
 }
 
-// Stop stops the hello trace monitor
+// Stop stops the hello trace monitor.
+//
+// Shutdown order: close the ringbuf reader first (so Read() unblocks with
+// ringbuf.ErrClosed and the poll goroutine exits), then wait for the
+// goroutine with a 2s safety timeout, then tear down uprobe link and
+// collection. This sequence mirrors cuda_uprobe.go and avoids the
+// goroutine-leak class that F-01 (CUDA uprobe Stop hang) is tracking.
 func (m *VLLMHelloMonitor) Stop() error {
 	m.mu.Lock()
 	if !m.initialized {
@@ -579,7 +341,7 @@ func (m *VLLMHelloMonitor) Stop() error {
 
 	slog.Info("stopping hello trace monitor")
 
-	// Close stop channel if not already closed
+	// Signal stopCh first so the poll-loop's pre-Read select catches it.
 	select {
 	case <-m.stopCh:
 		// Already closed
@@ -589,42 +351,40 @@ func (m *VLLMHelloMonitor) Stop() error {
 
 	m.enabled = false
 	m.initialized = false
+
+	// Snapshot resources under lock, then release lock before potentially
+	// blocking on goroutine wait.
+	rb := m.ringBuf
+	ul := m.uprobeLink
+	coll := m.collection
+	m.ringBuf = nil
+	m.uprobeLink = nil
+	m.collection = nil
 	m.mu.Unlock()
 
-	// Wait for goroutines with timeout
+	// Close the ringbuf reader to unblock any in-flight Read() call.
+	if rb != nil {
+		_ = rb.Close()
+	}
+
+	// Wait for goroutine with a 2s safety bound.
 	done := make(chan struct{})
 	go func() {
 		m.wg.Wait()
 		close(done)
 	}()
-
 	select {
 	case <-done:
 		slog.Info("polling loop stopped gracefully")
 	case <-time.After(2 * time.Second):
-		slog.Warn("polling loop stop timed out")
+		slog.Warn("polling loop stop timed out (goroutine still running)")
 	}
 
-	// Cleanup BPF resources
-	if m.ringbuf != nil {
-		C.close_ringbuf(m.ringbuf)
-		m.ringbuf = nil
+	if ul != nil {
+		_ = ul.Close()
 	}
-
-	// Unregister handle
-	if m.handle != 0 {
-		unregisterMonitor(m.handle)
-		m.handle = 0
-	}
-
-	if m.uprobeLink != nil {
-		C.close_bpf_link(m.uprobeLink)
-		m.uprobeLink = nil
-	}
-
-	if m.bpfObj != nil {
-		C.close_bpf_object(m.bpfObj)
-		m.bpfObj = nil
+	if coll != nil {
+		coll.Close()
 	}
 
 	slog.Info("hello trace monitor stopped", "events_total", atomic.LoadUint64(&m.eventsTotal))
@@ -632,7 +392,7 @@ func (m *VLLMHelloMonitor) Stop() error {
 	return nil
 }
 
-// GetStatistics returns current statistics
+// GetStatistics returns current statistics.
 func (m *VLLMHelloMonitor) GetStatistics() map[string]interface{} {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -648,7 +408,7 @@ func (m *VLLMHelloMonitor) GetStatistics() map[string]interface{} {
 	}
 }
 
-// IsEnabled returns whether the monitor is enabled
+// IsEnabled returns whether the monitor is enabled.
 func (m *VLLMHelloMonitor) IsEnabled() bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()

@@ -154,15 +154,24 @@ type PathsConfig struct {
 	// /opt/loxilb/... path becomes operator-set via YAML).
 	CUDAUprobeBPFPath string `yaml:"cuda_uprobe_bpf_path"`
 
-	// VLLMMarkerBPFPath points at the vllm_marker_uprobe.bpf.o object loaded by
-	// the vLLM production marker monitor (pkg/aimon/vllm).
-	// Default /etc/loxilb/ebpf/vllm_marker_uprobe.bpf.o (matches the absolute
-	// prod path inherited from vllm_marker_monitor.go:171).
+	// VLLMMarkerBPFPath was the path to the vllm_marker_uprobe.bpf.o object
+	// loaded by the vLLM production marker monitor (pkg/aimon/vllm).
+	//
+	// DEPRECATED (F-05, Phase 8 testbed): the BPF spec is now embedded in the
+	// agent binary via bpf2go (see go:generate directive on
+	// pkg/aimon/vllm/vllm_marker_monitor.go and Makefile generate-ebpf target).
+	// The key is parsed and validated for backward compat with existing
+	// configs, but its value is no longer consulted at runtime.
 	VLLMMarkerBPFPath string `yaml:"vllm_marker_bpf_path"`
 
-	// VLLMHelloBPFPath points at the vllm_hello_trace.bpf.o object loaded by
-	// the vLLM hello-trace verification monitor (pkg/gpumon/vllm_hello_monitor).
-	// Default gpu-ebpf/programs/.output/vllm_hello_trace.bpf.o.
+	// VLLMHelloBPFPath was the path to the vllm_hello_trace.bpf.o object
+	// loaded by the vLLM hello-trace verification monitor.
+	//
+	// DEPRECATED (F-05, Phase 8 testbed): the BPF spec is now embedded in the
+	// agent binary via bpf2go (see go:generate directive on
+	// pkg/drivers/nvidia/vllm_hello_monitor.go and Makefile generate-ebpf target).
+	// The key is parsed and validated for backward compat with existing
+	// configs, but its value is no longer consulted at runtime.
 	VLLMHelloBPFPath string `yaml:"vllm_hello_bpf_path"`
 }
 
