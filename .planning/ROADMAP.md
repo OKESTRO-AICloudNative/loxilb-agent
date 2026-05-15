@@ -205,7 +205,7 @@ Plans:
 **Wave 2** *(blocked on Wave 1 completion)*
 - [x] 07-03-PLAN.md — Drivers + Probes registries + main.go Register sites + options schema (PLUG-03)
 - [x] 07-04-PLAN.md — Plugin health gauge + lifecycle + Phase 6 D-11 amendment + degrade-and-continue (PLUG-04)
-- [ ] 07-17-PLAN.md — GAP: generic driver-agnostic monitor collection loop (SC-3/PLUG-06 PARTIAL) (wave 2, depends 07-16)
+- [x] 07-17-PLAN.md — GAP: generic driver-agnostic monitor collection loop (SC-3/PLUG-06 PARTIAL) (wave 2, depends 07-16)
 
 **Wave 3** *(blocked on Wave 2 completion)*
 - [x] 07-05-PLAN.md — PLUG-05 Plan A: NVIDIA NVML relocated to pkg/drivers/nvidia/
