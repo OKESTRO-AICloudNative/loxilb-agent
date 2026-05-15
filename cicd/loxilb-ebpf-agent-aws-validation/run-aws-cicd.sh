@@ -1,8 +1,12 @@
 #!/bin/bash
 # run-aws-cicd.sh — Full AWS loxilb-ebpf-agent validation pipeline.
 #
-# Pipeline: provision → deploy-vllm → deploy-agent → pre-flight →
-#           Wave 0..6 validation → teardown.
+# Pipeline: provision → deploy-vllm → [deploy-markers] → deploy-agent →
+#           pre-flight → Wave 0..6 validation → teardown.
+#
+# deploy-markers (Phase 8 Option B) runs ONLY when VLLM_MARKERS_OVERLAY_ENABLED
+# is set. When set, it also restarts deploy-vllm.sh once more so the vLLM
+# containers pick up the overlay bind-mounts.
 #
 # Mirrors cicd/vllm-loxilb-kvcache-aws-small/run-aws-cicd.sh in shape and
 # operational discipline (auto-teardown on success, preserve-on-failure for
@@ -17,12 +21,23 @@ SKIP_TEARDOWN="${SKIP_TEARDOWN:-false}"
 PRESERVE_ON_FAIL="${PRESERVE_ON_FAIL:-true}"
 USE_SPOT="${USE_SPOT:-false}"
 WAVES="${WAVES:-all}"     # "all" or comma-separated wave numbers, e.g. "0,1,2"
+# Phase 8 Option B (see ARCHITECTURE.md §5.4 + markers_overlay/README.md)
+MARKERS_ENABLED="${VLLM_MARKERS_OVERLAY_ENABLED:-0}"
+case "$MARKERS_ENABLED" in
+  1|true|True|yes) MARKERS_ENABLED=1 ;;
+  *)               MARKERS_ENABLED=0 ;;
+esac
+export VLLM_MARKERS_OVERLAY_ENABLED="$MARKERS_ENABLED"
+
+# Total step count depends on whether markers step is on
+TOTAL_STEPS=$([ "$MARKERS_ENABLED" = "1" ] && echo 6 || echo 5)
 
 echo "============================================"
 echo "loxilb-ebpf-agent AWS Validation Pipeline"
 echo "Date: $(date)"
 echo "Mode: $([ \"$USE_SPOT\" = true ] && echo SPOT || echo ON-DEMAND)"
 echo "Waves: $WAVES"
+echo "vLLM markers overlay (Option B): $([ "$MARKERS_ENABLED" = "1" ] && echo ENABLED || echo disabled)"
 echo "============================================"
 
 PIPELINE_START=$(date +%s)
@@ -30,31 +45,50 @@ PIPELINE_OK=true
 
 # Step 1: Provision
 if [ "$SKIP_PROVISION" != "true" ]; then
-    echo ""; echo "=== Step 1/5: Provision AWS Infrastructure ==="
+    echo ""; echo "=== Step 1/$TOTAL_STEPS: Provision AWS Infrastructure ==="
     USE_SPOT="$USE_SPOT" "${SCRIPT_DIR}/provision-aws-infra.sh" || { echo "FATAL: Provisioning failed"; exit 1; }
 else
-    echo ""; echo "=== Step 1/5: Provision SKIPPED ==="
+    echo ""; echo "=== Step 1/$TOTAL_STEPS: Provision SKIPPED ==="
 fi
 
-# Step 2: Deploy vLLM + loxilb
-echo ""; echo "=== Step 2/5: Deploy vLLM + loxilb ==="
-"${SCRIPT_DIR}/deploy-vllm.sh" || { echo "FATAL: vLLM/loxilb deployment failed"; PIPELINE_OK=false; }
+# Step 2: Deploy vLLM + loxilb (no overlay yet — overlay needs nodes reachable first)
+echo ""; echo "=== Step 2/$TOTAL_STEPS: Deploy vLLM + loxilb ==="
+# When MARKERS_ENABLED=1 we run deploy-vllm.sh TWICE: first without overlay
+# (since /opt/vllm-markers/ doesn't exist yet on the nodes), then again after
+# deploy-markers.sh has populated it. The second run restarts vLLM with the
+# overlay bind-mounts. This keeps the overlay path optional and clean.
+VLLM_MARKERS_OVERLAY_ENABLED=0 "${SCRIPT_DIR}/deploy-vllm.sh" || { echo "FATAL: vLLM/loxilb deployment failed"; PIPELINE_OK=false; }
 
-# Step 3: Deploy agent
+# Step 2.5 (conditional): Deploy markers overlay + restart vLLM with overlay
+NEXT_STEP=3
+if [ "$MARKERS_ENABLED" = "1" ] && $PIPELINE_OK; then
+    echo ""; echo "=== Step ${NEXT_STEP}/$TOTAL_STEPS: Deploy vLLM markers overlay (Option B) ==="
+    "${SCRIPT_DIR}/deploy-markers.sh" || { echo "ERROR: Markers overlay distribution failed"; PIPELINE_OK=false; }
+    if $PIPELINE_OK; then
+        echo ""
+        echo "--- Restarting vLLM containers with overlay bind-mounts ---"
+        VLLM_MARKERS_OVERLAY_ENABLED=1 "${SCRIPT_DIR}/deploy-vllm.sh" || { echo "ERROR: vLLM restart with overlay failed"; PIPELINE_OK=false; }
+    fi
+    NEXT_STEP=$((NEXT_STEP + 1))
+fi
+
+# Step 3 (or 4): Deploy agent
 if $PIPELINE_OK; then
-    echo ""; echo "=== Step 3/5: Deploy loxilb-ebpf-agent ==="
+    echo ""; echo "=== Step ${NEXT_STEP}/$TOTAL_STEPS: Deploy loxilb-ebpf-agent ==="
     "${SCRIPT_DIR}/deploy-agent.sh" || { echo "ERROR: Agent deployment failed"; PIPELINE_OK=false; }
+    NEXT_STEP=$((NEXT_STEP + 1))
 fi
 
-# Step 4: Pre-flight
+# Step 4 (or 5): Pre-flight
 if $PIPELINE_OK; then
-    echo ""; echo "=== Step 4/5: Pre-flight Checks ==="
+    echo ""; echo "=== Step ${NEXT_STEP}/$TOTAL_STEPS: Pre-flight Checks ==="
     "${SCRIPT_DIR}/pre-flight-check.sh" || { echo "ERROR: Pre-flight failed"; PIPELINE_OK=false; }
+    NEXT_STEP=$((NEXT_STEP + 1))
 fi
 
-# Step 5: Wave validation
+# Step 5 (or 6): Wave validation
 if $PIPELINE_OK; then
-    echo ""; echo "=== Step 5/5: Wave validation ($WAVES) ==="
+    echo ""; echo "=== Step ${NEXT_STEP}/$TOTAL_STEPS: Wave validation ($WAVES) ==="
     if [ "$WAVES" = "all" ]; then
         "${SCRIPT_DIR}/run-aws-validation-agent.sh" --all || { echo "ERROR: Validation failed"; PIPELINE_OK=false; }
     else

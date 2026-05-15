@@ -178,14 +178,50 @@ wave2() {
     'curl -sf http://localhost:9090/metrics | grep -oE "pod_name=\"[^\"]*\"" | sort -u | head -3' 2>/dev/null)
   if echo "$lbl" | grep -q 'pod_name="unknown"'; then _pass "2.5 pod_name fallback = \"unknown\" (no K8s)"; else _warn "2.5 unexpected pod_name labels: $lbl"; fi
 
-  # 2.6 vLLM marker subsystem stays quiet (stock vLLM, no markers — Phase 8 Option A)
-  # Asserts the agent doesn't crash AND no spurious vllm_* metrics fire.
+  # 2.6 / 2.7 — vLLM marker subsystem behavior depends on Option A vs B
+  # ARCHITECTURE.md §5.4 + markers_overlay/README.md
+  local markers_mode="${VLLM_MARKERS_OVERLAY_ENABLED:-0}"
+  case "$markers_mode" in 1|true|True|yes) markers_mode=1 ;; *) markers_mode=0 ;; esac
+
   local vllm_metric_count; vllm_metric_count=$(ssh "${SSH_OPTS[@]}" ubuntu@"$EP1_PUB" \
     'curl -sf http://localhost:9090/metrics | grep -cE "^loxilb_agent_vllm_" 2>/dev/null' || echo 0)
-  if (( vllm_metric_count == 0 )); then
-    _pass "2.6 vLLM marker subsystem dormant (stock vLLM — Phase 8 Option A expected)"
+
+  if [[ "$markers_mode" = "1" ]]; then
+    # 2.6 (Option B) — overlay is on; expect vllm_* metrics > 0
+    if (( vllm_metric_count > 0 )); then
+      _pass "2.6 [Option B] vLLM marker subsystem firing — $vllm_metric_count loxilb_agent_vllm_* metric lines"
+    else
+      _fail "2.6 [Option B] vLLM markers overlay enabled but NO loxilb_agent_vllm_* metrics emitted — check markers_overlay logs: 'docker logs vllm 2>&1 | grep markers_overlay'"
+      fails=$((fails+1))
+    fi
+
+    # 2.7 (Option B) — overlay-specific evidence in vLLM container logs
+    # Two signals to confirm the overlay actually installed AND patched targets:
+    #   (a) sitecustomize ran without error
+    #   (b) at least one "markers_overlay: patched …" line appeared
+    local install_log; install_log=$(ssh "${SSH_OPTS[@]}" ubuntu@"$EP1_PUB" \
+      "docker logs vllm 2>&1 | grep -E 'markers_overlay:|sitecustomize:' | head -20" 2>/dev/null || true)
+    if echo "$install_log" | grep -q "lazy patcher installed"; then
+      _pass "2.7 [Option B] markers_overlay finder installed in vLLM container"
+    else
+      _fail "2.7 [Option B] markers_overlay finder did not install — env var or bind-mount issue"
+      echo "    --- vLLM container marker-related logs ---"
+      echo "$install_log" | sed 's/^/    /'
+      fails=$((fails+1))
+    fi
+    local patched_count; patched_count=$(echo "$install_log" | grep -cE "markers_overlay: patched " || true)
+    if (( patched_count >= 1 )); then
+      _pass "2.7b [Option B] $patched_count vLLM target(s) successfully monkey-patched"
+    else
+      _warn "2.7b [Option B] no 'markers_overlay: patched' lines — wrappers may not have run yet (try again after more traffic)"
+    fi
   else
-    _warn "2.6 unexpected loxilb_agent_vllm_* metrics fired: $vllm_metric_count — vLLM markers may have leaked in"
+    # 2.6 (Option A) — overlay disabled; expect vllm_* metrics = 0
+    if (( vllm_metric_count == 0 )); then
+      _pass "2.6 [Option A] vLLM marker subsystem dormant (stock vLLM, no overlay — expected)"
+    else
+      _warn "2.6 [Option A] unexpected loxilb_agent_vllm_* metrics fired: $vllm_metric_count — overlay may have leaked from a prior run"
+    fi
   fi
 
   return $fails

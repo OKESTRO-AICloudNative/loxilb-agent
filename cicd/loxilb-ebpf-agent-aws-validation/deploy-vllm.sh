@@ -18,6 +18,44 @@ echo "========================================"
 
 source "$SCRIPT_DIR/common_aws.sh"
 
+# ---------------------------------------------------------------------------
+# Phase 8 Option B — vLLM markers overlay
+# ---------------------------------------------------------------------------
+# When VLLM_MARKERS_OVERLAY_ENABLED is set, the vLLM container's docker run
+# gets four extra bind-mounts (libvllm_markers.so, vllm_markers.py,
+# markers_overlay.py, sitecustomize.py) plus an env var that triggers
+# sitecustomize.py to install the lazy patcher.
+# See cicd/loxilb-ebpf-agent-aws-validation/markers_overlay/README.md.
+MARKERS_ENABLED="${VLLM_MARKERS_OVERLAY_ENABLED:-0}"
+case "$MARKERS_ENABLED" in
+  1|true|True|yes) MARKERS_ENABLED=1 ;;
+  *)               MARKERS_ENABLED=0 ;;
+esac
+
+# Build the docker-run overlay-flag string. Empty when disabled.
+build_markers_docker_args() {
+  local node_pub="$1"
+  if [[ "$MARKERS_ENABLED" != "1" ]]; then
+    echo ""
+    return 0
+  fi
+  # Read the Python version detected by deploy-markers.sh and stored in
+  # /opt/vllm-markers/.python_version on each GPU node. Fallback to
+  # python3.12 (vllm/vllm-openai:v0.17.0 default).
+  local py_ver
+  py_ver=$(ssh "${SSH_OPTS[@]}" ubuntu@"$node_pub" "cat /opt/vllm-markers/.python_version 2>/dev/null || echo python3.12")
+  py_ver="${py_ver:-python3.12}"
+  local sp="/usr/local/lib/${py_ver}/dist-packages"
+  cat <<EOF
+-e VLLM_MARKERS_OVERLAY_ENABLED=1
+-e LD_LIBRARY_PATH=/usr/local/lib
+-v /opt/vllm-markers/libvllm_markers.so:/usr/local/lib/libvllm_markers.so:ro
+-v /opt/vllm-markers/markers_overlay.py:${sp}/markers_overlay.py:ro
+-v /opt/vllm-markers/sitecustomize.py:${sp}/sitecustomize.py:ro
+-v /opt/vllm-markers/vllm_markers.py:${sp}/vllm/markers.py:ro
+EOF
+}
+
 echo "Topology:"
 echo "  llb1  (loxilb)        : $LLB_PUB ($LLB_PRIV)"
 echo "  l3h1  (client)        : $CLIENT_PUB ($CLIENT_PRIV)"
@@ -25,10 +63,30 @@ echo "  l3ep1 (vLLM+agent)    : $EP1_PUB ($EP1_PRIV)"
 echo "  l3ep3 (vLLM+agent)    : $EP3_PUB ($EP3_PRIV)"
 echo "  vLLM image            : $VLLM_IMAGE"
 echo "  loxilb image          : $LOXILB_IMAGE"
+echo "  vLLM markers overlay  : $([ "$MARKERS_ENABLED" = "1" ] && echo "ENABLED (Option B)" || echo "disabled (Option A — stock vLLM)")"
 echo ""
+
+# When overlay enabled, fail fast if /opt/vllm-markers/ contents don't exist
+if [[ "$MARKERS_ENABLED" = "1" ]]; then
+  for idx in 1 3; do
+    var="EP${idx}_PUB"; ep_pub="${!var}"
+    missing=$(ssh "${SSH_OPTS[@]}" ubuntu@"$ep_pub" \
+      'for f in libvllm_markers.so vllm_markers.py markers_overlay.py sitecustomize.py; do
+         [ -f /opt/vllm-markers/$f ] || echo $f
+       done' 2>/dev/null)
+    if [[ -n "$missing" ]]; then
+      echo "ERROR: VLLM_MARKERS_OVERLAY_ENABLED is set but /opt/vllm-markers/ is missing:" >&2
+      echo "$missing" | sed 's/^/  /' >&2
+      echo "Run ./deploy-markers.sh first (or omit VLLM_MARKERS_OVERLAY_ENABLED to disable Option B)." >&2
+      exit 1
+    fi
+  done
+fi
+
 
 # --- Step 1: Start prefill vLLM on l3ep1:8100 ---
 echo "[1/5] Starting vLLM prefill on l3ep1:8100..."
+EP1_MARKER_ARGS=$(build_markers_docker_args "$EP1_PUB")
 ssh "${SSH_OPTS[@]}" ubuntu@"$EP1_PUB" "
   docker rm -f vllm 2>/dev/null || true
   docker run -d --name vllm \
@@ -36,6 +94,7 @@ ssh "${SSH_OPTS[@]}" ubuntu@"$EP1_PUB" "
     --network host \
     -v /opt/vllm/hf_cache:/root/.cache/huggingface \
     -v /opt/vllm/logs:/var/log/vllm \
+    $EP1_MARKER_ARGS \
     --restart unless-stopped \
     $VLLM_IMAGE \
     --model Qwen/Qwen3-0.6B \
@@ -48,6 +107,7 @@ echo "  l3ep1: container started"
 
 # --- Step 2: Start decode vLLM on l3ep3:8200 ---
 echo "[2/5] Starting vLLM decode on l3ep3:8200..."
+EP3_MARKER_ARGS=$(build_markers_docker_args "$EP3_PUB")
 ssh "${SSH_OPTS[@]}" ubuntu@"$EP3_PUB" "
   docker rm -f vllm 2>/dev/null || true
   docker run -d --name vllm \
@@ -55,6 +115,7 @@ ssh "${SSH_OPTS[@]}" ubuntu@"$EP3_PUB" "
     --network host \
     -v /opt/vllm/hf_cache:/root/.cache/huggingface \
     -v /opt/vllm/logs:/var/log/vllm \
+    $EP3_MARKER_ARGS \
     --restart unless-stopped \
     $VLLM_IMAGE \
     --model Qwen/Qwen3-0.6B \
