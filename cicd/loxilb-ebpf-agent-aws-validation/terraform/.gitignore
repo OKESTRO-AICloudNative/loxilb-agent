@@ -1,0 +1,7 @@
+# Terraform local state — never commit
+.terraform/
+*.tfstate
+*.tfstate.backup
+*.tfvars
+crash.log
+crash.*.log

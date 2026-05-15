@@ -89,16 +89,49 @@ wait_ssh() {
   return 1
 }
 
+# wait_user_data_complete HOST_PUB LABEL — block until user_data has written
+# /var/log/user-data-done.flag (right before its `reboot` call). The flag is
+# the only reliable indicator that the long-running `docker pull vllm/...`
+# step finished. Without this gate, callers race the pull and the NVIDIA
+# driver wait fails because the reboot hasn't happened yet.
+# Polls every 30s for up to 30 minutes (~10-15 min pull + buffer).
+wait_user_data_complete() {
+  local host_pub="$1"; local label="$2"
+  local max_retries=60   # 60 × 30s = 30 min ceiling
+  for ((i = 1; i <= max_retries; i++)); do
+    if ssh "${SSH_OPTS[@]}" ubuntu@"$host_pub" 'test -f /var/log/user-data-done.flag' 2>/dev/null; then
+      echo "user_data complete on $label"
+      return 0
+    fi
+    # On every 4th attempt, print a hint about what stage user_data is in.
+    if (( i % 4 == 1 )); then
+      local last_stage
+      last_stage=$(ssh "${SSH_OPTS[@]}" ubuntu@"$host_pub" \
+        'sudo tail -3 /var/log/user-data.log 2>/dev/null | grep -v "^$" | tail -1' 2>/dev/null || true)
+      echo "Waiting for user_data on $label (attempt $i/$max_retries) — last log line: ${last_stage:-<none>}"
+    else
+      echo "Waiting for user_data on $label (attempt $i/$max_retries)..."
+    fi
+    sleep 30
+  done
+  echo "ERROR: user_data did not complete on $label within 30 min — check /var/log/user-data.log via SSH" >&2
+  return 1
+}
+
+# wait_gpu_ready HOST_PUB LABEL — wait for NVIDIA driver post-reboot.
+# Must be called AFTER wait_user_data_complete so the reboot has been
+# triggered. SSH transiently fails during reboot — that's expected.
 wait_gpu_ready() {
   local host_pub="$1"; local label="$2"
-  local max_retries=10
+  local max_retries=40   # 40 × 15s = 10 min (well past reboot window)
   for ((i = 1; i <= max_retries; i++)); do
     if ssh "${SSH_OPTS[@]}" ubuntu@"$host_pub" 'nvidia-smi' >/dev/null 2>&1; then
       echo "NVIDIA driver ready on $label"; return 0
     fi
-    echo "Waiting for NVIDIA driver on $label (attempt $i/$max_retries)..."; sleep 15
+    echo "Waiting for NVIDIA driver on $label (attempt $i/$max_retries) — reboot may be in progress"
+    sleep 15
   done
-  echo "ERROR: NVIDIA driver not loaded on $label — check /var/log/user-data.log" >&2
+  echo "ERROR: NVIDIA driver not loaded on $label after 10 min — check 'dmesg | grep nvidia' and /var/log/user-data.log" >&2
   return 1
 }
 
@@ -132,12 +165,21 @@ wait_loxilb_ready() {
 }
 
 wait_ssh_all() {
+  # Non-GPU nodes — no user_data reboot, no driver wait
   wait_ssh "$LLB_PUB"    "llb1"
   wait_ssh "$CLIENT_PUB" "l3h1"
-  wait_ssh "$EP1_PUB"    "l3ep1"
-  wait_gpu_ready "$EP1_PUB" "l3ep1"
-  wait_ssh "$EP3_PUB"    "l3ep3"
-  wait_gpu_ready "$EP3_PUB" "l3ep3"
+
+  # GPU nodes — three-phase wait:
+  #   (a) initial SSH (Docker is up, user_data is still running)
+  #   (b) user_data completion flag written (long docker pull done, reboot imminent)
+  #   (c) post-reboot NVIDIA driver loaded
+  wait_ssh                "$EP1_PUB"  "l3ep1"
+  wait_user_data_complete "$EP1_PUB"  "l3ep1"
+  wait_gpu_ready          "$EP1_PUB"  "l3ep1"
+
+  wait_ssh                "$EP3_PUB"  "l3ep3"
+  wait_user_data_complete "$EP3_PUB"  "l3ep3"
+  wait_gpu_ready          "$EP3_PUB"  "l3ep3"
 }
 
 wait_vllm_all() {
