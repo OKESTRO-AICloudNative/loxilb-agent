@@ -1,11 +1,11 @@
 ---
 gsd_state_version: 1.0
 milestone: v1.0
-milestone_name: milestone
+milestone_name: The original full Phase 8 design
 current_plan: 1
 status: executing
-stopped_at: Phase 8 context gathered
-last_updated: "2026-05-15T03:00:47.801Z"
+stopped_at: Phase 8 scope-freeze + testbed scaffolded; ready to plan Wave 0
+last_updated: "2026-05-15T03:27:20.563Z"
 last_activity: 2026-05-14 -- Phase 07 execution started
 progress:
   total_phases: 13
@@ -205,9 +205,9 @@ Recent decisions affecting current work:
 
 ## Session Continuity
 
-Last session: 2026-05-15T03:00:47.792Z
-Stopped at: Phase 8 context gathered
-Resume file: .planning/phases/08-kubernetes-integration/08-CONTEXT.md
+Last session: 2026-05-15T03:27:20.556Z
+Stopped at: Phase 8 scope-freeze + testbed scaffolded; ready to plan Wave 0
+Resume file: .planning/phases/08-testbed-validation/08-CONTEXT.md
 
 **Active work:** Phase 7 (Plugin Architecture) — COMPLETE at code level. All 19 plans (12 original + 7 gap-closure 07-13..07-19) executed and merged to `refactoring`. Re-verification ran 2026-05-15: prior verdict `gaps_found` (3/5) → now **5/5 at code level**, status `human_needed`. Both prior BLOCKERs resolved (CR-01 VLLMHelloMonitor.Stop() signature parity; CR-02 probe readEvents goroutine leak via watcherDone channel). SC-3 now driver-agnostic (`collectDeviceStats`/`collectProcessMetrics` iterate `driversReg.GetAll()` with globalIdx namespacing; `TestCollectDeviceStatsMultiDriver` passes on Darwin). SC-5 probe Prometheus metrics now registered (`RegisterProbeCollectors` at prometheus.go:720, wired into `GPUMonitor.Start` monitor.go:374-378). All WR-/IN- review items verified closed. `go build ./...` + `go vet ./...` clean on Darwin. Updated 07-VERIFICATION.md.
 
