@@ -437,8 +437,13 @@ sudo bash -c 'nohup setsid python3 /tmp/marker_driver.py > /tmp/marker_driver.lo
   # so the agent's auto-discovery finds it without relying on Python overlay.
   assert "F-08A: libvllm_markers.so mmap'd in vLLM via LD_PRELOAD" "[ ${VLLM_LIB_LOADED} -gt 0 ]"
 
-  ssh_x 'sudo pkill -f marker_driver.py 2>/dev/null || true'
+  ssh_x 'sudo pkill -f marker_driver.py 2>/dev/null || true' 2>/dev/null || true
 fi
+
+# Relax `set -e` for all post-assertion cleanup + reporting. We have all the
+# data we need at this point; an SSH-session blip during shutdown/cleanup
+# shouldn't suppress the final report (counters track everything).
+set +e
 
 # ── shutdown timing (F-01 status) ────────────────────────────────────────────
 # Note: temporarily relax `set -e` for this section. SIGTERM-induced SSH
