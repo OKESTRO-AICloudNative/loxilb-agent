@@ -617,34 +617,36 @@ func (g *GPUMonitor) collectDeviceStats() map[int]*GPUMetrics {
 	return out
 }
 
-// collectNVIDIAProcessMetrics reaches the NVIDIA driver through the registry
-// and adapts its DeviceProcessMetrics sub-interface result back to the
-// orchestrator's ProcessMetrics map. Empty (non-nil) map on absence.
-func (g *GPUMonitor) collectNVIDIAProcessMetrics() map[uint32]*ProcessMetrics {
+// collectProcessMetrics reaches every registered DeviceDriver through the
+// registry, type-asserts the optional DeviceProcessMetrics sub-interface
+// (D-09 capability idiom), and merges each driver's process map into the
+// orchestrator's ProcessMetrics map. Drivers that do not implement
+// DeviceProcessMetrics are skipped silently. Empty (non-nil) map when no
+// driver provides process metrics. Closes the SC-3/PLUG-06 generalization
+// (07-VERIFICATION.md truth #3) for the process-metrics path.
+func (g *GPUMonitor) collectProcessMetrics() map[uint32]*ProcessMetrics {
 	out := make(map[uint32]*ProcessMetrics)
 	if g.driversReg == nil {
 		return out
 	}
-	drv, ok := g.driversReg.Get("nvidia")
-	if !ok {
-		return out
-	}
-	pmDrv, ok := drv.(drivers.DeviceProcessMetrics)
-	if !ok {
-		return out
-	}
-	procs, err := pmDrv.GetProcessMetrics()
-	if err != nil {
-		slog.Warn("[TRACE] nvidia GetProcessMetrics failed", "error", err.Error())
-		return out
-	}
-	for pid, pm := range procs {
-		out[pid] = &ProcessMetrics{
-			PID:                pm.PID,
-			ProcessName:        pm.Name,
-			GPUMemoryAllocated: pm.GPUMemAllocated,
-			KernelLaunches:     pm.KernelLaunches,
-			LastUpdate:         time.Now(),
+	for name, drv := range g.driversReg.GetAll() {
+		pmDrv, ok := drv.(drivers.DeviceProcessMetrics)
+		if !ok {
+			continue
+		}
+		procs, err := pmDrv.GetProcessMetrics()
+		if err != nil {
+			slog.Warn("[TRACE] driver GetProcessMetrics failed", "driver", name, "error", err.Error())
+			continue
+		}
+		for pid, pm := range procs {
+			out[pid] = &ProcessMetrics{
+				PID:                pm.PID,
+				ProcessName:        pm.Name,
+				GPUMemoryAllocated: pm.GPUMemAllocated,
+				KernelLaunches:     pm.KernelLaunches,
+				LastUpdate:         time.Now(),
+			}
 		}
 	}
 	return out
@@ -684,9 +686,9 @@ func (g *GPUMonitor) collectAndProcess() {
 	var processMetrics map[uint32]*ProcessMetrics
 
 	// Step 1: Get NVML per-process memory (ground truth from driver) — via
-	// the drivers registry's DeviceProcessMetrics sub-interface (D-13).
-	nvmlProcessMetrics := g.collectNVIDIAProcessMetrics()
-	slog.Debug("[TRACE] nvidia driver GetProcessMetrics returned", "nvml_process_count", len(nvmlProcessMetrics))
+	// every registered driver's DeviceProcessMetrics sub-interface (D-13).
+	nvmlProcessMetrics := g.collectProcessMetrics()
+	slog.Debug("[TRACE] driver GetProcessMetrics returned", "nvml_process_count", len(nvmlProcessMetrics))
 	for pid, m := range nvmlProcessMetrics {
 		slog.Debug("[TRACE] NVML process memory",
 			"pid", pid,
