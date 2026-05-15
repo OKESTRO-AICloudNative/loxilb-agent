@@ -28,34 +28,23 @@ from typing import Any, Callable, Optional
 
 
 # ===========================================================================
-# Markers shim loader — lazy + memoized
+# Markers shim loader — lazy import + idempotent retrying init
 # ===========================================================================
 #
 # Returns the `vllm.markers` Python module (which wraps libvllm_markers.so
-# via ctypes) the first time it's needed, or None if loading fails.
-# Subsequent calls return the cached result. False is the cached-failure
-# sentinel so we don't keep retrying.
+# via ctypes) once available, or None until then.
+#
+# F-08B fix: separated "module import" (one-shot; truly permanent on
+# failure since absent bind-mount won't appear later) from "init_markers()"
+# (retried per call; the first wrapper invocation may race with vLLM's
+# parallel-state initialization and AssertionError out — by the second
+# call vLLM is up). Previously a single failed init permanently cached
+# False and froze the overlay in no-op mode for the rest of the process.
 
-_markers_cache: Any = None  # None=unset, False=failed, module=loaded
-
-
-def _get_markers():
-    global _markers_cache
-    if _markers_cache is False:
-        return None
-    if _markers_cache is not None:
-        return _markers_cache
-    try:
-        import vllm.markers as m
-        m.init_markers()
-        _markers_cache = m
-        _log("markers_overlay: vllm.markers loaded; libvllm_markers.so init OK")
-        return m
-    except Exception as exc:
-        _log(f"markers_overlay: vllm.markers load FAILED ({type(exc).__name__}: {exc}); "
-             "marker calls will be no-ops")
-        _markers_cache = False
-        return None
+_markers_module: Any = None        # vllm.markers once imported, None until first attempt
+_markers_module_failed: bool = False  # True if import permanently failed
+_markers_init_done: bool = False   # True once init_markers() succeeded
+_markers_init_attempts: int = 0    # retry counter for diagnostic rate-limiting
 
 
 def _log(msg: str):
@@ -67,6 +56,59 @@ def _log(msg: str):
         pass
 
 
+def _get_markers():
+    global _markers_module, _markers_module_failed
+    global _markers_init_done, _markers_init_attempts
+
+    if _markers_module_failed:
+        return None
+
+    if _markers_module is None:
+        try:
+            import vllm.markers as m
+            _markers_module = m
+            _log(f"markers_overlay: vllm.markers imported from {m.__file__}")
+        except Exception as exc:
+            _log(f"markers_overlay: vllm.markers import FAILED "
+                 f"({type(exc).__name__}: {exc}); permanent fallback to no-ops")
+            _markers_module_failed = True
+            return None
+
+    if not _markers_init_done:
+        _markers_init_attempts += 1
+        try:
+            if _markers_module.init_markers():
+                _markers_init_done = True
+                _log(f"markers_overlay: init_markers() OK on attempt "
+                     f"{_markers_init_attempts}")
+            elif _markers_init_attempts in (1, 10, 100):
+                _log(f"markers_overlay: init_markers() returned False "
+                     f"(attempt {_markers_init_attempts}); "
+                     "libvllm_markers.so may not be resolvable yet")
+        except Exception as exc:
+            if _markers_init_attempts in (1, 10, 100):
+                _log(f"markers_overlay: init_markers() raised on attempt "
+                     f"{_markers_init_attempts}: {type(exc).__name__}: {exc}")
+            # Fall through — wrappers will still call mark_*; those no-op
+            # silently if _lib is None inside the markers module.
+
+    return _markers_module
+
+
+# Per-wrapper first-call logger — confirms which target methods vLLM
+# actually invokes at runtime, isolating "wrong target module" from
+# "patch never applied" from "patch applied but method not on hot path".
+_wrapper_first_call_logged: set = set()
+
+
+def _log_first_call(wrapper_name: str, extra: str = ""):
+    if wrapper_name in _wrapper_first_call_logged:
+        return
+    _wrapper_first_call_logged.add(wrapper_name)
+    suffix = f" — {extra}" if extra else ""
+    _log(f"markers_overlay: WRAPPER FIRST FIRED → {wrapper_name}{suffix}")
+
+
 # ===========================================================================
 # Per-target wrappers
 # ===========================================================================
@@ -74,17 +116,33 @@ def _log(msg: str):
 # Each wrapper preserves the original method's name/doc and tags itself
 # with _markers_overlay_wrapped=True so we never double-wrap on re-import.
 
+# F-08B diagnostic: rate-limited error counter so ctypes signature drift
+# surfaces in `docker logs vllm` instead of being silently swallowed.
+_safe_call_errors: dict = {}
+
+
 def _safe_call(fn, *args, **kwargs):
-    """Run a marker call, swallowing all exceptions. Returns None on failure."""
+    """Run a marker call, swallowing all exceptions. Returns None on failure.
+
+    Logs the first, 10th, and 100th failure per fn name so silent signature
+    drift surfaces without spamming stderr at inference throughput.
+    """
     try:
         return fn(*args, **kwargs)
-    except Exception:
+    except Exception as exc:
+        name = getattr(fn, "__name__", str(fn))
+        count = _safe_call_errors.get(name, 0) + 1
+        _safe_call_errors[name] = count
+        if count in (1, 10, 100, 1000):
+            _log(f"markers_overlay: _safe_call FAILED in {name} "
+                 f"(attempt {count}): {type(exc).__name__}: {exc}")
         return None
 
 
 def _wrap_scheduler_schedule(orig: Callable) -> Callable:
     """Wrap vllm.v1.core.sched.scheduler.Scheduler.schedule()."""
     def wrapper(self, *args, **kwargs):
+        _log_first_call("Scheduler.schedule")
         m = _get_markers()
         if m is not None:
             running = len(getattr(self, "running", ())) if hasattr(self, "running") else 0
@@ -119,6 +177,7 @@ def _wrap_scheduler_schedule(orig: Callable) -> Callable:
 def _wrap_runner_execute_model(orig: Callable) -> Callable:
     """Wrap vllm.v1.worker.gpu_model_runner.GPUModelRunner.execute_model()."""
     def wrapper(self, scheduler_output, *args, **kwargs):
+        _log_first_call("GPUModelRunner.execute_model")
         m = _get_markers()
         num_tokens = getattr(scheduler_output, "total_num_scheduled_tokens", 0) or 0
         num_reqs = getattr(getattr(self, "input_batch", None), "num_reqs", 0) or 0
@@ -145,6 +204,7 @@ def _wrap_runner_execute_model(orig: Callable) -> Callable:
 def _wrap_sampler_forward(orig: Callable) -> Callable:
     """Wrap vllm.v1.sample.sampler.Sampler.forward()."""
     def wrapper(self, logits, *args, **kwargs):
+        _log_first_call("Sampler.forward")
         m = _get_markers()
         # logits is a torch.Tensor; shape[0] is batch size
         try:
@@ -169,6 +229,7 @@ def _wrap_sampler_forward(orig: Callable) -> Callable:
 def _wrap_kv_allocate_slots(orig: Callable) -> Callable:
     """Wrap vllm.v1.core.kv_cache_manager.KVCacheManager.allocate_slots()."""
     def wrapper(self, request, *args, **kwargs):
+        _log_first_call("KVCacheManager.allocate_slots")
         new_blocks = orig(self, request, *args, **kwargs)
         m = _get_markers()
         if m is not None and new_blocks is not None:
@@ -202,6 +263,7 @@ def _wrap_kv_allocate_slots(orig: Callable) -> Callable:
 def _wrap_kv_free(orig: Callable) -> Callable:
     """Wrap vllm.v1.core.kv_cache_manager.KVCacheManager.free()."""
     def wrapper(self, request, *args, **kwargs):
+        _log_first_call("KVCacheManager.free")
         m = _get_markers()
         # capture block count BEFORE freeing (best-effort)
         blocks_freed = 0
@@ -320,9 +382,22 @@ class _PostImportLoader(importlib.abc.Loader):
 # Meta-path finder — wraps the loader spec for our target modules
 # ===========================================================================
 
+_seen_non_target_vllm_v1: set = set()
+_MAX_NEAR_MISS_LOG = 50
+
+
 class _OverlayFinder(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname: str, path: Optional[list], target=None):
         if fullname not in _TARGETS:
+            # F-08B diagnostic: log near-miss vllm.v1.* imports so we can
+            # spot renamed/moved target modules (vLLM v0.17.0 may have
+            # refactored the canonical paths in _TARGETS). Bounded by
+            # _MAX_NEAR_MISS_LOG to avoid spamming startup logs.
+            if (fullname.startswith("vllm.v1.")
+                    and fullname not in _seen_non_target_vllm_v1
+                    and len(_seen_non_target_vllm_v1) < _MAX_NEAR_MISS_LOG):
+                _seen_non_target_vllm_v1.add(fullname)
+                _log(f"markers_overlay: saw vllm.v1 import {fullname} (not in TARGETS)")
             return None
         # Find the real spec via the OTHER finders, then wrap its loader
         for finder in sys.meta_path:

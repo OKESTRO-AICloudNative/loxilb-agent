@@ -19,10 +19,20 @@ Version: 1.1.0
 import ctypes
 import os
 import socket
+import sys
 import uuid
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Optional, Union
+
+
+def _stderr(msg: str) -> None:
+    """Best-effort stderr write — F-08B diagnostic surface."""
+    try:
+        sys.stderr.write(msg + "\n")
+        sys.stderr.flush()
+    except Exception:
+        pass
 
 
 __all__ = [
@@ -74,7 +84,15 @@ class DistributedContext:
 
     @classmethod
     def from_parallel_state(cls) -> "DistributedContext":
-        """Create context from vLLM parallel state."""
+        """Create context from vLLM parallel state.
+
+        F-08B: broadened the except clause from ImportError to Exception so
+        a not-yet-initialized parallel group (AssertionError / RuntimeError
+        from get_tensor_model_parallel_rank) doesn't propagate up and
+        permanently disable the overlay. Falls back to a minimal context
+        (no distributed info) — the markers still fire; just without
+        tp/pp/dp rank annotations.
+        """
         try:
             from vllm.distributed import get_tensor_model_parallel_rank
             from vllm.distributed import get_tensor_model_parallel_world_size
@@ -87,7 +105,7 @@ class DistributedContext:
                 node_id=socket.gethostname(),
                 cluster_id=os.environ.get("VLLM_CLUSTER_ID", "default"),
             )
-        except ImportError:
+        except Exception:
             return cls(node_id=socket.gethostname())
 
 
@@ -113,7 +131,12 @@ _context: Optional[DistributedContext] = None
 
 @lru_cache(maxsize=1)
 def _get_marker_lib() -> Optional[ctypes.CDLL]:
-    """Load the marker library. Returns None if not available."""
+    """Load the marker library. Returns None if not available.
+
+    F-08B: stderr-logs which path resolved (or all-paths-failed list with
+    per-path error) so loader silent fall-through (typically caused by
+    missing vllm_mark_hello symbol from signature drift) becomes visible.
+    """
     lib_paths = [
         "libvllm_markers.so",
         "/usr/local/lib/libvllm_markers.so",
@@ -129,15 +152,21 @@ def _get_marker_lib() -> Optional[ctypes.CDLL]:
         if path:
             lib_paths.append(os.path.join(path, "libvllm_markers.so"))
 
+    errors = []
     for path in lib_paths:
         try:
             lib = ctypes.CDLL(path)
             # Verify library has expected symbols
             _ = lib.vllm_mark_hello
+            _stderr(f"vllm.markers: loaded libvllm_markers.so from '{path}' "
+                    f"(pid={os.getpid()})")
             return lib
-        except (OSError, AttributeError):
+        except (OSError, AttributeError) as exc:
+            errors.append(f"  - {path}: {type(exc).__name__}: {exc}")
             continue
 
+    _stderr(f"vllm.markers: FAILED to load libvllm_markers.so from any path "
+            f"(pid={os.getpid()}):\n" + "\n".join(errors))
     return None
 
 
@@ -179,6 +208,7 @@ def init_markers(ctx: Optional[DistributedContext] = None) -> bool:
 
     _lib = _get_marker_lib()
     if _lib is None:
+        # _get_marker_lib already stderr'd the path-resolution failures.
         return False
 
     c_ctx = _DistributedCtxStruct(
@@ -192,8 +222,16 @@ def init_markers(ctx: Optional[DistributedContext] = None) -> bool:
         node_id=ctx.node_id.encode()[:63],
     )
 
-    _lib.vllm_markers_init(ctypes.byref(c_ctx))
+    try:
+        _lib.vllm_markers_init(ctypes.byref(c_ctx))
+    except Exception as exc:
+        _stderr(f"vllm.markers: vllm_markers_init() raised "
+                f"({type(exc).__name__}: {exc}) — pid={os.getpid()}")
+        return False
     _initialized = True
+    _stderr(f"vllm.markers: init_markers OK (tp_rank={ctx.tp_rank}, "
+            f"world_size={ctx.world_size}, device_id={ctx.device_id}, "
+            f"pid={os.getpid()})")
     return True
 
 

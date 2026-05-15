@@ -38,6 +38,13 @@ def _load_markers_overlay():
         f"attempting markers_overlay install (pid={os.getpid()})\n"
     )
     sys.stderr.flush()
+    # F-08B diagnostic: dump first 5 sys.path entries so we can confirm
+    # spawned EngineCore/GPU workers see /usr/local/lib/python3.12/dist-packages
+    # (and therefore see markers_overlay + the bind-mounted vllm/markers.py).
+    sys.stderr.write(
+        f"sitecustomize: sys.path[:5]={sys.path[:5]} (pid={os.getpid()})\n"
+    )
+    sys.stderr.flush()
     try:
         import markers_overlay
         sys.stderr.write(
