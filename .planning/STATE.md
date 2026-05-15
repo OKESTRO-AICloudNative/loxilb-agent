@@ -4,15 +4,15 @@ milestone: v1.0
 milestone_name: milestone
 current_plan: 1
 status: executing
-stopped_at: Phase 7 gap-closure plans created (07-13..07-19), awaiting execution
-last_updated: "2026-05-14T23:21:18.155Z"
+stopped_at: Phase 8 context gathered
+last_updated: "2026-05-15T03:00:47.801Z"
 last_activity: 2026-05-14 -- Phase 07 execution started
 progress:
   total_phases: 13
-  completed_phases: 6
+  completed_phases: 7
   total_plans: 72
-  completed_plans: 51
-  percent: 71
+  completed_plans: 58
+  percent: 54
 ---
 
 # Project State
@@ -205,13 +205,20 @@ Recent decisions affecting current work:
 
 ## Session Continuity
 
-Last session: 2026-05-15T08:05:00.000Z
-Stopped at: Phase 7 gap-closure plans created (07-13..07-19), awaiting execution
-Resume file: None
+Last session: 2026-05-15T03:00:47.792Z
+Stopped at: Phase 8 context gathered
+Resume file: .planning/phases/08-kubernetes-integration/08-CONTEXT.md
 
-**Active work:** Phase 7 gap-closure — verification (07-VERIFICATION.md) returned `gaps_found` (3/5 must-haves) after the 07-12 phase-close. Code review (07-REVIEW.md) + verification produced 7 gap-closure plans 07-13..07-19. These are PLAN files without SUMMARYs — ready to execute. Wave 1 = 07-13/14/15/16/18/19 (parallel-safe, disjoint files); Wave 2 = 07-17 (depends_on 07-16). Closes 2 BLOCKERS (SC-5 probe Prometheus metrics never registered; CR-01 VLLMHelloMonitor.Stop() signature mismatch) plus CR-02 goroutine-leak, SC-3 NVIDIA-hardcoded monitor loop, and WR-/IN- cleanups.
+**Active work:** Phase 7 (Plugin Architecture) — COMPLETE at code level. All 19 plans (12 original + 7 gap-closure 07-13..07-19) executed and merged to `refactoring`. Re-verification ran 2026-05-15: prior verdict `gaps_found` (3/5) → now **5/5 at code level**, status `human_needed`. Both prior BLOCKERs resolved (CR-01 VLLMHelloMonitor.Stop() signature parity; CR-02 probe readEvents goroutine leak via watcherDone channel). SC-3 now driver-agnostic (`collectDeviceStats`/`collectProcessMetrics` iterate `driversReg.GetAll()` with globalIdx namespacing; `TestCollectDeviceStatsMultiDriver` passes on Darwin). SC-5 probe Prometheus metrics now registered (`RegisterProbeCollectors` at prometheus.go:720, wired into `GPUMonitor.Start` monitor.go:374-378). All WR-/IN- review items verified closed. `go build ./...` + `go vet ./...` clean on Darwin. Updated 07-VERIFICATION.md.
 
-**Planned next:** Phase 8 (Kubernetes Integration) — unblocked once Phase 7 gap-closure lands.
+**Open — carried to Phase 8 / Linux remote-gate (NOT blockers):** 3 runtime confirmations require a Linux host with CAP_BPF (probe packages are `//go:build linux` stubs on this Darwin host):
+
+  1. Probe metrics actually appearing at `:9090/metrics`
+  2. Goroutine-leak / 10s-shutdown-bound runtime behavior
+  3. New-driver end-to-end smoke test (DeviceDriver added via Register() alone)
+  Also still open from earlier: `pkg/probes/memory` Linux test-build failure (`memory_test.go:56` const -100 overflows uint16) + bpf2go generation for new probe `.bpf.c` files — both need the Linux gate. Run `./scripts/remote-gate.sh "make build"` + the 3 items before final Phase 7 sign-off.
+
+**Planned next:** Phase 8 (Kubernetes Integration) — no phase 8 dir / CONTEXT.md yet. Start with discuss-phase (gather vision) or plan-phase directly. Note K8S-00 fleet-controller architecture design doc is a prerequisite for K8S-04/05/06 planning.
 
 ---
-Session resume 2026-05-15 — STATE.md was stale (pre-verification). Phase 7 was closed at 07-12 (12/12), but verification found gaps and 7 gap-closure plans (07-13..07-19) were created and committed (df3a4e0). Next action: execute Phase 7 gap-closure via /gsd-execute-phase 7.
+Session resume 2026-05-15 — resumed at Phase 7 gap-closure (found already executed, STATE.md stale), re-verified Phase 7 (5/5 code-level), fixed ROADMAP doc drift (12/12 → 19/19). Next action: transition to Phase 8.
