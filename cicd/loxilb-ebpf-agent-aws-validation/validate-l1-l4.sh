@@ -168,6 +168,14 @@ if [[ "${VLLM_RUNNING}" != "vllm" ]]; then
     # F-08A: LD_PRELOAD libvllm_markers.so so it's mmap'd into every container
     # process unconditionally. Decouples agent marker discovery from the Python
     # overlay's monkey-patching reliability (F-08B). Lib is no-op-only — safe.
+    #
+    # F-08B fix: sitecustomize.py is bind-mounted at /usr/lib/python3.12/
+    # (stdlib path), NOT ${sp}/sitecustomize.py. Reason: Debian ships an empty
+    # stub at /usr/lib/python3.12/sitecustomize.py, and that path is at
+    # sys.path index 2 while dist-packages is at index 4 — Python finds the
+    # stdlib one first and the dist-packages one is shadowed. The other two
+    # overlay files (markers_overlay.py + vllm/markers.py) are regular
+    # importable modules and stay in dist-packages.
     ssh_x '
       docker rm -f vllm 2>/dev/null || true
       sp="/usr/local/lib/python3.12/dist-packages"
@@ -179,7 +187,7 @@ if [[ "${VLLM_RUNNING}" != "vllm" ]]; then
         -e LD_PRELOAD=/usr/local/lib/libvllm_markers.so \
         -v /opt/vllm-markers/libvllm_markers.so:/usr/local/lib/libvllm_markers.so:ro \
         -v /opt/vllm-markers/markers_overlay.py:${sp}/markers_overlay.py:ro \
-        -v /opt/vllm-markers/sitecustomize.py:${sp}/sitecustomize.py:ro \
+        -v /opt/vllm-markers/sitecustomize.py:/usr/lib/python3.12/sitecustomize.py:ro \
         -v /opt/vllm-markers/vllm_markers.py:${sp}/vllm/markers.py:ro \
         --restart unless-stopped \
         vllm/vllm-openai:v0.17.0 \

@@ -56,13 +56,20 @@ build_markers_docker_args() {
   # misbehaves, the .so is still present so external markers can be driven.
   # libvllm_markers.so is no-op-only (all vllm_mark_* functions return without
   # side effects), so LD_PRELOAD is safe — no behaviour change to vLLM itself.
+  #
+  # F-08B fix: sitecustomize.py is bind-mounted at /usr/lib/python3.12/
+  # (stdlib path), NOT ${sp}/sitecustomize.py. Debian ships an empty
+  # /usr/lib/python3.12/sitecustomize.py at sys.path index 2 that shadows
+  # our dist-packages one at index 4 — Python finds the stdlib one first.
+  # markers_overlay.py + vllm/markers.py are normal importable modules
+  # and stay in dist-packages.
   cat <<EOF
 -e VLLM_MARKERS_OVERLAY_ENABLED=1
 -e LD_LIBRARY_PATH=/usr/local/lib
 -e LD_PRELOAD=/usr/local/lib/libvllm_markers.so
 -v /opt/vllm-markers/libvllm_markers.so:/usr/local/lib/libvllm_markers.so:ro
 -v /opt/vllm-markers/markers_overlay.py:${sp}/markers_overlay.py:ro
--v /opt/vllm-markers/sitecustomize.py:${sp}/sitecustomize.py:ro
+-v /opt/vllm-markers/sitecustomize.py:/usr/lib/python3.12/sitecustomize.py:ro
 -v /opt/vllm-markers/vllm_markers.py:${sp}/vllm/markers.py:ro
 EOF
 }
