@@ -133,10 +133,16 @@ func TestReadEvents_Reconnects(t *testing.T) {
 		return postReconnectReader, nil
 	}
 
-	// Provide a fake collection with the expected map key so reconnect succeeds
+	// Provide a fake collection with the expected map key so reconnect succeeds.
+	// Production guard at vllm_marker_monitor.go:816-819 returns false on nil map
+	// (correct — protects against torn-down map handles in shutdown ordering).
+	// The factory below ignores the map argument, but the guard fires BEFORE the
+	// factory is called, so we hand it a non-nil sentinel. Zero-value *ebpf.Map
+	// is fine because the production code only checks != nil, never dereferences.
+	sentinel := &ebpf.Map{}
 	mon.collection = &ebpf.Collection{
 		Maps: map[string]*ebpf.Map{
-			"vllm_marker_events": nil, // factory ignores the map argument
+			"vllm_marker_events": sentinel,
 		},
 	}
 
@@ -260,9 +266,14 @@ func TestReadEvents_NonTransientErrorNoReconnect(t *testing.T) {
 	}
 	mon.ringBuf = reader
 
+	// Use a non-nil sentinel for consistency with TestReadEvents_Reconnects.
+	// The production guard at vllm_marker_monitor.go:816-819 rejects nil; this
+	// test never triggers reconnect (only one non-transient error), but the
+	// sentinel keeps both tests aligned and hardens future maintenance.
+	sentinel := &ebpf.Map{}
 	mon.collection = &ebpf.Collection{
 		Maps: map[string]*ebpf.Map{
-			"vllm_marker_events": nil,
+			"vllm_marker_events": sentinel,
 		},
 	}
 
