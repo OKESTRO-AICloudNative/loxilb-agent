@@ -2,16 +2,16 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: Scope-frozen v1.0 (testbed validation + narrowed test/pkg/CI)
-status: ready_to_plan
-stopped_at: Phase 08.5 complete (1/1) — ready to discuss Phase 9
-last_updated: 2026-05-16T06:29:37.303Z
-last_activity: 2026-05-16 -- Phase 08.5 execution started
+status: planning
+stopped_at: "Phase 9 context gathered (16 decisions across 4 gray areas; ready for /gsd:plan-phase 9)"
+last_updated: "2026-05-16T08:23:17.795Z"
+last_activity: 2026-05-16
 progress:
   total_phases: 14
-  completed_phases: 7
+  completed_phases: 8
   total_plans: 73
   completed_plans: 59
-  percent: 50
+  percent: 57
 ---
 
 # Project State
@@ -217,9 +217,9 @@ Recent decisions affecting current work:
 
 ## Session Continuity
 
-Last session: 2026-05-16T11:11:00.000Z
-Stopped at: Resumed via /gsd-resume-work; cleared stale .planning/HANDOFF.json (was 00:45Z, pre-dated Phase 8.5 insertion and routed to Phase 9 — STATE.md is canonical). Phase 8.5 still ready to execute. No code changes this session.
-Resume file: .planning/phases/08.5-cross-layer-correlation-simplification/08.5-01-PLAN.md (1242 lines, 9 tasks, passed plan-checker iter 1; awaiting /gsd:execute-phase 8.5)
+Last session: 2026-05-16T08:23:17.787Z
+Stopped at: Phase 9 context gathered (16 decisions across 4 gray areas; ready for /gsd:plan-phase 9)
+Resume file: none — Phase 8.5 SUMMARY + VERIFICATION committed; Phase 9 dir not yet created (awaiting /gsd:discuss-phase 9 or /gsd:plan-phase 9)
 
 **Active work:** Phase 8.5 (Cross-layer correlation simplification) — INSERTED 2026-05-16 from /gsd:discuss-phase 9 milestone audit. Audit found `CrossLayerCorrelator` (269 LOC, //go:build linux) has 0 production callers; `EventCorrelator` (466 LOC) has 1 caller (`VLLMMarkerMonitor.ProcessEvent` discards return value, uses only `GetActiveRequests`/`GetStatistics`/`CleanupStale` for self-metrics); `EventCh()` has 0 production subscribers (only `eventch_test.go`). PROJECT.md §Validated L21 claims a "cross-layer correlation engine — existing" that was never wired; PROJECT.md §Active L34 has an unchecked "Simplified cross-layer correlation" item with no phase home. Phase 8.5 executes both: deletes dead code, slims EventCorrelator to ~40 LOC of lifecycle tracking, retracts §Validated claim, flips §Active checkbox, updates REQUIREMENTS.md CICD-03 + ROADMAP §Phase 9 SC4 wording to drop the phantom "correlator", amends Phase 02.0.5 D-02 evidence chain. Single atomic plan. Zero behavioral change to loxilb-visible surfaces (Phase 8 D-12 gRPC invariant preserved; `vllm_active_requests` gauge value unchanged).
 
@@ -243,6 +243,6 @@ Session resume 2026-05-15 — resumed at Phase 7 gap-closure (found already exec
 
 Session resume 2026-05-15T15:42 — Phase 8 (Testbed Validation) is in flight, NOT Phase 7. HANDOFF.json carries structured state at task 5/8 done (scope-freeze + AWS scaffold + ARCHITECTURE + Option B overlay + Option B docs all committed; pre-reboot wait fix is HEAD commit 8d540e6). AWS infra provisioned: llb1/l3h1/l3ep1/l3ep3 reachable, but GPU nodes still mid user_data (docker pull vllm/vllm-openai:v0.17.0 → reboot pending). **Cost ticking ON-DEMAND ~$2.92/hr** — if break >1h, suggest teardown or stop. Two pending operator actions block Claude's next task (build-agent-on-aws.sh): (1) re-run ./provision-aws-infra.sh (idempotent, picks up wait fix), (2) capture target system details on l3ep1 (kernel/toolchain/NVIDIA/libbpf/CUDA paths). Resume file: .planning/phases/08-testbed-validation/.continue-here.md (current_plan field in YAML still says "1" — Phase 8 hasn't been formally /gsd:plan-phase'd; it's executing against the wave plan in ROADMAP §Phase 8 Success Criteria + the live handoff).
 
-Session pause 2026-05-15T21:30 (context-heavy pause) — Phase 8 has executed L1-L4 validation end-to-end on three AWS provision cycles. Eight findings (F-01..F-08) surfaced and seven closed in commits 93038f4 (F-05/06/07), a17cecc (F-01/02/03/04/08A), 6ea5851 (harness exit-path hardening). All three commits pushed to refs/heads/refactoring (now at 6ea5851). Harness reports 16/16 ✅ on a fresh provision+build+validate pass; F-01 SIGTERM SLO measured at 3826ms (was 10006ms). AWS fully torn down — no resources running, total session spend ~$14. **Resume file:** .planning/phases/08-testbed-validation/.continue-here.md — focused F-08B Python overlay debug task. The only remaining open item is F-08B: Option B markers_overlay's MetaPathFinder doesn't reliably patch vLLM v0.17.0 methods such that `vllm_mark_*` C functions are called on real inference. Agent-side pipeline is fully validated via the synthetic ctypes marker driver in L4 (requests_total=23 per harness run). F-08B fix is almost certainly in markers_overlay.py (un-investigated in this session); sitecustomize.py now emits stderr diagnostics to make `docker logs vllm` the primary debug surface. Next session: see .continue-here.md for the turn-key 7-step investigation plan.
+Session pause 2026-05-15T21:30 (context-heavy pause) — Phase 8 has executed L1-L4 validation end-to-end on three AWS provision cycles. Eight findings (F-01..F-08) surfaced and seven closed in commits 93038f4 (F-05/06/07), a17cecc (F-01/02/03/04/08A), 6ea5851 (harness exit-path hardening). All three commits pushed to refs/heads/refactoring (now at 6ea5851). Harness reports 16/16 ✅ on a fresh provision+build+validate pass; F-01 SIGTERM SLO measured at 3826ms (was 10006ms). AWS fully torn down — no resources running, total session spend ~$14. **Resume file:** .planning/phases/09-test-suite-narrowed/09-CONTEXT.md
 
 Session pause 2026-05-16T00:45 (Phase 8 sign-off) — All 9 Phase 8 findings closed on `refactoring`: F-08B in 67e852b + efd0634 (sitecustomize.py bind-mount moved to `/usr/lib/python3.12/sitecustomize.py` stdlib path because Debian's empty stub there shadowed our dist-packages copy at sys.path index 4); F-01 part 2 in d278d45 (parallelize uprobe link.Close with 16-way concurrency + per-phase timing logs — fixed the shutdown regression caused by F-08B's new real-event-flow loading the previously-sequential cleanup). Validation harness 18/18 ✅ + shutdown 7973ms ✅ under PROD-01 10s SLO. AWS torn down — total today's spend ~$3-4. **Next:** Phase 9 (Test Suite — narrowed): `go test -race ./...` clean across all packages; unit-test coverage on per-CPU aggregation, connection tracking, event parsing (with fuzz), and config validation; gRPC golden-fixture contract preserved; 60% coverage on core packages (correlator, collector, export, plugin). Per ROADMAP §Phase 9 Success Criteria. TEST-06 plugin-lifecycle folds into Phase 8 deferred work (closed via L4 + plugin_health gauge); TEST-08 folds into Phase 5 baseline. Suggested start: `/gsd:discuss-phase 9` to scope which packages get priority test coverage, or `/gsd:plan-phase 9` to plan directly. 3 non-blocking carries documented in Phase 8 .continue-here.md.
