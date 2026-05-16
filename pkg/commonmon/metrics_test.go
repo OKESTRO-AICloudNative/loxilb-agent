@@ -68,8 +68,10 @@ func TestMetricsLabels(t *testing.T) {
 	metrics, err := NewCommonProbeMetrics("test", "test-instance")
 	require.NoError(t, err)
 
-	// Test network latency metric labels
-	metrics.networkLatencyP99Ms.WithLabelValues("1234", "8080", "80").Set(5.0)
+	// Test network latency metric labels (4 labels: instance, pid, sport, dport
+	// per pkg/commonmon/metrics.go networkLatencyP99Ms declaration; production
+	// call site metrics.go:650 uses m.instanceID as the first arg)
+	metrics.networkLatencyP99Ms.WithLabelValues("test-instance", "1234", "8080", "80").Set(5.0)
 
 	// Test CPU throttle metric labels
 	metrics.cpuThrottleEventsTotal.WithLabelValues("0").Inc()
