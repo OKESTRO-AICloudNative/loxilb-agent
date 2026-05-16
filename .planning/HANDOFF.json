@@ -1,54 +1,96 @@
 {
   "version": "1.0",
-  "timestamp": "2026-05-15T06:37:19.133Z",
+  "timestamp": "2026-05-16T00:45:00.000Z",
   "phase": "08",
   "phase_name": "Testbed Validation & Hardening",
   "phase_dir": ".planning/phases/08-testbed-validation",
   "plan": 0,
-  "task": 0,
-  "total_tasks": 7,
-  "status": "aws_provisioned_ready_for_build_test",
+  "task": "phase-8-complete-ready-to-advance",
+  "total_tasks": 1,
+  "status": "phase-complete-transition-to-phase-9",
+  "context_compaction_reason": "User requested clean closeout + context clear before transitioning to Phase 9 (Test Suite — narrowed).",
   "completed_tasks": [
-    {"id": 1, "name": "Strategic scope freeze — Phase 8 redefined as Testbed Validation; K8s integration (fleet controller/auto-discovery/InitContainer) deferred to v1.1; Phases 9/10/11 narrowed", "status": "done", "commit": "6f4c263"},
-    {"id": 2, "name": "AWS testbed scaffolded — cicd/loxilb-ebpf-agent-aws-validation/ with terraform (4-node 1P+1D mirror of kvcache testbed), provision/deploy/teardown scripts, common_aws.sh helper library, run-aws-cicd.sh orchestrator", "status": "done", "commit": "ee6a0ec"},
-    {"id": 3, "name": "Phase 8 ARCHITECTURE.md + VALIDATION_GUIDE.md written; Wave 2 hardened to assert cudaGraphLaunch (the vLLM v1 decode path that would otherwise be invisible)", "status": "done", "commit": "b6607ac"},
-    {"id": 4, "name": "Option B vLLM markers overlay implemented — runtime monkey-patch via Python MetaPathFinder + sitecustomize hook, opt-in via VLLM_MARKERS_OVERLAY_ENABLED env var; 4 vLLM target methods wrapped with full try/except graceful-degradation; local smoke tests pass (on/off semantics verified)", "status": "done", "commit": "7fe9fc4"},
-    {"id": 5, "name": "Option B documented as implemented across README + VALIDATION_GUIDE + ARCHITECTURE", "status": "done", "commit": "a504380"}
+    {"id": "F-01",   "name": "CUDA uprobe Stop() shutdown hang",                                  "status": "done", "commits": ["a17cecc", "d278d45"]},
+    {"id": "F-02",   "name": "Path A doesn't fire on containerised workloads",                    "status": "done", "commit": "a17cecc"},
+    {"id": "F-03",   "name": "Path validator allowlist too narrow for cross-NS libs",             "status": "done", "commit": "a17cecc"},
+    {"id": "F-04",   "name": "kernel_name labels show func ptrs not symbols (JIT)",               "status": "done", "commit": "a17cecc"},
+    {"id": "F-05",   "name": "vLLM marker subsystem loaded BPF from external .o",                 "status": "done", "commit": "93038f4"},
+    {"id": "F-06",   "name": "Duplicate loxilb_agent_errors_total registration",                  "status": "done", "commit": "93038f4"},
+    {"id": "F-07",   "name": "Spurious lstat WARN through /proc/<pid>/root/ chains",              "status": "done", "commit": "93038f4"},
+    {"id": "F-08A",  "name": "libvllm_markers.so not loaded into vLLM container processes",       "status": "done", "commit": "a17cecc"},
+    {"id": "F-08B",  "name": "Overlay sitecustomize.py shadowed by Debian's empty stdlib stub",   "status": "done", "commits": ["67e852b", "efd0634"]},
+    {"id": "F-01-2", "name": "Shutdown regression — parallelize uprobe link.Close under load",    "status": "done", "commit": "d278d45"}
   ],
   "remaining_tasks": [
-    {"id": 6, "name": "Initial AWS provision + build verification — user runs ./provision-aws-infra.sh, then SSH-bootstraps l3ep1 to run `make check-deps && make build && make docker-build` to validate Ubuntu 22.04 build works on real GPU hardware", "status": "not_started", "owner": "user_manual"},
-    {"id": 7, "name": "Write build-agent-on-aws.sh helper based on target system details user will share after provisioning — builds the agent Docker image on l3ep1, distributes l3ep1→l3ep3 directly (no laptop hop), removes the deploy-agent.sh local-image-required gap", "status": "not_started", "owner": "claude_after_resume", "blocked_on": "user share of target system details after provision"},
-    {"id": 8, "name": "Wave 0–6 validation run on the provisioned testbed", "status": "not_started", "owner": "user_manual"}
+    {
+      "id": "phase-9-transition",
+      "name": "Begin Phase 9 (Test Suite — narrowed) per ROADMAP.md §Phase 9",
+      "status": "ready",
+      "owner": "next-session",
+      "entry_points": [
+        "/gsd:discuss-phase 9   (scope which packages get priority test coverage)",
+        "/gsd:plan-phase 9       (plan directly if scope is clear)"
+      ]
+    }
   ],
+  "open_carries": {
+    "non_blocking": [
+      "L4 harness real-inference marker assertion (~30 min + 1 AWS cycle)",
+      "closeLinksConcurrent deadline-tightening (if PROD-01 SLO tightens below 10s)",
+      "vLLM marker parse_errors=801 triage (events flow cleanly; cosmetic)"
+    ]
+  },
+  "phase_9_summary_from_roadmap": {
+    "goal": "Packages the AWS testbed exercises have unit-test coverage with race detector enabled, gRPC golden-fixture contract preserved",
+    "depends_on": "Phase 8 (complete)",
+    "requirements": ["TEST-01", "TEST-02", "TEST-03", "TEST-04", "TEST-05", "TEST-07"],
+    "success_criteria": [
+      "go test -race ./... passes with zero data races across all packages",
+      "Unit tests cover per-CPU aggregation, connection tracking, event parsing (with fuzz), config validation",
+      "Integration tests verify gRPC API matches TEST-00 golden fixtures",
+      "Test coverage exceeds 60% on core packages (correlator, collector, export, plugin)"
+    ],
+    "notes": "TEST-06 plugin-lifecycle folds into Phase 8 (closed via L4 + plugin_health gauge). TEST-08 config-validation folds into Phase 5 baseline."
+  },
   "blockers": [],
   "human_actions_pending": [
     {
-      "action": "Provision AWS infrastructure",
-      "context": "Run cicd/loxilb-ebpf-agent-aws-validation/provision-aws-infra.sh with TF_VAR_key_name=aws-netlox + TF_VAR_key_path set + GHCR_USER/TOKEN exported. Default uses ap-northeast-2, existing MainVPC vpc-0d0dfa8c510dbb920, subnet 172.31.97.0/24 (non-colliding with kvcache testbed's /96.0/24). USE_SPOT=true cuts cost ~3x.",
-      "blocking": true
-    },
-    {
-      "action": "Capture target system details on l3ep1 after provision",
-      "context": "uname -r, gcc/clang/go versions, nvidia-smi -L, /proc/driver/nvidia/version, /usr/include/bpf/ contents, /usr/src/linux-headers-*/include, find / -name 'libcudart.so*' — share back so claude can write build-agent-on-aws.sh against the exact toolchain",
+      "action": "Run /clear to compact context, then start Phase 9 via /gsd:discuss-phase 9 or /gsd:plan-phase 9",
+      "context": "Phase 8 is fully closed and pushed to refs/heads/refactoring (HEAD = caaa03f). All AWS resources destroyed. No work in flight.",
       "blocking": false
-    },
-    {
-      "action": "Initial build smoke test on l3ep1 BEFORE running waves",
-      "context": "User asked specifically to 'build and test on AWS GPU target instances first'. Manual SSH bootstrap: git clone repo, run `make check-deps && make build && make docker-build`. This validates Ubuntu 22.04 + kernel 6.x + NVIDIA driver path BEFORE spending on full pipeline.",
-      "blocking": true
     }
   ],
   "decisions": [
-    {"decision": "Phase 8 scope freeze for v1.0", "rationale": "9 phases of cleanup work done only on Darwin; need to prove on real GPU before adding fleet controller / K8s auto-discovery / packaging / CI. 11 requirements deferred to v1.1.", "phase": "08"},
-    {"decision": "Mirror cicd/vllm-loxilb-kvcache-aws-small/ topology (4-node 1P+1D, g5.xlarge A10G) rather than minimal single-instance", "rationale": "Proven scaffolding; loxilb integration is free via existing llb1; can run alongside kvcache testbed (different /24 subnet)", "phase": "08"},
-    {"decision": "Agent ships via docker save + scp (no GHCR push in v1)", "rationale": "Simpler v1 iteration; GHCR push is Phase 10 PKG-07 scope", "phase": "08"},
-    {"decision": "Wave 2 asserts BOTH cudaLaunchKernel and cudaGraphLaunch fire", "rationale": "vLLM v1 captures decode as CUDA Graph (enforce_eager=False default). Without cudaGraphLaunch assertion, the decode path would be invisible to the agent and Wave 2 would falsely pass on cold-start launches alone.", "phase": "08"},
-    {"decision": "Phase 8 Option A default (stock vLLM), Option B opt-in (overlay), Option C deferred", "rationale": "Path A (CUDA uprobes) + Path B (NVML) = 80% of agent. Option B exercises Path C without forking vLLM; opt-in keeps the default fast path clean. Option C custom image is v1.1 alongside K8S-02 InitContainer work.", "phase": "08"},
-    {"decision": "Option B overlay uses Python MetaPathFinder + sitecustomize hook (not LD_PRELOAD)", "rationale": "vllm_mark_* functions are no-op symbols — they have to be CALLED to fire uprobes. LD_PRELOAD can't insert call sites into Python code. MetaPathFinder lazy-wraps target methods after vLLM module body executes.", "phase": "08"}
+    {
+      "decision": "Phase 8 ran as findings-driven (F-01..F-08B) rather than plan-numbered",
+      "rationale": "The phase is the scope-freeze gate — its work was 'fix what real hardware reveals' against the L1-L4 harness, not pre-planned plans. Findings emerged from each AWS validation cycle and were closed atomically.",
+      "phase": "08"
+    },
+    {
+      "decision": "Parallel uprobe link.Close helper duplicated in pkg/aimon/vllm and pkg/drivers/nvidia",
+      "rationale": "Both packages need the same shutdown discipline; the helper is duplicated rather than imported because pkg/drivers/nvidia must not depend on pkg/aimon/vllm (the dependency arrow points the other way through the orchestrator). ~25 LOC duplication is acceptable for clean dep direction.",
+      "phase": "08"
+    },
+    {
+      "decision": "F-08B sitecustomize.py bind-mounted at stdlib path, not dist-packages",
+      "rationale": "Debian-based vLLM image ships an empty /usr/lib/python3.12/sitecustomize.py at sys.path index 2 that shadows our overlay at dist-packages (index 4). The other two overlay files (markers_overlay.py, vllm/markers.py) are regular importable modules and remain in dist-packages — only sitecustomize.py has the special site-init treatment.",
+      "phase": "08"
+    }
   ],
-  "uncommitted_files": [
-    {"path": "cicd/loxilb-ebpf-agent-aws-validation/terraform/.gitignore", "reason": "Ignore terraform local state — will commit with this handoff"}
-  ],
-  "next_action": "User: run ./provision-aws-infra.sh. After SSH'ing in, capture target system details (kernel, toolchain, NVIDIA driver, libcudart paths) and share back. Then Claude writes build-agent-on-aws.sh against that toolchain.",
-  "context_notes": "Phase 8 testbed is fully scaffolded and ready to run. No code uncertainty remains. The one gap before Wave 0–6 can execute: deploy-agent.sh currently requires a pre-built loxilb/ebpf-agent:latest Docker image on the operator's laptop. User wants to build on AWS instead (correct v1 instinct — Ubuntu 22.04 target identical to test env, eBPF kernel-version sensitivity). build-agent-on-aws.sh helper will close this gap and is the first work item on resume. Local-smoke-tested everything that can be smoke-tested on macOS: terraform fmt clean, all shell scripts pass bash -n, markers_overlay on/off semantics verified via PYTHONPATH simulation."
+  "session_metrics": {
+    "phase_8_total_commits": ["93038f4", "a17cecc", "6ea5851", "67e852b", "efd0634", "d278d45", "caaa03f"],
+    "branch": "refactoring",
+    "head_at_handoff": "caaa03f",
+    "remote_synced_at_pause": true,
+    "aws_state": "fully-destroyed",
+    "phase_8_total_aws_spend_usd_estimate": 18,
+    "harness_assertion_count": 18,
+    "harness_pass_count": 18,
+    "harness_fail_count": 0,
+    "f01_sigterm_ms_pre_a17cecc": 10006,
+    "f01_sigterm_ms_post_a17cecc": 3826,
+    "f01_sigterm_ms_post_f08b_regression": 10032,
+    "f01_sigterm_ms_post_d278d45": 7973
+  },
+  "context_notes": "Phase 8 is complete. After /clear, start Phase 9 via /gsd:resume-work (which will read this HANDOFF.json + .continue-here.md and route to Phase 9 transition) or directly via /gsd:discuss-phase 9. All Phase 8 artifacts (architecture docs, deferred-items.md, .continue-here.md, harness scripts, instrumented overlay) are preserved in cicd/loxilb-ebpf-agent-aws-validation/ and .planning/phases/08-testbed-validation/."
 }

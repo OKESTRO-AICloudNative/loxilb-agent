@@ -1,18 +1,18 @@
 ---
 gsd_state_version: 1.0
 milestone: v1.0
-milestone_name: The original full Phase 8 design
+milestone_name: Scope-frozen v1.0 (testbed validation + narrowed test/pkg/CI)
 current_plan: 1
-status: executing
-stopped_at: Phase 8 scope-freeze + testbed scaffolded; ready to plan Wave 0
-last_updated: "2026-05-15T03:27:20.563Z"
-last_activity: 2026-05-14 -- Phase 07 execution started
+status: phase-complete-ready-to-advance
+stopped_at: Phase 8 COMPLETE — all 9 findings (F-01..F-08B) closed; harness 18/18; shutdown SLO 7973ms under PROD-01 10s
+last_updated: "2026-05-16T00:45:00.000Z"
+last_activity: 2026-05-16 -- Phase 8 closeout: F-08B + F-01 part 2 fixes verified on AWS testbed
 progress:
   total_phases: 13
-  completed_phases: 7
+  completed_phases: 8
   total_plans: 72
-  completed_plans: 58
-  percent: 54
+  completed_plans: 67
+  percent: 63
 ---
 
 # Project State
@@ -22,16 +22,28 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-29)
 
 **Core value:** Reliably collect GPU metrics, correlate with inference stages, and expose actionable health data to loxilb -- with clean architecture extensible to NPU/IPU hardware.
-**Current focus:** Phase 07 — plugin-architecture
+**Current focus:** Phase 9 (Test Suite — narrowed) — READY TO START
 
 ## Current Position
 
-Phase: 07 (plugin-architecture) — EXECUTING
-Plan: 1 of 19
-Current Plan: 1
-Total Plans: 12
-Status: Executing Phase 07
-Last activity: 2026-05-14 -- Phase 07 execution started
+Phase: 08 (testbed-validation) — COMPLETE
+Plan: n/a (Phase 8 ran as findings-driven, not plan-numbered)
+Status: Ready to transition to Phase 9
+Last activity: 2026-05-16 -- Phase 8 closeout: F-08B + F-01 part 2 fixed and verified on AWS
+
+### Phase 8 close notes
+
+- **All 9 deferred findings closed on `refactoring`:** F-01, F-02, F-03, F-04 (a17cecc); F-05, F-06, F-07 (93038f4); F-08A (a17cecc); F-08B (67e852b + efd0634); F-01 part 2 (d278d45).
+- **Validation harness:** `cicd/loxilb-ebpf-agent-aws-validation/validate-l1-l4.sh --with-markers` passes 18/18 (L1: 5/5 NVML, L2: 3/3 Path A on gpu-burn, L3: 4/4 Path A on vLLM, L4: 6/6 markers overlay) on g5.xlarge × A10G with Qwen3-0.6B.
+- **End-to-end real-inference flow verified:** vLLM overlay → libvllm_markers.so → agent uprobe → ringbuf → metric tick. After 30 chat completions: schedule_count=16, forward_count=14, sample_count=14, kv_cache_blocks{allocated}=60.
+- **PROD-01 shutdown SLO:** 7973ms ✅ (was force-exit at 10000ms — root cause was sequential link.Close under uprobe-event-load; fix parallelized with 16-way fan-out across both vLLM marker monitor and CUDA uprobe monitor).
+- **AWS spend across F-08B + F-01 part 2 cycles:** ~$3-4 (provision+build+validate+teardown ×2).
+
+### Non-blocking carries into Phase 9
+
+1. L4 harness real-inference marker assertion (currently only asserts synthetic ctypes driver; ~30 min script work + 1 AWS cycle to verify)
+2. `closeLinksConcurrent` deadline-tightening (current 1s deadline bounds final wait only, not semaphore-throttled enqueue; refinement only if PROD-01 SLO ever tightens below 10s)
+3. vLLM marker `parse_errors=801` observed during validation — events still flow cleanly (`events_received=2861, events_dropped=0`); cosmetic but worth a triage pass
 
 ### Phase 7 close notes
 
@@ -205,9 +217,9 @@ Recent decisions affecting current work:
 
 ## Session Continuity
 
-Last session: 2026-05-15T03:27:20.556Z
-Stopped at: Phase 8 scope-freeze + testbed scaffolded; ready to plan Wave 0
-Resume file: .planning/phases/08-testbed-validation/08-CONTEXT.md
+Last session: 2026-05-16T00:45:00.000Z
+Stopped at: Phase 8 COMPLETE — F-01..F-08B all closed; ready to advance to Phase 9 (Test Suite — narrowed)
+Resume file: .planning/phases/08-testbed-validation/.continue-here.md (handoff into Phase 9 transition)
 
 **Active work:** Phase 7 (Plugin Architecture) — COMPLETE at code level. All 19 plans (12 original + 7 gap-closure 07-13..07-19) executed and merged to `refactoring`. Re-verification ran 2026-05-15: prior verdict `gaps_found` (3/5) → now **5/5 at code level**, status `human_needed`. Both prior BLOCKERs resolved (CR-01 VLLMHelloMonitor.Stop() signature parity; CR-02 probe readEvents goroutine leak via watcherDone channel). SC-3 now driver-agnostic (`collectDeviceStats`/`collectProcessMetrics` iterate `driversReg.GetAll()` with globalIdx namespacing; `TestCollectDeviceStatsMultiDriver` passes on Darwin). SC-5 probe Prometheus metrics now registered (`RegisterProbeCollectors` at prometheus.go:720, wired into `GPUMonitor.Start` monitor.go:374-378). All WR-/IN- review items verified closed. `go build ./...` + `go vet ./...` clean on Darwin. Updated 07-VERIFICATION.md.
 
@@ -222,3 +234,9 @@ Resume file: .planning/phases/08-testbed-validation/08-CONTEXT.md
 
 ---
 Session resume 2026-05-15 — resumed at Phase 7 gap-closure (found already executed, STATE.md stale), re-verified Phase 7 (5/5 code-level), fixed ROADMAP doc drift (12/12 → 19/19). Next action: transition to Phase 8.
+
+Session resume 2026-05-15T15:42 — Phase 8 (Testbed Validation) is in flight, NOT Phase 7. HANDOFF.json carries structured state at task 5/8 done (scope-freeze + AWS scaffold + ARCHITECTURE + Option B overlay + Option B docs all committed; pre-reboot wait fix is HEAD commit 8d540e6). AWS infra provisioned: llb1/l3h1/l3ep1/l3ep3 reachable, but GPU nodes still mid user_data (docker pull vllm/vllm-openai:v0.17.0 → reboot pending). **Cost ticking ON-DEMAND ~$2.92/hr** — if break >1h, suggest teardown or stop. Two pending operator actions block Claude's next task (build-agent-on-aws.sh): (1) re-run ./provision-aws-infra.sh (idempotent, picks up wait fix), (2) capture target system details on l3ep1 (kernel/toolchain/NVIDIA/libbpf/CUDA paths). Resume file: .planning/phases/08-testbed-validation/.continue-here.md (current_plan field in YAML still says "1" — Phase 8 hasn't been formally /gsd:plan-phase'd; it's executing against the wave plan in ROADMAP §Phase 8 Success Criteria + the live handoff).
+
+Session pause 2026-05-15T21:30 (context-heavy pause) — Phase 8 has executed L1-L4 validation end-to-end on three AWS provision cycles. Eight findings (F-01..F-08) surfaced and seven closed in commits 93038f4 (F-05/06/07), a17cecc (F-01/02/03/04/08A), 6ea5851 (harness exit-path hardening). All three commits pushed to refs/heads/refactoring (now at 6ea5851). Harness reports 16/16 ✅ on a fresh provision+build+validate pass; F-01 SIGTERM SLO measured at 3826ms (was 10006ms). AWS fully torn down — no resources running, total session spend ~$14. **Resume file:** .planning/phases/08-testbed-validation/.continue-here.md — focused F-08B Python overlay debug task. The only remaining open item is F-08B: Option B markers_overlay's MetaPathFinder doesn't reliably patch vLLM v0.17.0 methods such that `vllm_mark_*` C functions are called on real inference. Agent-side pipeline is fully validated via the synthetic ctypes marker driver in L4 (requests_total=23 per harness run). F-08B fix is almost certainly in markers_overlay.py (un-investigated in this session); sitecustomize.py now emits stderr diagnostics to make `docker logs vllm` the primary debug surface. Next session: see .continue-here.md for the turn-key 7-step investigation plan.
+
+Session pause 2026-05-16T00:45 (Phase 8 sign-off) — All 9 Phase 8 findings closed on `refactoring`: F-08B in 67e852b + efd0634 (sitecustomize.py bind-mount moved to `/usr/lib/python3.12/sitecustomize.py` stdlib path because Debian's empty stub there shadowed our dist-packages copy at sys.path index 4); F-01 part 2 in d278d45 (parallelize uprobe link.Close with 16-way concurrency + per-phase timing logs — fixed the shutdown regression caused by F-08B's new real-event-flow loading the previously-sequential cleanup). Validation harness 18/18 ✅ + shutdown 7973ms ✅ under PROD-01 10s SLO. AWS torn down — total today's spend ~$3-4. **Next:** Phase 9 (Test Suite — narrowed): `go test -race ./...` clean across all packages; unit-test coverage on per-CPU aggregation, connection tracking, event parsing (with fuzz), and config validation; gRPC golden-fixture contract preserved; 60% coverage on core packages (correlator, collector, export, plugin). Per ROADMAP §Phase 9 Success Criteria. TEST-06 plugin-lifecycle folds into Phase 8 deferred work (closed via L4 + plugin_health gauge); TEST-08 folds into Phase 5 baseline. Suggested start: `/gsd:discuss-phase 9` to scope which packages get priority test coverage, or `/gsd:plan-phase 9` to plan directly. 3 non-blocking carries documented in Phase 8 .continue-here.md.
