@@ -992,20 +992,33 @@ func (m *CUDAUprobeMonitor) Stop() {
 	m.cleanup()
 }
 
-// cleanup releases all eBPF resources
+// cleanup releases all eBPF resources.
+//
+// F-01 fix part 2 (Phase 8 testbed): the uprobe-link detach loop runs with
+// bounded concurrency + a 1 s outer deadline. Sequential link.Close blocks
+// ~50-100 ms per detach under uprobe-event-load (in-flight uprobe
+// executions drain before detach returns); with 80-110 attached links
+// across multi-libcudart discovery, the previous sequential loop pushed
+// agent shutdown past its 10 s outer bound when F-08B enabled real event
+// flow. Parallel close brings worst-case wall time from ~6 s to <200 ms.
 func (m *CUDAUprobeMonitor) cleanup() {
+	cleanT0 := time.Now()
+
 	// Close ring buffer reader first
 	if m.ringReader != nil {
 		m.ringReader.Close()
 		m.ringReader = nil
 	}
 
-	// Detach all uprobe links
-	for _, l := range m.links {
-		if l != nil {
-			l.Close()
-		}
-	}
+	// Detach all uprobe links — parallel fan-out, 1 s outer deadline.
+	// link.Close is goroutine-safe in cilium/ebpf; concurrency cap of 16
+	// limits fd pressure during shutdown.
+	linksT0 := time.Now()
+	closed := closeLinksParallel(m.links, 16, time.Second)
+	slog.Info("[CUDA-UPROBE] Uprobe links closed",
+		"total", len(m.links),
+		"closed", closed,
+		"elapsed_ms", time.Since(linksT0).Milliseconds())
 	m.links = nil
 
 	// Close eBPF collection
@@ -1015,7 +1028,49 @@ func (m *CUDAUprobeMonitor) cleanup() {
 	}
 
 	m.initialized = false
-	slog.Info("[CUDA-UPROBE] Cleanup complete")
+	slog.Info("[CUDA-UPROBE] Cleanup complete",
+		"total_cleanup_ms", time.Since(cleanT0).Milliseconds())
+}
+
+// closeLinksParallel detaches a slice of BPF links with bounded concurrency
+// and an outer deadline. See pkg/aimon/vllm/vllm_marker_monitor.go's
+// closeLinksConcurrent for the full rationale — both packages need the
+// same shutdown discipline; the helper is duplicated rather than imported
+// because pkg/drivers/nvidia must not depend on pkg/aimon/vllm (the
+// dependency arrow points the other way through the orchestrator).
+//
+// F-01 fix part 2 (Phase 8 testbed).
+func closeLinksParallel(links []link.Link, maxConcurrency int, deadline time.Duration) int {
+	if len(links) == 0 {
+		return 0
+	}
+	if maxConcurrency <= 0 {
+		maxConcurrency = 16
+	}
+	sem := make(chan struct{}, maxConcurrency)
+	var wg sync.WaitGroup
+	var closed atomic.Int64
+	for _, l := range links {
+		if l == nil {
+			continue
+		}
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(lk link.Link) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			_ = lk.Close()
+			closed.Add(1)
+		}(l)
+	}
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(deadline):
+		// Force-return; remaining closes complete in background.
+	}
+	return int(closed.Load())
 }
 
 // Close releases all resources

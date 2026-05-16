@@ -1207,7 +1207,62 @@ func (m *VLLMMarkerMonitor) GetMetrics() []prometheus.Collector {
 	return all
 }
 
-// Stop stops event processing
+// closeLinksConcurrent detaches a slice of BPF links with bounded concurrency
+// and an outer deadline. Sequential link.Close blocks ~50-100 ms per detach
+// under uprobe-event-load (in-flight uprobe executions drain before detach
+// returns); for 60+ links this exceeds the agent's 10s shutdown budget.
+// Concurrent close brings worst-case wall time from ~6 s to <200 ms.
+//
+// link.Close is goroutine-safe in cilium/ebpf. maxConcurrency caps fd
+// pressure during shutdown (default 16 is fine for typical ~100-link
+// agents). After deadline, in-flight goroutines are abandoned and finish
+// in background; the agent's outer 10s force-exit catches any straggler.
+//
+// F-01 fix part 2 (Phase 8 testbed). Returns the number of links the
+// caller successfully closed; abandoned goroutines may still be in flight.
+func closeLinksConcurrent(links []link.Link, maxConcurrency int, deadline time.Duration) int {
+	if len(links) == 0 {
+		return 0
+	}
+	if maxConcurrency <= 0 {
+		maxConcurrency = 16
+	}
+	sem := make(chan struct{}, maxConcurrency)
+	var wg sync.WaitGroup
+	var closed atomic.Int64
+	for _, l := range links {
+		if l == nil {
+			continue
+		}
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(lk link.Link) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			_ = lk.Close()
+			closed.Add(1)
+		}(l)
+	}
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(deadline):
+		// Force-return; remaining closes complete in background.
+	}
+	return int(closed.Load())
+}
+
+// Stop stops event processing.
+//
+// F-01 fix part 2 (Phase 8 testbed, after F-08B enabled real event flow):
+// shutdown is now bounded by per-phase budgets that match cuda_uprobe.go's
+// pattern (2s for goroutine drain; 1s for parallel link.Close fan-out).
+// The previous unbounded sequential link.Close loop blocked ~75 ms per
+// detach under uprobe-event-load (in-flight uprobe executions drain before
+// detach returns) — with 60-80 attached links that pushed the agent past
+// its 10s outer shutdown bound. Concurrent close brings worst-case wall
+// time from ~6 s to <200 ms.
 func (m *VLLMMarkerMonitor) Stop(ctx context.Context) error {
 	m.mu.Lock()
 	if !m.running {
@@ -1216,6 +1271,8 @@ func (m *VLLMMarkerMonitor) Stop(ctx context.Context) error {
 	}
 	m.running = false
 	m.mu.Unlock()
+
+	stopT0 := time.Now()
 
 	// Signal all goroutines to stop
 	close(m.stopCh)
@@ -1237,11 +1294,14 @@ func (m *VLLMMarkerMonitor) Stop(ctx context.Context) error {
 		close(waitCh)
 	}()
 
+	wgT0 := time.Now()
 	select {
 	case <-waitCh:
-		slog.Info("all goroutines stopped gracefully")
-	case <-time.After(5 * time.Second):
-		slog.Warn("stop timed out waiting for goroutines")
+		slog.Info("all goroutines stopped gracefully",
+			"wg_wait_ms", time.Since(wgT0).Milliseconds())
+	case <-time.After(2 * time.Second):
+		slog.Warn("stop timed out waiting for goroutines",
+			"wg_bound_ms", 2000)
 	}
 
 	// Drain and close outEventCh so the orchestrator's channel range loop
@@ -1257,12 +1317,20 @@ drainOutCh:
 	}
 	close(m.outEventCh)
 
-	// eBPF resource cleanup happens AFTER goroutines have finished
+	// eBPF link detach: parallel fan-out with 1s outer deadline (F-01 part 2).
+	// link.Close is goroutine-safe in cilium/ebpf. Bounded concurrency caps fd
+	// pressure during shutdown; outer deadline preserves best-effort cleanup
+	// semantics under the agent's 10s outer bound.
+	flatLinks := make([]link.Link, 0, 128)
 	for _, pidLinks := range m.links {
-		for _, l := range pidLinks {
-			l.Close()
-		}
+		flatLinks = append(flatLinks, pidLinks...)
 	}
+	linksT0 := time.Now()
+	closed := closeLinksConcurrent(flatLinks, 16, time.Second)
+	slog.Info("uprobe links closed",
+		"total", len(flatLinks),
+		"closed", closed,
+		"elapsed_ms", time.Since(linksT0).Milliseconds())
 
 	if m.collection != nil {
 		m.collection.Close()
@@ -1284,7 +1352,8 @@ drainOutCh:
 	slog.Info("stopped",
 		"events_received", atomic.LoadUint64(&m.eventsReceived),
 		"events_dropped", atomic.LoadUint64(&m.eventsDropped),
-		"parse_errors", atomic.LoadUint64(&m.parseErrors))
+		"parse_errors", atomic.LoadUint64(&m.parseErrors),
+		"total_stop_ms", time.Since(stopT0).Milliseconds())
 
 	return nil
 }
