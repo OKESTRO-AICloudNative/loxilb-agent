@@ -117,6 +117,12 @@ test-ebpf:
 test-nvml:
 	go test -tags nvml_test ./pkg/gpumon/
 
+# Phase 9 D-14/D-16: per-category coverage gate (60% hard threshold across 4 categories).
+# Canonical Linux measurement per D-15 — runs on the AWS testbed via remote-gate.sh.
+.PHONY: test-coverage
+test-coverage:
+	@./scripts/test-coverage.sh
+
 run:
 	sudo ./$(bin)
 
@@ -192,4 +198,4 @@ test-scenarios: test-workloads
 	@echo "Running comprehensive test scenarios..."
 	cd test-workloads && ./test_scenarios.sh
 
-.PHONY: build clean test run docker subsys subsys-clean generate-ebpf test-ebpf test-nvml test-commonmon api-gen deps check-deps build-markers lint test-workloads test-basic test-scenarios
+.PHONY: build clean test run docker subsys subsys-clean generate-ebpf test-ebpf test-nvml test-commonmon api-gen deps check-deps build-markers lint test-workloads test-basic test-scenarios test-coverage
