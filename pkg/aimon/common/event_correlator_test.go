@@ -17,626 +17,200 @@
 package common
 
 import (
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
-// TestCleanupStale_RemovesOldRequests inserts 10 requests with ArriveTime
-// backdated by 10 minutes, calls CleanupStale(), asserts all 10 removed.
-func TestCleanupStale_RemovesOldRequests(t *testing.T) {
-	// Use 5-minute timeout so 10-minute-old requests are stale
+// makeEvent builds a minimal AIFrameworkEvent for the slim EventCorrelator
+// lifecycle path. Only EventType, RequestIDHigh, RequestIDLow, and PID are
+// load-bearing; other fields are zero-valued.
+func makeEvent(et EventType, high, low uint64, pid uint32) *AIFrameworkEvent {
+	return &AIFrameworkEvent{
+		EventType:     et,
+		RequestIDHigh: high,
+		RequestIDLow:  low,
+		PID:           pid,
+	}
+}
+
+// assertStats fails the test if the correlator's 5-tuple statistics do not
+// match the expected (total, completed, preempted, timedOut, evicted) shape.
+// evicted is always 0 in the slim path — preserved in the tuple for source
+// compatibility with the prior signature.
+func assertStats(t *testing.T, c *EventCorrelator, total, completed, preempted, timedOut, evicted uint64) {
+	t.Helper()
+	got1, got2, got3, got4, got5 := c.GetStatistics()
+	if got1 != total || got2 != completed || got3 != preempted || got4 != timedOut || got5 != evicted {
+		t.Fatalf("GetStatistics mismatch: got (%d, %d, %d, %d, %d), want (%d, %d, %d, %d, %d)",
+			got1, got2, got3, got4, got5, total, completed, preempted, timedOut, evicted)
+	}
+}
+
+// TestProcessEvent_ArriveIncrementsActive asserts that the first
+// EventRequestArrive for a key increments active+total; repeated arrives for
+// the same key are idempotent (sync.Map.LoadOrStore returns loaded=true);
+// distinct keys count independently.
+func TestProcessEvent_ArriveIncrementsActive(t *testing.T) {
 	c := NewEventCorrelator(5*time.Minute, 10000)
 
-	// Insert 10 requests via ProcessEvent
-	for i := uint64(0); i < 10; i++ {
-		c.ProcessEvent(&AIFrameworkEvent{
-			EventType:     EventRequestArrive,
-			RequestIDHigh: i,
-			RequestIDLow:  0,
-			PID:           1000,
-		})
+	c.ProcessEvent(makeEvent(EventRequestArrive, 1, 2, 42))
+	if got := c.GetActiveRequests(); got != 1 {
+		t.Fatalf("after 1 arrive: active=%d, want 1", got)
+	}
+	assertStats(t, c, 1, 0, 0, 0, 0)
+
+	// Repeat the same arrive: idempotent, state unchanged.
+	c.ProcessEvent(makeEvent(EventRequestArrive, 1, 2, 42))
+	if got := c.GetActiveRequests(); got != 1 {
+		t.Fatalf("after repeat arrive: active=%d, want 1 (idempotent)", got)
+	}
+	assertStats(t, c, 1, 0, 0, 0, 0)
+
+	// Distinct key counts separately.
+	c.ProcessEvent(makeEvent(EventRequestArrive, 3, 4, 99))
+	if got := c.GetActiveRequests(); got != 2 {
+		t.Fatalf("after distinct arrive: active=%d, want 2", got)
+	}
+	assertStats(t, c, 2, 0, 0, 0, 0)
+}
+
+// TestProcessEvent_CompleteDecrementsActive asserts that EventRequestComplete
+// removes the seen entry, decrements activeReqs, and increments completed.
+// Repeated complete or unseen-key complete are no-ops.
+func TestProcessEvent_CompleteDecrementsActive(t *testing.T) {
+	c := NewEventCorrelator(5*time.Minute, 10000)
+
+	c.ProcessEvent(makeEvent(EventRequestArrive, 1, 2, 42))
+	c.ProcessEvent(makeEvent(EventRequestComplete, 1, 2, 42))
+	if got := c.GetActiveRequests(); got != 0 {
+		t.Fatalf("after complete: active=%d, want 0", got)
+	}
+	assertStats(t, c, 1, 1, 0, 0, 0)
+
+	// Repeat complete: already removed, no-op.
+	c.ProcessEvent(makeEvent(EventRequestComplete, 1, 2, 42))
+	assertStats(t, c, 1, 1, 0, 0, 0)
+	if got := c.GetActiveRequests(); got != 0 {
+		t.Fatalf("after repeat complete: active=%d, want 0", got)
 	}
 
-	if c.GetActiveRequests() != 10 {
-		t.Fatalf("expected 10 active requests, got %d", c.GetActiveRequests())
-	}
+	// Complete for an unseen key: no-op.
+	c.ProcessEvent(makeEvent(EventRequestComplete, 9, 9, 999))
+	assertStats(t, c, 1, 1, 0, 0, 0)
+}
 
-	// Backdate all requests by 10 minutes
-	c.mu.Lock()
-	tenMinAgo := time.Now().Add(-10 * time.Minute)
-	for _, state := range c.requests {
-		state.ArriveTime = tenMinAgo
-	}
-	c.mu.Unlock()
+// TestProcessEvent_PreemptCountedSeparately asserts that preempt and complete
+// counters are independent. Table-driven across 3 keys (1 complete + 2
+// preempt).
+func TestProcessEvent_PreemptCountedSeparately(t *testing.T) {
+	c := NewEventCorrelator(5*time.Minute, 10000)
 
-	// CleanupStale should remove all 10
+	// Single arrive→preempt round-trip.
+	c.ProcessEvent(makeEvent(EventRequestArrive, 1, 2, 42))
+	c.ProcessEvent(makeEvent(EventRequestPreempt, 1, 2, 42))
+	if got := c.GetActiveRequests(); got != 0 {
+		t.Fatalf("after preempt: active=%d, want 0", got)
+	}
+	assertStats(t, c, 1, 0, 1, 0, 0)
+
+	// Table: 3 distinct keys, 1 completed, 2 preempted.
+	keys := []requestKey{
+		{High: 10, Low: 1, PID: 100},
+		{High: 10, Low: 2, PID: 100},
+		{High: 10, Low: 3, PID: 100},
+	}
+	for _, k := range keys {
+		c.ProcessEvent(makeEvent(EventRequestArrive, k.High, k.Low, k.PID))
+	}
+	c.ProcessEvent(makeEvent(EventRequestComplete, keys[0].High, keys[0].Low, keys[0].PID))
+	c.ProcessEvent(makeEvent(EventRequestPreempt, keys[1].High, keys[1].Low, keys[1].PID))
+	c.ProcessEvent(makeEvent(EventRequestPreempt, keys[2].High, keys[2].Low, keys[2].PID))
+
+	if got := c.GetActiveRequests(); got != 0 {
+		t.Fatalf("after 3-key flush: active=%d, want 0", got)
+	}
+	// total: 1 (initial) + 3 (table) = 4
+	// completed: 1 (table)
+	// preempted: 1 (initial) + 2 (table) = 3
+	assertStats(t, c, 4, 1, 3, 0, 0)
+}
+
+// TestCleanupStale_BackdatedEntriesEvicted inserts N=3 backdated arrives,
+// then 1 fresh arrive, calls CleanupStale, asserts only the 3 backdated
+// entries are removed. A second immediate call returns 0.
+func TestCleanupStale_BackdatedEntriesEvicted(t *testing.T) {
+	c := NewEventCorrelator(100*time.Millisecond, 10000)
+
+	// 3 backdated arrives.
+	c.ProcessEvent(makeEvent(EventRequestArrive, 1, 1, 42))
+	c.ProcessEvent(makeEvent(EventRequestArrive, 1, 2, 42))
+	c.ProcessEvent(makeEvent(EventRequestArrive, 1, 3, 42))
+
+	// Sleep past the eviction window.
+	time.Sleep(150 * time.Millisecond)
+
+	// 1 fresh arrive after the window.
+	c.ProcessEvent(makeEvent(EventRequestArrive, 2, 1, 42))
+
 	removed := c.CleanupStale()
-	if removed != 10 {
-		t.Errorf("expected 10 removed, got %d", removed)
+	if removed != 3 {
+		t.Fatalf("CleanupStale: removed=%d, want 3", removed)
 	}
-
-	if c.GetActiveRequests() != 0 {
-		t.Errorf("expected 0 active requests after cleanup, got %d", c.GetActiveRequests())
+	if got := c.GetActiveRequests(); got != 1 {
+		t.Fatalf("after CleanupStale: active=%d, want 1 (only fresh entry survives)", got)
 	}
+	// total=4 (4 arrives), timedOut=3 (3 evicted), completed/preempted/evicted=0.
+	assertStats(t, c, 4, 0, 0, 3, 0)
 
-	// Verify arrival queue is also empty
-	c.mu.RLock()
-	queueLen := c.arrivalQueue.Len()
-	c.mu.RUnlock()
-	if queueLen != 0 {
-		t.Errorf("expected arrivalQueue.Len()=0 after cleanup, got %d", queueLen)
-	}
-}
-
-// TestEvictOldest_NoLeakOnCompletion verifies that completing a request
-// normally removes it from the arrival queue, so evictOldest has nothing
-// to evict and the queue length is zero.
-func TestEvictOldest_NoLeakOnCompletion(t *testing.T) {
-	c := NewEventCorrelator(5*time.Minute, 10000)
-
-	// Arrive
-	c.ProcessEvent(&AIFrameworkEvent{
-		EventType:     EventRequestArrive,
-		RequestIDHigh: 42,
-		RequestIDLow:  0,
-		PID:           1000,
-	})
-
-	if c.GetActiveRequests() != 1 {
-		t.Fatalf("expected 1 active request, got %d", c.GetActiveRequests())
-	}
-
-	// Complete
-	c.ProcessEvent(&AIFrameworkEvent{
-		EventType:     EventRequestComplete,
-		RequestIDHigh: 42,
-		RequestIDLow:  0,
-		PID:           1000,
-	})
-
-	if c.GetActiveRequests() != 0 {
-		t.Fatalf("expected 0 active requests after completion, got %d", c.GetActiveRequests())
-	}
-
-	// The queue should be empty because handleRequestComplete removed the element
-	c.mu.RLock()
-	queueLen := c.arrivalQueue.Len()
-	c.mu.RUnlock()
-	if queueLen != 0 {
-		t.Errorf("expected arrivalQueue.Len()=0 after completion, got %d", queueLen)
-	}
-
-	// Calling evictOldest should be a no-op (nothing to evict)
-	c.mu.Lock()
-	c.evictOldest()
-	c.mu.Unlock()
-
-	// Verify no spurious eviction counter increment
-	_, _, _, _, evicted := c.GetStatistics()
-	if evicted != 0 {
-		t.Errorf("expected lastEvictedCount=0, got %d", evicted)
+	// Second immediate call: fresh entry not yet stale.
+	removed = c.CleanupStale()
+	if removed != 0 {
+		t.Fatalf("second CleanupStale: removed=%d, want 0 (fresh entry not stale)", removed)
 	}
 }
 
-// TestEvictOldest_FIFOOrder verifies that eviction happens in arrival order.
-func TestEvictOldest_FIFOOrder(t *testing.T) {
-	// maxRequests=3 to force eviction on 4th arrival
-	c := NewEventCorrelator(5*time.Minute, 3)
+// TestProcessEvent_ConcurrentSafeUnderRace spawns 10 goroutines, each
+// processing 100 events with distinct keys. After all goroutines join, the
+// total counter must equal the number of arrives and the seen+active+completed
+// invariant must hold. Designed to run under `go test -race`.
+func TestProcessEvent_ConcurrentSafeUnderRace(t *testing.T) {
+	c := NewEventCorrelator(5*time.Minute, 100000)
 
-	// Insert 3 requests
-	for i := uint64(1); i <= 3; i++ {
-		c.ProcessEvent(&AIFrameworkEvent{
-			EventType:     EventRequestArrive,
-			RequestIDHigh: i,
-			RequestIDLow:  0,
-			PID:           1000,
-		})
-	}
+	const goroutines = 10
+	const perGoroutine = 100
+	const totalArrives = goroutines * perGoroutine
 
-	if c.GetActiveRequests() != 3 {
-		t.Fatalf("expected 3 active requests, got %d", c.GetActiveRequests())
-	}
+	var wg sync.WaitGroup
+	var keyCounter atomic.Uint64
 
-	// 4th request should trigger eviction of request #1 (oldest)
-	c.ProcessEvent(&AIFrameworkEvent{
-		EventType:     EventRequestArrive,
-		RequestIDHigh: 4,
-		RequestIDLow:  0,
-		PID:           1000,
-	})
-
-	if c.GetActiveRequests() != 3 {
-		t.Errorf("expected 3 active requests after eviction, got %d", c.GetActiveRequests())
-	}
-
-	// Request #1 should have been evicted
-	if c.GetRequest(1, 0, 1000) != nil {
-		t.Error("request #1 should have been evicted (FIFO oldest)")
-	}
-
-	// Requests #2, #3, #4 should still exist
-	for i := uint64(2); i <= 4; i++ {
-		if c.GetRequest(i, 0, 1000) == nil {
-			t.Errorf("request #%d should still exist", i)
-		}
-	}
-
-	_, _, _, _, evicted := c.GetStatistics()
-	if evicted != 1 {
-		t.Errorf("expected lastEvictedCount=1, got %d", evicted)
-	}
-}
-
-// TestEvictOldest_LazyDeletion verifies that completed requests in the queue
-// are lazily skipped during eviction.
-func TestEvictOldest_LazyDeletion(t *testing.T) {
-	// maxRequests=3
-	c := NewEventCorrelator(5*time.Minute, 3)
-
-	// Insert 3 requests
-	for i := uint64(1); i <= 3; i++ {
-		c.ProcessEvent(&AIFrameworkEvent{
-			EventType:     EventRequestArrive,
-			RequestIDHigh: i,
-			RequestIDLow:  0,
-			PID:           1000,
-		})
-	}
-
-	// Complete request #1 (removes from map AND queue via handleRequestComplete)
-	c.ProcessEvent(&AIFrameworkEvent{
-		EventType:     EventRequestComplete,
-		RequestIDHigh: 1,
-		RequestIDLow:  0,
-		PID:           1000,
-	})
-
-	// Now we have 2 active requests (#2, #3). Insert #4 should fit without eviction.
-	c.ProcessEvent(&AIFrameworkEvent{
-		EventType:     EventRequestArrive,
-		RequestIDHigh: 4,
-		RequestIDLow:  0,
-		PID:           1000,
-	})
-
-	if c.GetActiveRequests() != 3 {
-		t.Fatalf("expected 3 active requests, got %d", c.GetActiveRequests())
-	}
-
-	// Insert #5 should trigger eviction of #2 (the oldest remaining)
-	c.ProcessEvent(&AIFrameworkEvent{
-		EventType:     EventRequestArrive,
-		RequestIDHigh: 5,
-		RequestIDLow:  0,
-		PID:           1000,
-	})
-
-	if c.GetActiveRequests() != 3 {
-		t.Errorf("expected 3 active after lazy eviction, got %d", c.GetActiveRequests())
-	}
-
-	// #2 should be evicted (the oldest still-active)
-	if c.GetRequest(2, 0, 1000) != nil {
-		t.Error("request #2 should have been evicted")
-	}
-
-	// #3, #4, #5 should still exist
-	for _, id := range []uint64{3, 4, 5} {
-		if c.GetRequest(id, 0, 1000) == nil {
-			t.Errorf("request #%d should still exist", id)
-		}
-	}
-}
-
-// TestGetStatistics_ReturnsEvictedCount verifies the 5th return value.
-func TestGetStatistics_ReturnsEvictedCount(t *testing.T) {
-	c := NewEventCorrelator(5*time.Minute, 2)
-
-	// Insert 2 requests
-	c.ProcessEvent(&AIFrameworkEvent{
-		EventType:     EventRequestArrive,
-		RequestIDHigh: 1,
-		PID:           1000,
-	})
-	c.ProcessEvent(&AIFrameworkEvent{
-		EventType:     EventRequestArrive,
-		RequestIDHigh: 2,
-		PID:           1000,
-	})
-
-	// Insert 3rd triggers eviction of 1st
-	c.ProcessEvent(&AIFrameworkEvent{
-		EventType:     EventRequestArrive,
-		RequestIDHigh: 3,
-		PID:           1000,
-	})
-
-	total, completed, _, timedOut, evicted := c.GetStatistics()
-	if total != 3 {
-		t.Errorf("expected total=3, got %d", total)
-	}
-	if completed != 0 {
-		t.Errorf("expected completed=0, got %d", completed)
-	}
-	if timedOut != 1 {
-		t.Errorf("expected timedOut=1, got %d", timedOut)
-	}
-	if evicted != 1 {
-		t.Errorf("expected evicted=1, got %d", evicted)
-	}
-}
-
-// TestTimeWindow_ContainsNs verifies TimeWindow.ContainsNs boundary behavior.
-func TestTimeWindow_ContainsNs(t *testing.T) {
-	tests := []struct {
-		name   string
-		window TimeWindow
-		tsNs   uint64
-		want   bool
-	}{
-		{
-			name:   "inside closed window",
-			window: TimeWindow{StartNs: 100, EndNs: 200},
-			tsNs:   150,
-			want:   true,
-		},
-		{
-			name:   "at start boundary",
-			window: TimeWindow{StartNs: 100, EndNs: 200},
-			tsNs:   100,
-			want:   true,
-		},
-		{
-			name:   "at end boundary",
-			window: TimeWindow{StartNs: 100, EndNs: 200},
-			tsNs:   200,
-			want:   true,
-		},
-		{
-			name:   "before start",
-			window: TimeWindow{StartNs: 100, EndNs: 200},
-			tsNs:   99,
-			want:   false,
-		},
-		{
-			name:   "after end",
-			window: TimeWindow{StartNs: 100, EndNs: 200},
-			tsNs:   201,
-			want:   false,
-		},
-		{
-			name:   "open window (EndNs=0) never contains",
-			window: TimeWindow{StartNs: 100, EndNs: 0},
-			tsNs:   150,
-			want:   false,
-		},
-		{
-			name:   "zero window (both zero) never contains",
-			window: TimeWindow{StartNs: 0, EndNs: 0},
-			tsNs:   0,
-			want:   false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := tt.window.ContainsNs(tt.tsNs); got != tt.want {
-				t.Errorf("ContainsNs(%d) = %v, want %v", tt.tsNs, got, tt.want)
+	for g := 0; g < goroutines; g++ {
+		wg.Add(1)
+		go func(gid int) {
+			defer wg.Done()
+			for i := 0; i < perGoroutine; i++ {
+				k := keyCounter.Add(1)
+				// Arrive then complete on every other iteration; arrive-only on the rest.
+				c.ProcessEvent(makeEvent(EventRequestArrive, k, k, uint32(gid)))
+				if i%2 == 0 {
+					c.ProcessEvent(makeEvent(EventRequestComplete, k, k, uint32(gid)))
+				}
 			}
-		})
+		}(g)
 	}
-}
+	wg.Wait()
 
-// TestRequestState_PhaseWindows verifies that prefill and decode phase windows
-// are set correctly through the full event lifecycle.
-func TestRequestState_PhaseWindows(t *testing.T) {
-	c := NewEventCorrelator(5*time.Minute, 10000)
-	pid := uint32(1000)
-
-	// Arrive
-	c.ProcessEvent(&AIFrameworkEvent{
-		EventType:     EventRequestArrive,
-		RequestIDHigh: 1,
-		RequestIDLow:  0,
-		PID:           pid,
-		TimestampNs:   100,
-	})
-
-	// Prefill start
-	state := c.ProcessEvent(&AIFrameworkEvent{
-		EventType:     EventPrefillStart,
-		RequestIDHigh: 1,
-		RequestIDLow:  0,
-		PID:           pid,
-		TimestampNs:   200,
-	})
-	if state.PrefillWindow.StartNs != 200 {
-		t.Errorf("PrefillWindow.StartNs = %d, want 200", state.PrefillWindow.StartNs)
+	total, completed, preempted, timedOut, evicted := c.GetStatistics()
+	if total != totalArrives {
+		t.Fatalf("total=%d, want %d", total, totalArrives)
 	}
-	if state.currentPhase != "prefill" {
-		t.Errorf("currentPhase = %q, want 'prefill'", state.currentPhase)
+	if preempted != 0 || timedOut != 0 || evicted != 0 {
+		t.Fatalf("non-zero preempted/timedOut/evicted: (%d, %d, %d)", preempted, timedOut, evicted)
 	}
-
-	// Prefill end
-	state = c.ProcessEvent(&AIFrameworkEvent{
-		EventType:     EventPrefillEnd,
-		RequestIDHigh: 1,
-		RequestIDLow:  0,
-		PID:           pid,
-		TimestampNs:   500,
-	})
-	if state.PrefillWindow.EndNs != 500 {
-		t.Errorf("PrefillWindow.EndNs = %d, want 500", state.PrefillWindow.EndNs)
-	}
-	if state.currentPhase != "" {
-		t.Errorf("currentPhase = %q, want '' after prefill end", state.currentPhase)
-	}
-	if !state.PrefillWindow.ContainsNs(300) {
-		t.Error("PrefillWindow should contain timestamp 300")
-	}
-
-	// Decode iteration 1
-	state = c.ProcessEvent(&AIFrameworkEvent{
-		EventType:     EventDecodeStart,
-		RequestIDHigh: 1,
-		RequestIDLow:  0,
-		PID:           pid,
-		TimestampNs:   600,
-	})
-	if len(state.DecodeWindows) != 1 {
-		t.Fatalf("len(DecodeWindows) = %d, want 1", len(state.DecodeWindows))
-	}
-	if state.DecodeWindows[0].StartNs != 600 {
-		t.Errorf("DecodeWindows[0].StartNs = %d, want 600", state.DecodeWindows[0].StartNs)
-	}
-	if state.currentPhase != "decode" {
-		t.Errorf("currentPhase = %q, want 'decode'", state.currentPhase)
-	}
-
-	state = c.ProcessEvent(&AIFrameworkEvent{
-		EventType:     EventDecodeEnd,
-		RequestIDHigh: 1,
-		RequestIDLow:  0,
-		PID:           pid,
-		TimestampNs:   700,
-	})
-	if state.DecodeWindows[0].EndNs != 700 {
-		t.Errorf("DecodeWindows[0].EndNs = %d, want 700", state.DecodeWindows[0].EndNs)
-	}
-	if state.currentPhase != "" {
-		t.Errorf("currentPhase = %q, want '' after decode end", state.currentPhase)
-	}
-
-	// Decode iteration 2
-	c.ProcessEvent(&AIFrameworkEvent{
-		EventType:     EventDecodeStart,
-		RequestIDHigh: 1,
-		RequestIDLow:  0,
-		PID:           pid,
-		TimestampNs:   800,
-	})
-	state = c.ProcessEvent(&AIFrameworkEvent{
-		EventType:     EventDecodeEnd,
-		RequestIDHigh: 1,
-		RequestIDLow:  0,
-		PID:           pid,
-		TimestampNs:   900,
-	})
-	if len(state.DecodeWindows) != 2 {
-		t.Fatalf("len(DecodeWindows) = %d, want 2 after 2 iterations", len(state.DecodeWindows))
-	}
-	if state.DecodeWindows[1].StartNs != 800 || state.DecodeWindows[1].EndNs != 900 {
-		t.Errorf("DecodeWindows[1] = {%d, %d}, want {800, 900}",
-			state.DecodeWindows[1].StartNs, state.DecodeWindows[1].EndNs)
-	}
-}
-
-// TestLookupActiveRequestForPID_HitsCorrectWindow verifies that
-// LookupActiveRequestForPID matches on phase windows and falls back
-// to most-recently-arrived when no window matches.
-func TestLookupActiveRequestForPID_HitsCorrectWindow(t *testing.T) {
-	c := NewEventCorrelator(5*time.Minute, 10000)
-	pid := uint32(2000)
-
-	// Request A: prefill at [100, 200]
-	c.ProcessEvent(&AIFrameworkEvent{
-		EventType:     EventRequestArrive,
-		RequestIDHigh: 10,
-		RequestIDLow:  0,
-		PID:           pid,
-		TimestampNs:   50,
-	})
-	c.ProcessEvent(&AIFrameworkEvent{
-		EventType:     EventPrefillStart,
-		RequestIDHigh: 10,
-		RequestIDLow:  0,
-		PID:           pid,
-		TimestampNs:   100,
-	})
-	c.ProcessEvent(&AIFrameworkEvent{
-		EventType:     EventPrefillEnd,
-		RequestIDHigh: 10,
-		RequestIDLow:  0,
-		PID:           pid,
-		TimestampNs:   200,
-	})
-
-	// Request B: decode at [300, 400]
-	c.ProcessEvent(&AIFrameworkEvent{
-		EventType:     EventRequestArrive,
-		RequestIDHigh: 20,
-		RequestIDLow:  0,
-		PID:           pid,
-		TimestampNs:   250,
-	})
-	c.ProcessEvent(&AIFrameworkEvent{
-		EventType:     EventDecodeStart,
-		RequestIDHigh: 20,
-		RequestIDLow:  0,
-		PID:           pid,
-		TimestampNs:   300,
-	})
-	c.ProcessEvent(&AIFrameworkEvent{
-		EventType:     EventDecodeEnd,
-		RequestIDHigh: 20,
-		RequestIDLow:  0,
-		PID:           pid,
-		TimestampNs:   400,
-	})
-
-	// Timestamp inside A's prefill window should find A
-	result := c.LookupActiveRequestForPID(pid, 150)
-	if result == nil {
-		t.Fatal("expected to find request A for ts=150")
-	}
-	if result.RequestIDHigh != 10 {
-		t.Errorf("expected request A (high=10), got high=%d", result.RequestIDHigh)
-	}
-
-	// Timestamp inside B's decode window should find B
-	result = c.LookupActiveRequestForPID(pid, 350)
-	if result == nil {
-		t.Fatal("expected to find request B for ts=350")
-	}
-	if result.RequestIDHigh != 20 {
-		t.Errorf("expected request B (high=20), got high=%d", result.RequestIDHigh)
-	}
-
-	// Timestamp outside all windows should fallback to most-recently-arrived (B)
-	result = c.LookupActiveRequestForPID(pid, 500)
-	if result == nil {
-		t.Fatal("expected fallback to most-recently-arrived for ts=500")
-	}
-	if result.RequestIDHigh != 20 {
-		t.Errorf("expected fallback to request B (high=20), got high=%d", result.RequestIDHigh)
-	}
-
-	// Unknown PID should return nil
-	result = c.LookupActiveRequestForPID(9999, 150)
-	if result != nil {
-		t.Error("expected nil for unknown PID")
-	}
-}
-
-// TestPIDIndex_CleanedUpOnCompletion asserts that pidIndex entries are removed
-// when a request completes, and that the outer PID map is deleted when the last
-// request for that PID completes.
-func TestPIDIndex_CleanedUpOnCompletion(t *testing.T) {
-	c := NewEventCorrelator(5*time.Minute, 10000)
-	pid := uint32(3000)
-
-	// Insert two requests for the same PID
-	c.ProcessEvent(&AIFrameworkEvent{
-		EventType:     EventRequestArrive,
-		RequestIDHigh: 1,
-		RequestIDLow:  0,
-		PID:           pid,
-	})
-	c.ProcessEvent(&AIFrameworkEvent{
-		EventType:     EventRequestArrive,
-		RequestIDHigh: 2,
-		RequestIDLow:  0,
-		PID:           pid,
-	})
-
-	// Verify pidIndex has 2 entries for this PID
-	c.mu.RLock()
-	if len(c.pidIndex[pid]) != 2 {
-		t.Errorf("expected pidIndex[%d] to have 2 entries, got %d", pid, len(c.pidIndex[pid]))
-	}
-	c.mu.RUnlock()
-
-	// Complete request 1
-	c.ProcessEvent(&AIFrameworkEvent{
-		EventType:     EventRequestComplete,
-		RequestIDHigh: 1,
-		RequestIDLow:  0,
-		PID:           pid,
-	})
-
-	// pidIndex should still have the PID with 1 entry
-	c.mu.RLock()
-	if len(c.pidIndex[pid]) != 1 {
-		t.Errorf("after completing req 1, expected pidIndex[%d] to have 1 entry, got %d",
-			pid, len(c.pidIndex[pid]))
-	}
-	c.mu.RUnlock()
-
-	// Complete request 2
-	c.ProcessEvent(&AIFrameworkEvent{
-		EventType:     EventRequestComplete,
-		RequestIDHigh: 2,
-		RequestIDLow:  0,
-		PID:           pid,
-	})
-
-	// pidIndex should no longer have this PID at all
-	c.mu.RLock()
-	_, exists := c.pidIndex[pid]
-	c.mu.RUnlock()
-	if exists {
-		t.Errorf("expected pidIndex[%d] to be deleted after all requests complete", pid)
-	}
-
-	// LookupActiveRequestForPID should return nil
-	if c.LookupActiveRequestForPID(pid, 0) != nil {
-		t.Error("expected nil from LookupActiveRequestForPID after all requests complete")
-	}
-}
-
-// TestPIDIndex_CleanedUpByCleanupStale asserts that pidIndex entries are
-// removed when CleanupStale removes stale requests.
-func TestPIDIndex_CleanedUpByCleanupStale(t *testing.T) {
-	c := NewEventCorrelator(5*time.Minute, 10000)
-	pid := uint32(4000)
-
-	c.ProcessEvent(&AIFrameworkEvent{
-		EventType:     EventRequestArrive,
-		RequestIDHigh: 1,
-		RequestIDLow:  0,
-		PID:           pid,
-	})
-
-	// Backdate the request
-	c.mu.Lock()
-	for _, state := range c.requests {
-		state.ArriveTime = time.Now().Add(-10 * time.Minute)
-	}
-	c.mu.Unlock()
-
-	removed := c.CleanupStale()
-	if removed != 1 {
-		t.Errorf("expected 1 removed, got %d", removed)
-	}
-
-	// pidIndex should be cleaned up
-	c.mu.RLock()
-	_, exists := c.pidIndex[pid]
-	c.mu.RUnlock()
-	if exists {
-		t.Error("expected pidIndex to be cleaned up after CleanupStale")
-	}
-}
-
-// BenchmarkEvictOldest benchmarks FIFO eviction with 10,000 active requests.
-func BenchmarkEvictOldest(b *testing.B) {
-	const numRequests = 10000
-	c := NewEventCorrelator(5*time.Minute, numRequests+b.N)
-
-	// Pre-populate with 10,000 requests
-	for i := uint64(0); i < numRequests; i++ {
-		c.ProcessEvent(&AIFrameworkEvent{
-			EventType:     EventRequestArrive,
-			RequestIDHigh: i,
-			RequestIDLow:  0,
-			PID:           1000,
-		})
-	}
-
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		c.mu.Lock()
-		c.evictOldest()
-		c.mu.Unlock()
+	// completed + active = total
+	active := uint64(c.GetActiveRequests())
+	if completed+active != total {
+		t.Fatalf("invariant violated: completed(%d) + active(%d) != total(%d)", completed, active, total)
 	}
 }

@@ -149,7 +149,7 @@
 
 - [ ] **CICD-01**: `make test` runs full unit test suite with race detector
 - [ ] **CICD-02**: `make lint` runs golangci-lint with project-specific configuration
-- [ ] **CICD-03**: `make test-coverage` reports coverage and enforces ≥60% minimum on core packages (correlator, collector, export, plugin) — matches ROADMAP Phase 9 success criterion
+- [ ] **CICD-03**: `make test-coverage` reports coverage and enforces ≥60% minimum on core packages (vllm lifecycle, collector, export, plugin) — matches ROADMAP Phase 9 success criterion
 - [ ] **CICD-04**: `make test-integration` runs integration tests (gRPC contract, plugin lifecycle)
 - [ ] **CICD-05**: `make ci` orchestrates full pipeline: lint -> build -> test -> test-integration -> coverage report
 - [ ] **CICD-06**: Security scanning target -- `make security` runs govulncheck for known vulnerability detection
@@ -161,7 +161,7 @@
 
 - **HW-01**: NPU driver plugin (Intel/AMD NPU monitoring via plugin interface)
 - **HW-02**: IPU driver plugin (infrastructure processing unit monitoring)
-- **HW-03**: Multi-device correlation (cross-hardware event attribution)
+- **HW-03**: Multi-device correlation (cross-hardware event attribution). v2 starts fresh; v1.0 cross-layer engine deletion is intentional, not a regression. See Phase 8.5 retraction.
 
 ### Advanced Monitoring
 

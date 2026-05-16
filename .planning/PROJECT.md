@@ -18,7 +18,7 @@ The agent must reliably collect GPU metrics (via eBPF + NVML), correlate them wi
 - Prometheus metrics export on :9090/metrics — existing
 - gRPC API for loxilb health/capacity queries on :50051 — existing
 - MCP server for Claude AI integration on :8888 — existing
-- Cross-layer correlation engine (EventCorrelator, CrossLayerCorrelator) — existing
+- vLLM request lifecycle tracking (active request count, statistics) — existing
 - REST API endpoints for debugging and management — existing
 - Common probe network monitoring — existing
 - Kubernetes pod-to-GPU mapping — existing
@@ -31,7 +31,7 @@ The agent must reliably collect GPU metrics (via eBPF + NVML), correlate them wi
 - [ ] Simplified deployment for both Kubernetes DaemonSet and standalone binary
 - [x] Clean CUDA/NVML integration — rationalize stub pattern and CGO bridge layer
 - [ ] Clean vLLM integration — simplify monitor code while keeping uprobe approach
-- [ ] Simplified cross-layer correlation — reduce abstraction layers while keeping functionality
+- [x] Simplified cross-layer correlation — reduce abstraction layers while keeping functionality (Phase 8.5)
 - [ ] Fresh test suite aligned with cleaned architecture
 - [ ] Fix hardcoded values (CPU count, network detection, K8s endpoints)
 - [x] Proper error handling (silent JSON decode failures, config validation)
@@ -101,7 +101,20 @@ Single-line digests; full text in `.planning/phases/07-plugin-architecture/07-CO
 | Phase 7 | D-13 | pkg/gpumon stays as orchestrator+exporter+gRPC; EBPFMonitor + NVMLMonitor interfaces DELETED |
 | Phase 7 | D-15 | health_score weights stay 25/30/20/15/10; deterministic renormalization W'[t]=W[t]/Σ_active |
 
+### Phase 8.5 Decisions (Cross-Layer Correlation Simplification — 2026-05-16)
+
+Single-line digests; full text in `.planning/phases/08.5-cross-layer-correlation-simplification/08.5-CONTEXT.md`.
+
+| Phase | ID | Decision |
+|-------|------|----------|
+| Phase 8.5 | D-01 | Single atomic plan + single atomic commit; all code + test + doc changes land together (rollback granularity = whole phase) |
+| Phase 8.5 | D-02 | Net delete ≥400 LOC in EventCorrelator; slim path keeps only sync.Map[requestKey]time.Time + atomic counters + 5 public methods VLLMMarkerMonitor reads |
+| Phase 8.5 | D-04 | Retract PROJECT.md §Validated L21 cross-layer-engine "existing" claim; 269-LOC CrossLayerCorrelator was never wired (zero production instantiators); 466-LOC EventCorrelator had one caller (VLLMMarkerMonitor) that discarded the return value |
+| Phase 8.5 | D-07 | Amendment, not retraction, of Phase 02.0.5 D-02 — pkg/commonmon stays untouched conclusion preserved; only evidence chain item 2 (cross_layer_correlator.go consumption) is superseded |
+| Phase 8.5 | D-08 | AWS testbed harness must pass 18/18 unchanged; vllm_active_requests gauge value on synthetic-driver L4 run matches pre-deletion baseline (zero behavioral change to anything loxilb consumes) |
+
 ---
-*Last updated: 2026-05-15 — Phase 7 (Plugin Architecture) closed: DeviceDriver + ProbeProvider interfaces + sibling registries shipped; NVIDIA refactored into pkg/drivers/nvidia/; scheduler/memory/thermal reference probes landed in pkg/probes/; Phase 6 D-11 component allow-list amended (9th value `plugin`). Phase 7 Key Decisions table added.*
+*Last updated: 2026-05-16 — Phase 8.5 (Cross-Layer Correlation Simplification) closed: 269-LOC dead CrossLayerCorrelator deleted; EventCorrelator slimmed 466→~40 LOC (sync.Map + atomic counters); outEventCh / EventCh() surface removed from VLLMMarkerMonitor; CrossLayerMetrics + VLLMMetrics.CrossLayer field removed; doc retractions to PROJECT.md / REQUIREMENTS.md / ROADMAP.md; Phase 02.0.5 D-02 evidence chain amended (conclusion preserved). Net delete ~700 LOC, ~40 LOC kept (17:1 ratio). Zero customer-visible change.*
+*Previous: 2026-05-15 — Phase 7 (Plugin Architecture) closed: DeviceDriver + ProbeProvider interfaces + sibling registries shipped; NVIDIA refactored into pkg/drivers/nvidia/; scheduler/memory/thermal reference probes landed in pkg/probes/; Phase 6 D-11 component allow-list amended (9th value `plugin`). Phase 7 Key Decisions table added.*
 *Previous: 2026-04-20 — Step 0 review: CGO-NVML wording fixed; scheduler/memory/thermal probes moved from out-of-scope to in-scope (MON-01/02/03); workload auto-discovery added (K8S-08); SEC-01 gRPC TLS, CONF-06 SIGHUP, K8S-07 CAP_BPF, PKG-08 release hosting, SUPPORT-01 platform matrix added to Active list; OpenTelemetry and Mutating Webhook explicitly listed in Out of Scope. 2026-04-25 — Phase 02.0.5 D-07 build-discipline gate added under §Constraints.*
 *Earlier: 2026-03-29 after initialization*

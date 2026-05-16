@@ -267,7 +267,7 @@ Plans:
   1. `go test -race ./...` passes with zero data races detected across all packages
   2. Unit tests cover per-CPU aggregation, connection tracking, event parsing (with fuzz), and config validation
   3. Integration tests verify the gRPC API contract matches golden fixtures captured from the pre-cleanup agent (TEST-00 already captured at Phase 1 close)
-  4. Test coverage exceeds 60% on core packages (correlator, collector, export, plugin)
+  4. Test coverage exceeds 60% on core packages (vllm lifecycle, collector, export, plugin)
 **Plans**: TBD
 
 ### Phase 10: K8s + Packaging (narrowed)

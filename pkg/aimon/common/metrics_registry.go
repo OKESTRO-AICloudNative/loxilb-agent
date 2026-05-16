@@ -196,133 +196,9 @@ func (m *CommonMetrics) MustRegister() {
 	}
 }
 
-// CrossLayerMetrics exposes per-request CUDA and network statistics
-// as Prometheus histograms for cross-layer correlation dashboards.
-type CrossLayerMetrics struct {
-	// Per-phase CUDA memory allocation histograms
-	PrefillCUDAAllocBytes *prometheus.HistogramVec
-	DecodeCUDAAllocBytes  *prometheus.HistogramVec
-
-	// Per-phase CUDA kernel launch count histogram
-	PrefillCUDAKernels *prometheus.HistogramVec
-
-	// Per-request network I/O histograms
-	RequestNetBytesReceived *prometheus.HistogramVec
-	RequestNetBytesSent     *prometheus.HistogramVec
-
-	// CUDA attribution tracking counters
-	CUDAAttributionHits   *prometheus.CounterVec
-	CUDAAttributionMisses *prometheus.CounterVec
-}
-
-// NewCrossLayerMetrics creates cross-layer correlation metrics with
-// namespace loxilb_vllm. Memory buckets are powers of 2 from 1MB to 64GB;
-// kernel count buckets are 1..1024 logarithmic (base 2).
-func NewCrossLayerMetrics() *CrossLayerMetrics {
-	const namespace = "loxilb_vllm"
-
-	histLabels := []string{"instance", "device_id"}
-	counterLabels := []string{"instance"}
-
-	// Powers of 2 from 1MB (2^20) to 64GB (2^36): 17 buckets
-	memoryBuckets := prometheus.ExponentialBuckets(1<<20, 2, 17)
-
-	// Logarithmic buckets from 1 to 1024 (base 2, 11 buckets)
-	kernelCountBuckets := prometheus.ExponentialBuckets(1, 2, 11)
-
-	// Network I/O buckets: powers of 2 from 1KB to 1GB (21 buckets)
-	netBuckets := prometheus.ExponentialBuckets(1<<10, 2, 21)
-
-	return &CrossLayerMetrics{
-		PrefillCUDAAllocBytes: prometheus.NewHistogramVec(
-			prometheus.HistogramOpts{
-				Namespace: namespace,
-				Name:      "prefill_cuda_alloc_bytes",
-				Help:      "CUDA memory allocated during prefill phase per request",
-				Buckets:   memoryBuckets,
-			},
-			histLabels,
-		),
-
-		DecodeCUDAAllocBytes: prometheus.NewHistogramVec(
-			prometheus.HistogramOpts{
-				Namespace: namespace,
-				Name:      "decode_cuda_alloc_bytes",
-				Help:      "CUDA memory allocated during decode phase per request",
-				Buckets:   memoryBuckets,
-			},
-			histLabels,
-		),
-
-		PrefillCUDAKernels: prometheus.NewHistogramVec(
-			prometheus.HistogramOpts{
-				Namespace: namespace,
-				Name:      "prefill_cuda_kernels",
-				Help:      "Number of CUDA kernel launches during prefill phase per request",
-				Buckets:   kernelCountBuckets,
-			},
-			histLabels,
-		),
-
-		RequestNetBytesReceived: prometheus.NewHistogramVec(
-			prometheus.HistogramOpts{
-				Namespace: namespace,
-				Name:      "request_net_bytes_received",
-				Help:      "Network bytes received per inference request",
-				Buckets:   netBuckets,
-			},
-			histLabels,
-		),
-
-		RequestNetBytesSent: prometheus.NewHistogramVec(
-			prometheus.HistogramOpts{
-				Namespace: namespace,
-				Name:      "request_net_bytes_sent",
-				Help:      "Network bytes sent per inference request",
-				Buckets:   netBuckets,
-			},
-			histLabels,
-		),
-
-		CUDAAttributionHits: prometheus.NewCounterVec(
-			prometheus.CounterOpts{
-				Namespace: namespace,
-				Name:      "cuda_attribution_hits_total",
-				Help:      "Successful CUDA-to-request attributions",
-			},
-			counterLabels,
-		),
-
-		CUDAAttributionMisses: prometheus.NewCounterVec(
-			prometheus.CounterOpts{
-				Namespace: namespace,
-				Name:      "cuda_attribution_misses_total",
-				Help:      "Failed CUDA-to-request attributions (no matching request found)",
-			},
-			counterLabels,
-		),
-	}
-}
-
-// Collectors returns all cross-layer metrics as Prometheus collectors.
-func (m *CrossLayerMetrics) Collectors() []prometheus.Collector {
-	return []prometheus.Collector{
-		m.PrefillCUDAAllocBytes,
-		m.DecodeCUDAAllocBytes,
-		m.PrefillCUDAKernels,
-		m.RequestNetBytesReceived,
-		m.RequestNetBytesSent,
-		m.CUDAAttributionHits,
-		m.CUDAAttributionMisses,
-	}
-}
-
 // VLLMMetrics extends CommonMetrics with vLLM-specific metrics
 type VLLMMetrics struct {
 	*CommonMetrics
-
-	// Cross-layer correlation metrics (CUDA + network per request)
-	CrossLayer *CrossLayerMetrics
 
 	// Schedule metrics
 	ScheduleDuration    *prometheus.HistogramVec
@@ -362,7 +238,6 @@ func NewVLLMMetrics() *VLLMMetrics {
 
 	return &VLLMMetrics{
 		CommonMetrics: NewCommonMetrics("loxilb_agent"),
-		CrossLayer:    NewCrossLayerMetrics(),
 
 		ScheduleDuration: prometheus.NewHistogramVec(
 			prometheus.HistogramOpts{
@@ -570,13 +445,10 @@ func (m *VLLMMetrics) VLLMCollectors() []prometheus.Collector {
 	}
 }
 
-// AllCollectors returns all collectors (common + vLLM-specific + cross-layer)
+// AllCollectors returns all collectors (common + vLLM-specific).
 func (m *VLLMMetrics) AllCollectors() []prometheus.Collector {
 	all := m.CommonMetrics.Collectors()
 	all = append(all, m.VLLMCollectors()...)
-	if m.CrossLayer != nil {
-		all = append(all, m.CrossLayer.Collectors()...)
-	}
 	return all
 }
 

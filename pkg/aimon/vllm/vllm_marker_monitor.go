@@ -88,10 +88,6 @@ const AIFrameworkVLLM = 1
 // Cross-check with C: make check-sizes confirms sizeof(struct ai_event_header).
 const aiEventHeaderSize = int(unsafe.Sizeof(EventHeader{}))
 
-// outEventChSize is the buffer size for the cross-layer event publication channel.
-// Large enough to absorb bursts without blocking processEvents.
-const outEventChSize = 1000
-
 // EventHeader matches struct ai_event_header from BPF
 type EventHeader struct {
 	TimestampNs   uint64
@@ -133,12 +129,6 @@ type VLLMMarkerMonitor struct {
 	eventCh         chan *common.AIFrameworkEvent
 	correlator      *common.EventCorrelator
 	cleanupInterval time.Duration
-
-	// Cross-layer event publication channel.
-	// Populated in ProcessEvent for every processed event.
-	// Subscribers (CrossLayerCorrelator) receive via EventCh().
-	outEventCh       chan common.AIFrameworkEvent
-	outEventsDropped uint64
 
 	// Error recovery
 	maxReconnectAttempts int
@@ -218,7 +208,6 @@ func NewVLLMMarkerMonitor(cfg *VLLMMarkerMonitorConfig) *VLLMMarkerMonitor {
 			return ringbuf.NewReader(m)
 		},
 		readBackoffs: []time.Duration{50 * time.Millisecond, 500 * time.Millisecond, 5 * time.Second},
-		outEventCh:   make(chan common.AIFrameworkEvent, outEventChSize),
 		links:        make(map[int][]link.Link),
 		attachedPIDs: make(map[int]struct{}),
 		instance:     "localhost",
@@ -229,12 +218,6 @@ func NewVLLMMarkerMonitor(cfg *VLLMMarkerMonitorConfig) *VLLMMarkerMonitor {
 // GetFrameworkName returns the framework name
 func (m *VLLMMarkerMonitor) GetFrameworkName() string {
 	return "vllm"
-}
-
-// EventCh returns a read-only channel of framework events for cross-layer
-// correlation. The wiring code passes this to crossCorrelator.SetVLLMEventChannel().
-func (m *VLLMMarkerMonitor) EventCh() <-chan common.AIFrameworkEvent {
-	return m.outEventCh
 }
 
 // SetInstanceID sets the instance identifier for this monitor
@@ -1181,14 +1164,6 @@ func (m *VLLMMarkerMonitor) ProcessEvent(ctx context.Context, event *common.AIFr
 		m.correlator.ProcessEvent(event)
 	}
 
-	// Non-blocking emit to outEventCh for cross-layer correlation.
-	// Safe: processEvents exits (wg.Wait) before Stop() closes outEventCh.
-	select {
-	case m.outEventCh <- *event:
-	default:
-		atomic.AddUint64(&m.outEventsDropped, 1)
-	}
-
 	return nil
 }
 
@@ -1304,19 +1279,6 @@ func (m *VLLMMarkerMonitor) Stop(ctx context.Context) error {
 			"wg_bound_ms", 2000)
 	}
 
-	// Drain and close outEventCh so the orchestrator's channel range loop
-	// terminates cleanly. Safe because all goroutines that write to
-	// outEventCh (via ProcessEvent) have exited after wg.Wait().
-drainOutCh:
-	for {
-		select {
-		case <-m.outEventCh:
-		default:
-			break drainOutCh
-		}
-	}
-	close(m.outEventCh)
-
 	// eBPF link detach: parallel fan-out with 1s outer deadline (F-01 part 2).
 	// link.Close is goroutine-safe in cilium/ebpf. Bounded concurrency caps fd
 	// pressure during shutdown; outer deadline preserves best-effort cleanup
@@ -1337,15 +1299,13 @@ drainOutCh:
 	}
 
 	// Reset state so a subsequent Start() can reinitialize cleanly.
-	// stopCh recreation belongs in Start(); outEventCh is recreated here
-	// because Stop() closed it (subscribers need the close signal).
+	// stopCh recreation belongs in Start().
 	m.mu.Lock()
 	m.stopCh = nil
 	m.ringBuf = nil
 	m.collection = nil
 	m.links = make(map[int][]link.Link)
 	m.attachedPIDs = make(map[int]struct{})
-	m.outEventCh = make(chan common.AIFrameworkEvent, outEventChSize)
 	m.initialized = false
 	m.mu.Unlock()
 
