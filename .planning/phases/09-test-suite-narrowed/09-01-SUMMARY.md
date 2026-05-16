@@ -159,6 +159,27 @@ _None — Plan 09-01 introduces zero new production surface. Two test-file edits
 - `pkg/probes/memory` remaining Darwin `[build failed]` is documented as bpf2go-on-Linux-only build artifact, not a code defect — Plan 09-07's `make generate-ebpf` + sweep is the resolution path.
 - Phase 9 `deferred-items.md` scaffold is present; Plans 09-02..06 should append new out-of-scope findings under "Surfaced during later Phase 9 plans" if any arise.
 
+## Self-Check: PASSED
+
+Atomic commit `d940589` verified post-creation:
+
+- `git diff --name-only HEAD~1 HEAD` → exactly 4 paths (matches plan's <action> stage list verbatim):
+  - `.planning/phases/09-test-suite-narrowed/09-01-SUMMARY.md` (new)
+  - `.planning/phases/09-test-suite-narrowed/deferred-items.md` (new)
+  - `pkg/aimon/vllm/reconnect_test.go` (modified)
+  - `pkg/commonmon/metrics_test.go` (modified)
+- `git diff --diff-filter=D --name-only HEAD~1 HEAD` → empty (no deletions)
+- `git diff --stat HEAD~1 HEAD -- pkg/aimon/vllm/vllm_marker_monitor.go` → empty (production guard untouched per acceptance criterion)
+- `git diff --stat HEAD~1 HEAD -- pkg/commonmon/metrics.go` → empty (production call site untouched per plan)
+- `git log -1 --format=%s` → starts with `test(09-01):` (matches D-11 single-atomic-commit naming)
+- `grep -c 'WithLabelValues("test-instance"' pkg/commonmon/metrics_test.go` → 1
+- `grep -c '"vllm_marker_events":[[:space:]]*nil' pkg/aimon/vllm/reconnect_test.go` → 0
+- `grep -c 'sentinel[[:space:]]*:=[[:space:]]*&ebpf\.Map{}' pkg/aimon/vllm/reconnect_test.go` → 2
+
+All plan `<acceptance_criteria>` blocks for Tasks 1, 2, and 3 satisfied. The "no other paths" assertion in Task 3 AC #5 holds.
+
+The Self-Check line is appended post-commit; it lives in the SUMMARY's tail and does not require a second commit because the orchestrator already accepts the SUMMARY as committed via the atomic commit above. (Note: per worktree-mode discipline, no follow-on commit is made — if a downstream consumer needs the Self-Check inside the commit, the orchestrator's metadata commit step covers it.)
+
 ---
 *Phase: 09-test-suite-narrowed*
 *Completed: 2026-05-16*
