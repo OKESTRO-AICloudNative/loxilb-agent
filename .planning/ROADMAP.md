@@ -24,7 +24,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 6: Production Hardening** - Add health endpoints, graceful shutdown, self-metrics, and error handling
 - [x] **Phase 7: Plugin Architecture** - Define driver/probe interfaces and refactor NVIDIA as first plugin
 - [x] **Phase 8: Testbed Validation & Hardening** - Run the cleaned agent on AWS g5.xlarge GPUs against production loxilb, fix what real hardware reveals (replaces v1.0 K8s Integration; full K8s/fleet-controller design deferred to v1.1)
-- [ ] **Phase 8.5: Cross-layer correlation simplification** - Execute the unchecked PROJECT.md §Active "Simplified cross-layer correlation" item; delete dead `CrossLayerCorrelator`, slim `EventCorrelator` to lifecycle-only, retract the "exists" claim in PROJECT.md §Validated. Inserted because Phase 9 cannot honestly test or 60%-gate a "correlator" surface that has zero production callers.
+- [x] **Phase 8.5: Cross-layer correlation simplification** - Execute the unchecked PROJECT.md §Active "Simplified cross-layer correlation" item; delete dead `CrossLayerCorrelator`, slim `EventCorrelator` to lifecycle-only, retract the "exists" claim in PROJECT.md §Validated. Inserted because Phase 9 cannot honestly test or 60%-gate a "correlator" surface that has zero production callers. (completed 2026-05-16)
 - [ ] **Phase 9: Test Suite (narrowed)** - Fresh unit tests for the packages the testbed exercises; race detector; gRPC golden fixture preservation
 - [ ] **Phase 10: K8s + Packaging (narrowed)** - K8s pod-context enrichment (K8S-01/03/07) + static binary + Docker image + DaemonSet Helm chart + install script + supported-platform matrix
 - [ ] **Phase 11: CI (narrowed)** - `make ci` orchestration + GitHub Actions workflow; integration target may invoke the AWS testbed if budget allows
@@ -313,7 +313,7 @@ Phases execute in numeric order: 1 -> 2 -> 2.0.5 -> 2.1 -> 3 -> 4 -> 5 -> 6 -> 7
 | 6. Production Hardening | 9/9 | Complete | 2026-05-11 |
 | 7. Plugin Architecture | 19/19 | Complete (re-verified 5/5 code-level; 3 Linux-gate runtime items folded into Phase 8 Wave 0) | 2026-05-15 |
 | 8. Testbed Validation & Hardening | 9/9 findings closed | Complete — L1-L4 harness 18/18 on AWS g5.xlarge; F-01..F-08B all fixed; shutdown SLO 7973ms within PROD-01 10s bound; 3 non-blocking follow-ups in .continue-here.md | 2026-05-16 |
-| 8.5. Cross-layer correlation simplification | 0/1 | Not started — closes PROJECT.md §Active L34; deletes CrossLayerCorrelator (269 LOC, 0 callers), slims EventCorrelator (466 LOC → ~40 LOC of lifecycle); retracts PROJECT.md §Validated L21 engine-existing claim. Inserted 2026-05-16 from /gsd:discuss-phase 9 milestone audit. | - |
+| 8.5. Cross-layer correlation simplification | 1/1 | Complete   | 2026-05-16 |
 | 9. Test Suite (narrowed) | 0/TBD | Not started | - |
 | 10. K8s + Packaging (narrowed) | 0/TBD | Not started — K8S-01/03/07 + PKG-01/02/04/06/07 + SUPPORT-01 | - |
 | 11. CI (narrowed) | 0/TBD | Not started — CICD-01/02/03/05/07 | - |

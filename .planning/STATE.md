@@ -2,15 +2,15 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: Scope-frozen v1.0 (testbed validation + narrowed test/pkg/CI)
-status: executing
-stopped_at: "Phase 8.5 planning complete — 08.5-01-PLAN.md (1242 lines, 9 tasks) passed plan-checker after revision iter 1 (2 blockers + 3 warnings → all resolved); ready for /gsd:execute-phase 8.5"
-last_updated: "2026-05-16T02:07:35.313Z"
-last_activity: 2026-05-16 -- Phase 08.5 planning complete
+status: ready_to_plan
+stopped_at: Phase 08.5 complete (1/1) — ready to discuss Phase 9
+last_updated: 2026-05-16T06:29:37.303Z
+last_activity: 2026-05-16 -- Phase 08.5 execution started
 progress:
   total_phases: 14
   completed_phases: 7
   total_plans: 73
-  completed_plans: 58
+  completed_plans: 59
   percent: 50
 ---
 
@@ -21,14 +21,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-29)
 
 **Core value:** Reliably collect GPU metrics, correlate with inference stages, and expose actionable health data to loxilb -- with clean architecture extensible to NPU/IPU hardware.
-**Current focus:** Phase 8.5 (Cross-layer correlation simplification) — READY TO PLAN. Phase 9 (Test Suite — narrowed) DEFERRED until 8.5 ships.
+**Current focus:** Phase 9 — test suite (narrowed)
 
 ## Current Position
 
-Phase: 08 (testbed-validation) — COMPLETE
-Plan: n/a (Phase 8 ran as findings-driven, not plan-numbered)
-Status: Ready to execute
-Last activity: 2026-05-16 -- Phase 08.5 planning complete
+Phase: 9
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-05-16
 
 ### Phase 8 close notes
 
@@ -62,7 +62,7 @@ Progress: [████████░░] 78%
 
 **Velocity:**
 
-- Total plans completed: 17
+- Total plans completed: 18
 - Average duration: -
 - Total execution time: 0 hours
 
@@ -74,6 +74,7 @@ Progress: [████████░░] 78%
 | 02 | 7 | - | - |
 | 02.0.5 | 2 | - | - |
 | 5 | 7 | - | - |
+| 08.5 | 1 | - | - |
 
 **Recent Trend:**
 
@@ -216,9 +217,9 @@ Recent decisions affecting current work:
 
 ## Session Continuity
 
-Last session: 2026-05-16T10:30:00.000Z
-Stopped at: Phase 8.5 inserted (cross-layer correlation simplification); ROADMAP/STATE updated; 08.5-CONTEXT.md pre-populated; ready for /gsd:plan-phase 8.5
-Resume file: .planning/phases/08.5-cross-layer-correlation-simplification/08.5-CONTEXT.md
+Last session: 2026-05-16T11:11:00.000Z
+Stopped at: Resumed via /gsd-resume-work; cleared stale .planning/HANDOFF.json (was 00:45Z, pre-dated Phase 8.5 insertion and routed to Phase 9 — STATE.md is canonical). Phase 8.5 still ready to execute. No code changes this session.
+Resume file: .planning/phases/08.5-cross-layer-correlation-simplification/08.5-01-PLAN.md (1242 lines, 9 tasks, passed plan-checker iter 1; awaiting /gsd:execute-phase 8.5)
 
 **Active work:** Phase 8.5 (Cross-layer correlation simplification) — INSERTED 2026-05-16 from /gsd:discuss-phase 9 milestone audit. Audit found `CrossLayerCorrelator` (269 LOC, //go:build linux) has 0 production callers; `EventCorrelator` (466 LOC) has 1 caller (`VLLMMarkerMonitor.ProcessEvent` discards return value, uses only `GetActiveRequests`/`GetStatistics`/`CleanupStale` for self-metrics); `EventCh()` has 0 production subscribers (only `eventch_test.go`). PROJECT.md §Validated L21 claims a "cross-layer correlation engine — existing" that was never wired; PROJECT.md §Active L34 has an unchecked "Simplified cross-layer correlation" item with no phase home. Phase 8.5 executes both: deletes dead code, slims EventCorrelator to ~40 LOC of lifecycle tracking, retracts §Validated claim, flips §Active checkbox, updates REQUIREMENTS.md CICD-03 + ROADMAP §Phase 9 SC4 wording to drop the phantom "correlator", amends Phase 02.0.5 D-02 evidence chain. Single atomic plan. Zero behavioral change to loxilb-visible surfaces (Phase 8 D-12 gRPC invariant preserved; `vllm_active_requests` gauge value unchanged).
 
