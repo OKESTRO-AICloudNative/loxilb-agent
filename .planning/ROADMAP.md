@@ -268,8 +268,8 @@ Plans:
   2. Unit tests cover per-CPU aggregation, connection tracking, event parsing (with fuzz), and config validation
   3. Integration tests verify the gRPC API contract matches golden fixtures captured from the pre-cleanup agent (TEST-00 already captured at Phase 1 close)
   4. Test coverage exceeds 60% on core packages (vllm lifecycle, collector, export, plugin)
-**Plans:** 7 plans
-- [ ] 09-01-PLAN.md — Fix three pre-existing test failures (TestMetricsLabels, pkg/probes/memory uint16 audit, TestReadEvents_Reconnects); single atomic commit baseline
+**Plans:** 1/7 plans executed
+- [x] 09-01-PLAN.md — Fix three pre-existing test failures (TestMetricsLabels, pkg/probes/memory uint16 audit, TestReadEvents_Reconnects); single atomic commit baseline
 - [ ] 09-02-PLAN.md — TEST-01: per-CPU bpf_reader aggregation tests (pkg/commonmon/bpf_reader_test.go)
 - [ ] 09-03-PLAN.md — TEST-02: connection_tracker FIFO + EMA + cleanup + concurrency tests (pkg/commonmon/connection_tracker_test.go)
 - [ ] 09-04-PLAN.md — TEST-03: vLLM parseEvent edge-case tests + native Go FuzzParseEvent (pkg/aimon/vllm/events_test.go + fuzz_parse_test.go)
@@ -321,7 +321,7 @@ Phases execute in numeric order: 1 -> 2 -> 2.0.5 -> 2.1 -> 3 -> 4 -> 5 -> 6 -> 7
 | 7. Plugin Architecture | 19/19 | Complete (re-verified 5/5 code-level; 3 Linux-gate runtime items folded into Phase 8 Wave 0) | 2026-05-15 |
 | 8. Testbed Validation & Hardening | 9/9 findings closed | Complete — L1-L4 harness 18/18 on AWS g5.xlarge; F-01..F-08B all fixed; shutdown SLO 7973ms within PROD-01 10s bound; 3 non-blocking follow-ups in .continue-here.md | 2026-05-16 |
 | 8.5. Cross-layer correlation simplification | 1/1 | Complete   | 2026-05-16 |
-| 9. Test Suite (narrowed) | 0/TBD | Not started | - |
+| 9. Test Suite (narrowed) | 1/7 | In Progress|  |
 | 10. K8s + Packaging (narrowed) | 0/TBD | Not started — K8S-01/03/07 + PKG-01/02/04/06/07 + SUPPORT-01 | - |
 | 11. CI (narrowed) | 0/TBD | Not started — CICD-01/02/03/05/07 | - |
 
