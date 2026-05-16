@@ -268,7 +268,14 @@ Plans:
   2. Unit tests cover per-CPU aggregation, connection tracking, event parsing (with fuzz), and config validation
   3. Integration tests verify the gRPC API contract matches golden fixtures captured from the pre-cleanup agent (TEST-00 already captured at Phase 1 close)
   4. Test coverage exceeds 60% on core packages (vllm lifecycle, collector, export, plugin)
-**Plans**: TBD
+**Plans:** 7 plans
+- [ ] 09-01-PLAN.md — Fix three pre-existing test failures (TestMetricsLabels, pkg/probes/memory uint16 audit, TestReadEvents_Reconnects); single atomic commit baseline
+- [ ] 09-02-PLAN.md — TEST-01: per-CPU bpf_reader aggregation tests (pkg/commonmon/bpf_reader_test.go)
+- [ ] 09-03-PLAN.md — TEST-02: connection_tracker FIFO + EMA + cleanup + concurrency tests (pkg/commonmon/connection_tracker_test.go)
+- [ ] 09-04-PLAN.md — TEST-03: vLLM parseEvent edge-case tests + native Go FuzzParseEvent (pkg/aimon/vllm/events_test.go + fuzz_parse_test.go)
+- [ ] 09-05-PLAN.md — TEST-04: collector + driver + probe coverage extensions across pkg/commonmon, pkg/drivers/nvidia, pkg/probes/{scheduler,memory,thermal}
+- [ ] 09-06-PLAN.md — TEST-05: gRPC golden-fixture schema-only replay (pkg/gpumon/golden_replay_test.go)
+- [ ] 09-07-PLAN.md — TEST-07: repo-wide race-detector audit + make test-coverage 60% gate + AWS sweep + phase close (single atomic commit per D-12)
 
 ### Phase 10: K8s + Packaging (narrowed)
 **Goal**: The agent is distributable as a static binary, Docker image, and Helm-chart DaemonSet — with v1 K8s pod-context enrichment (cgroup parser + informer) and CAP_BPF least-privilege deployment
