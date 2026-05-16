@@ -24,6 +24,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 6: Production Hardening** - Add health endpoints, graceful shutdown, self-metrics, and error handling
 - [x] **Phase 7: Plugin Architecture** - Define driver/probe interfaces and refactor NVIDIA as first plugin
 - [x] **Phase 8: Testbed Validation & Hardening** - Run the cleaned agent on AWS g5.xlarge GPUs against production loxilb, fix what real hardware reveals (replaces v1.0 K8s Integration; full K8s/fleet-controller design deferred to v1.1)
+- [ ] **Phase 8.5: Cross-layer correlation simplification** - Execute the unchecked PROJECT.md §Active "Simplified cross-layer correlation" item; delete dead `CrossLayerCorrelator`, slim `EventCorrelator` to lifecycle-only, retract the "exists" claim in PROJECT.md §Validated. Inserted because Phase 9 cannot honestly test or 60%-gate a "correlator" surface that has zero production callers.
 - [ ] **Phase 9: Test Suite (narrowed)** - Fresh unit tests for the packages the testbed exercises; race detector; gRPC golden fixture preservation
 - [ ] **Phase 10: K8s + Packaging (narrowed)** - K8s pod-context enrichment (K8S-01/03/07) + static binary + Docker image + DaemonSet Helm chart + install script + supported-platform matrix
 - [ ] **Phase 11: CI (narrowed)** - `make ci` orchestration + GitHub Actions workflow; integration target may invoke the AWS testbed if budget allows
@@ -242,6 +243,22 @@ Plans:
   7. **Wave 6 (CAP_BPF dry-run):** A privileged Docker run of the agent works AND a stripped run with `--cap-add BPF --cap-add PERFMON --cap-add NET_ADMIN` (no `--privileged`) also successfully loads eBPF programs on the g5.xlarge kernel (kernel 6.x). Documents the operator-visible capability set the v1.1 K8S-07 DaemonSet will inherit.
 **Plans**: TBD (target: 6–8 plans, one per wave + a phase-close docs-alignment plan)
 
+### Phase 8.5: Cross-layer correlation simplification
+**Goal**: The v1.0 agent ships with only the cross-layer correlation surface that has production callers. The dead `CrossLayerCorrelator` is removed; `EventCorrelator` is reduced to the lifecycle-tracking shape that actually feeds `vllm_active_requests`; PROJECT.md / REQUIREMENTS.md / ROADMAP.md no longer claim a cross-layer engine "exists" as v1.0 infrastructure.
+**Depends on**: Phase 8
+**Why this phase exists**: Phase 9 (Test Suite) cannot honestly enforce a "60% coverage on correlator" gate when the correlator surface is 0% wired to anything loxilb consumes. The discuss-phase 9 milestone-audit (2026-05-16) confirmed: `pkg/aimon/common/cross_layer_correlator.go` (269 LOC, `//go:build linux`) has zero production instantiators; `pkg/aimon/common/event_correlator.go` (466 LOC) has exactly one caller (`VLLMMarkerMonitor.ProcessEvent`) that discards the return value and uses only `GetActiveRequests()` / `GetStatistics()` / `CleanupStale()` for self-metrics. The `EventCh()` channel published on `VLLMMarkerMonitor` has no production subscriber (only `eventch_test.go`). This phase satisfies the unchecked PROJECT.md §Active item *"Simplified cross-layer correlation — reduce abstraction layers while keeping functionality"* before Phase 9 plans against the cleaned surface.
+**Requirements**: (none — satisfies PROJECT.md §Active L34; closes a Phase 0 STATE.md pending-todo *"Assess whether dual correlator (EventCorrelator + CrossLayerCorrelator) is necessary or can be simplified"*.)
+**Numbering rationale**: Decimal-of-decimal numbering (08.5) chosen because the cleanup MUST run BEFORE Phase 9; standard `/gsd:phase add` auto-numbers to "09" and would push the existing Phase 9 to Phase 10, inverting execution order. Same precedent as Phase 02.0.5 inserted between 02 and 02.1 on 2026-04-25.
+**Success Criteria** (what must be TRUE):
+  1. `pkg/aimon/common/cross_layer_correlator.go` deleted; `CrossLayerCorrelator` / `CUDACrossLayerEvent` / `CUDAEventType` types removed; no grep matches outside historical phase docs.
+  2. `pkg/aimon/common/event_correlator.go` reduced to lifecycle-tracking primitives (`sync.Map[requestKey]time.Time` + `atomic.Int64 activeReqs` + 5-min stale-eviction tick) — net delete ≥400 LOC; public surface keeps `GetActiveRequests()`, `GetStatistics()`, `CleanupStale()` so `VLLMMarkerMonitor` self-metrics path is unchanged.
+  3. `VLLMMarkerMonitor.EventCh()` + `outEventCh` + `outEventsDropped` counter removed; `pkg/aimon/vllm/eventch_test.go` deleted; `vllm_active_requests` gauge value unchanged on a synthetic-driver L4 run (Phase 8 harness still passes 18/18).
+  4. PROJECT.md §Validated L21 cross-layer-engine "existing" claim **retracted** with a dated Key Decisions row explaining the basis (engine was half-built research; no consumer was ever wired); PROJECT.md §Active L34 *"Simplified cross-layer correlation"* checkbox **flipped to [x]** referencing this phase.
+  5. REQUIREMENTS.md CICD-03 + ROADMAP §Phase 9 SC4 wording updated to drop the phantom "correlator" from the core-packages enumeration; REQUIREMENTS.md HW-03 (v2) annotated *"v2 starts fresh; v1.0 cross-layer engine deletion is intentional, not a regression"*.
+  6. Phase 02.0.5 CONTEXT.md D-02 amended with one-line note: *"Evidence chain item 2 (cross_layer_correlator.go consumes commonmon.NetTCPEvent) superseded by Phase 8.5 cross-layer correlation simplification 2026-05-16."* D-02's conclusion (pkg/commonmon stays untouched) is preserved — `--enable-common-probe` wiring through main.go is still the binding evidence.
+  7. PROJECT.md §Constraints D-07 binding gate: `./scripts/remote-gate.sh "make build"` AND `go test -race ./pkg/aimon/... ./pkg/gpumon/... -count=1` exit 0 on Linux testbed. Phase 8 harness `validate-l1-l4.sh --with-markers` still passes 18/18 (no behavioral regression to anything loxilb consumes).
+**Plans**: TBD (target: 1 plan — single atomic commit per Phase 02-06 D-25 per-package discipline; covers code deletion + slim-down + doc retractions + Phase 02.0.5 amendment as one indivisible change).
+
 ### Phase 9: Test Suite (narrowed)
 **Goal**: The packages the AWS testbed exercises have unit-test coverage with the race detector enabled, and the gRPC golden-fixture contract is preserved
 **Depends on**: Phase 8
@@ -282,7 +299,7 @@ Plans:
 ## Progress
 
 **Execution Order:**
-Phases execute in numeric order: 1 -> 2 -> 2.0.5 -> 2.1 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8 -> 9 -> 10 -> 11
+Phases execute in numeric order: 1 -> 2 -> 2.0.5 -> 2.1 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8 -> 8.5 -> 9 -> 10 -> 11
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
@@ -296,6 +313,7 @@ Phases execute in numeric order: 1 -> 2 -> 2.0.5 -> 2.1 -> 3 -> 4 -> 5 -> 6 -> 7
 | 6. Production Hardening | 9/9 | Complete | 2026-05-11 |
 | 7. Plugin Architecture | 19/19 | Complete (re-verified 5/5 code-level; 3 Linux-gate runtime items folded into Phase 8 Wave 0) | 2026-05-15 |
 | 8. Testbed Validation & Hardening | 9/9 findings closed | Complete — L1-L4 harness 18/18 on AWS g5.xlarge; F-01..F-08B all fixed; shutdown SLO 7973ms within PROD-01 10s bound; 3 non-blocking follow-ups in .continue-here.md | 2026-05-16 |
+| 8.5. Cross-layer correlation simplification | 0/1 | Not started — closes PROJECT.md §Active L34; deletes CrossLayerCorrelator (269 LOC, 0 callers), slims EventCorrelator (466 LOC → ~40 LOC of lifecycle); retracts PROJECT.md §Validated L21 engine-existing claim. Inserted 2026-05-16 from /gsd:discuss-phase 9 milestone audit. | - |
 | 9. Test Suite (narrowed) | 0/TBD | Not started | - |
 | 10. K8s + Packaging (narrowed) | 0/TBD | Not started — K8S-01/03/07 + PKG-01/02/04/06/07 + SUPPORT-01 | - |
 | 11. CI (narrowed) | 0/TBD | Not started — CICD-01/02/03/05/07 | - |

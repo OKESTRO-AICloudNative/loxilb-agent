@@ -3,16 +3,16 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: Scope-frozen v1.0 (testbed validation + narrowed test/pkg/CI)
 current_plan: 1
-status: phase-complete-ready-to-advance
-stopped_at: Phase 8 COMPLETE — all 9 findings (F-01..F-08B) closed; harness 18/18; shutdown SLO 7973ms under PROD-01 10s
-last_updated: "2026-05-16T00:45:00.000Z"
-last_activity: 2026-05-16 -- Phase 8 closeout: F-08B + F-01 part 2 fixes verified on AWS testbed
+status: phase-inserted-ready-to-plan
+stopped_at: Phase 8.5 inserted (cross-layer correlation simplification); /gsd:discuss-phase 9 audit surfaced PROJECT.md §Active L34 unchecked + zero-caller dead correlator code
+last_updated: "2026-05-16T10:30:00.000Z"
+last_activity: 2026-05-16 -- Phase 8.5 inserted from Phase 9 discuss-audit; CONTEXT.md pre-populated; ready for /gsd:plan-phase 8.5
 progress:
-  total_phases: 13
+  total_phases: 14
   completed_phases: 8
-  total_plans: 72
+  total_plans: 73
   completed_plans: 67
-  percent: 63
+  percent: 58
 ---
 
 # Project State
@@ -22,7 +22,7 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-29)
 
 **Core value:** Reliably collect GPU metrics, correlate with inference stages, and expose actionable health data to loxilb -- with clean architecture extensible to NPU/IPU hardware.
-**Current focus:** Phase 9 (Test Suite — narrowed) — READY TO START
+**Current focus:** Phase 8.5 (Cross-layer correlation simplification) — READY TO PLAN. Phase 9 (Test Suite — narrowed) DEFERRED until 8.5 ships.
 
 ## Current Position
 
@@ -217,9 +217,15 @@ Recent decisions affecting current work:
 
 ## Session Continuity
 
-Last session: 2026-05-16T00:45:00.000Z
-Stopped at: Phase 8 COMPLETE — F-01..F-08B all closed; ready to advance to Phase 9 (Test Suite — narrowed)
-Resume file: .planning/phases/08-testbed-validation/.continue-here.md (handoff into Phase 9 transition)
+Last session: 2026-05-16T10:30:00.000Z
+Stopped at: Phase 8.5 inserted (cross-layer correlation simplification); ROADMAP/STATE updated; 08.5-CONTEXT.md pre-populated; ready for /gsd:plan-phase 8.5
+Resume file: .planning/phases/08.5-cross-layer-correlation-simplification/08.5-CONTEXT.md
+
+**Active work:** Phase 8.5 (Cross-layer correlation simplification) — INSERTED 2026-05-16 from /gsd:discuss-phase 9 milestone audit. Audit found `CrossLayerCorrelator` (269 LOC, //go:build linux) has 0 production callers; `EventCorrelator` (466 LOC) has 1 caller (`VLLMMarkerMonitor.ProcessEvent` discards return value, uses only `GetActiveRequests`/`GetStatistics`/`CleanupStale` for self-metrics); `EventCh()` has 0 production subscribers (only `eventch_test.go`). PROJECT.md §Validated L21 claims a "cross-layer correlation engine — existing" that was never wired; PROJECT.md §Active L34 has an unchecked "Simplified cross-layer correlation" item with no phase home. Phase 8.5 executes both: deletes dead code, slims EventCorrelator to ~40 LOC of lifecycle tracking, retracts §Validated claim, flips §Active checkbox, updates REQUIREMENTS.md CICD-03 + ROADMAP §Phase 9 SC4 wording to drop the phantom "correlator", amends Phase 02.0.5 D-02 evidence chain. Single atomic plan. Zero behavioral change to loxilb-visible surfaces (Phase 8 D-12 gRPC invariant preserved; `vllm_active_requests` gauge value unchanged).
+
+**Phase numbering note:** 08.5 chosen over auto-numbered "09" to preserve execution order (Phase 9 stays as Phase 9). Same precedent as Phase 02.0.5 inserted 2026-04-25.
+
+**Planned next:** Phase 9 (Test Suite — narrowed) — DEFERRED until 8.5 ships. After 8.5 closes, "core packages" for the 60% coverage gate become pkg/gpumon, pkg/aimon/vllm (lifecycle), pkg/commonmon, pkg/drivers, pkg/probes, options, pkg/healthz. The pre-existing pkg/commonmon/TestMetricsLabels duplicate-Prometheus-registration panic stays in scope for Phase 9 (out of scope for 8.5 per D-09).
 
 **Active work:** Phase 7 (Plugin Architecture) — COMPLETE at code level. All 19 plans (12 original + 7 gap-closure 07-13..07-19) executed and merged to `refactoring`. Re-verification ran 2026-05-15: prior verdict `gaps_found` (3/5) → now **5/5 at code level**, status `human_needed`. Both prior BLOCKERs resolved (CR-01 VLLMHelloMonitor.Stop() signature parity; CR-02 probe readEvents goroutine leak via watcherDone channel). SC-3 now driver-agnostic (`collectDeviceStats`/`collectProcessMetrics` iterate `driversReg.GetAll()` with globalIdx namespacing; `TestCollectDeviceStatsMultiDriver` passes on Darwin). SC-5 probe Prometheus metrics now registered (`RegisterProbeCollectors` at prometheus.go:720, wired into `GPUMonitor.Start` monitor.go:374-378). All WR-/IN- review items verified closed. `go build ./...` + `go vet ./...` clean on Darwin. Updated 07-VERIFICATION.md.
 
