@@ -147,3 +147,56 @@ func TestPushSemantics(t *testing.T) {
 func TestLoadProbesIdempotent(t *testing.T) {
 	t.Skip("MON-01 integration test — manual-only on a Linux testbed with CAP_BPF per Phase 9 TEST-06 deferral (07-VALIDATION.md row \"eBPF probe attach on real kernel\")")
 }
+
+// TestDecodeEvent_TruncatedBuffer is the Phase 9 TEST-04 boundary-input
+// sweep across the scheduler probe's decodeEvent guard
+// (scheduler_linux.go:296-298). Existing TestDecodeEvent only spot-checks
+// raw[:16]; this table walks the full size-boundary spectrum (0, 1,
+// switchEventSize-1) so a future regression that loosens the guard
+// surfaces here instead of via a runtime panic on a malformed ringbuf
+// record. Symmetric with memory_test.go and thermal_test.go (Plan 09-05
+// Task 3).
+func TestDecodeEvent_TruncatedBuffer(t *testing.T) {
+	p := &schedulerProbe{metrics: newSchedulerMetrics()}
+
+	cases := []struct {
+		name string
+		size int
+	}{
+		{"empty", 0},
+		{"one_byte", 1},
+		{"sixteen_bytes_matches_existing_spot_check", 16},
+		{"just_under_threshold", switchEventSize - 1},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := make([]byte, tc.size)
+			evt, err := p.decodeEvent(raw)
+			if err == nil {
+				t.Fatalf("decodeEvent(size=%d) returned nil error, want error (switchEventSize=%d)", tc.size, switchEventSize)
+			}
+			if evt.ProbeName != "" {
+				t.Errorf("decodeEvent(size=%d) returned ProbeName=%q on error path, want empty", tc.size, evt.ProbeName)
+			}
+		})
+	}
+
+	// Positive control: an exactly switchEventSize-sized all-zero buffer
+	// MUST succeed. This pins the inclusive ">=" half of the guard so a
+	// future off-by-one (e.g. "> switchEventSize" instead of "<
+	// switchEventSize") trips here.
+	t.Run("exactly_switch_event_size", func(t *testing.T) {
+		raw := make([]byte, switchEventSize)
+		evt, err := p.decodeEvent(raw)
+		if err != nil {
+			t.Fatalf("decodeEvent(size=switchEventSize) returned error: %v", err)
+		}
+		if evt.ProbeName != "scheduler" {
+			t.Errorf("ProbeName = %q, want %q", evt.ProbeName, "scheduler")
+		}
+		if _, ok := evt.Data.(SwitchEvent); !ok {
+			t.Errorf("Data is %T, want SwitchEvent", evt.Data)
+		}
+	})
+}

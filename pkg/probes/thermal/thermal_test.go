@@ -157,3 +157,56 @@ func TestPushSemantics(t *testing.T) {
 func TestLoadProbesIdempotent(t *testing.T) {
 	t.Skip("MON-03 integration test — manual-only on a Linux testbed with CAP_BPF per Phase 9 TEST-06 deferral (07-VALIDATION.md row \"eBPF probe attach on real kernel\")")
 }
+
+// TestDecodeEvent_TruncatedBuffer is the Phase 9 TEST-04 boundary-input
+// sweep across the thermal probe's decodeEvent guard
+// (thermal_linux.go:299-301). Existing TestDecodeEvent only spot-checks
+// raw[:16]; this table walks the full size-boundary spectrum (0, 1,
+// zoneTripEventSize-1) so a future regression that loosens the guard
+// surfaces here instead of via a runtime panic on a malformed ringbuf
+// record. Symmetric with scheduler_test.go and memory_test.go (Plan
+// 09-05 Task 3).
+func TestDecodeEvent_TruncatedBuffer(t *testing.T) {
+	p := &thermalProbe{metrics: newThermalMetrics()}
+
+	cases := []struct {
+		name string
+		size int
+	}{
+		{"empty", 0},
+		{"one_byte", 1},
+		{"sixteen_bytes_matches_existing_spot_check", 16},
+		{"just_under_threshold", zoneTripEventSize - 1},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := make([]byte, tc.size)
+			evt, err := p.decodeEvent(raw)
+			if err == nil {
+				t.Fatalf("decodeEvent(size=%d) returned nil error, want error (zoneTripEventSize=%d)", tc.size, zoneTripEventSize)
+			}
+			if evt.ProbeName != "" {
+				t.Errorf("decodeEvent(size=%d) returned ProbeName=%q on error path, want empty", tc.size, evt.ProbeName)
+			}
+		})
+	}
+
+	// Positive control: an exactly zoneTripEventSize-sized all-zero
+	// buffer MUST succeed. This pins the inclusive ">=" half of the
+	// guard so a future off-by-one (e.g. "> zoneTripEventSize" instead
+	// of "< zoneTripEventSize") trips here.
+	t.Run("exactly_zone_trip_event_size", func(t *testing.T) {
+		raw := make([]byte, zoneTripEventSize)
+		evt, err := p.decodeEvent(raw)
+		if err != nil {
+			t.Fatalf("decodeEvent(size=zoneTripEventSize) returned error: %v", err)
+		}
+		if evt.ProbeName != "thermal" {
+			t.Errorf("ProbeName = %q, want %q", evt.ProbeName, "thermal")
+		}
+		if _, ok := evt.Data.(ThermalEvent); !ok {
+			t.Errorf("Data is %T, want ThermalEvent", evt.Data)
+		}
+	})
+}

@@ -155,3 +155,56 @@ func TestPushSemantics(t *testing.T) {
 func TestLoadProbesIdempotent(t *testing.T) {
 	t.Skip("MON-02 integration test — manual-only on a Linux testbed with CAP_BPF per Phase 9 TEST-06 deferral (07-VALIDATION.md row \"eBPF probe attach on real kernel\")")
 }
+
+// TestDecodeEvent_TruncatedBuffer is the Phase 9 TEST-04 boundary-input
+// sweep across the memory probe's decodeEvent guard
+// (memory_linux.go:301-303). Existing TestDecodeEvent only spot-checks
+// raw[:16]; this table walks the full size-boundary spectrum (0, 1,
+// oomEventSize-1) so a future regression that loosens the guard surfaces
+// here instead of via a runtime panic on a malformed ringbuf record.
+// Symmetric with scheduler_test.go and thermal_test.go (Plan 09-05
+// Task 3).
+func TestDecodeEvent_TruncatedBuffer(t *testing.T) {
+	p := &memoryProbe{metrics: newMemoryMetrics()}
+
+	cases := []struct {
+		name string
+		size int
+	}{
+		{"empty", 0},
+		{"one_byte", 1},
+		{"sixteen_bytes_matches_existing_spot_check", 16},
+		{"just_under_threshold", oomEventSize - 1},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := make([]byte, tc.size)
+			evt, err := p.decodeEvent(raw)
+			if err == nil {
+				t.Fatalf("decodeEvent(size=%d) returned nil error, want error (oomEventSize=%d)", tc.size, oomEventSize)
+			}
+			if evt.ProbeName != "" {
+				t.Errorf("decodeEvent(size=%d) returned ProbeName=%q on error path, want empty", tc.size, evt.ProbeName)
+			}
+		})
+	}
+
+	// Positive control: an exactly oomEventSize-sized all-zero buffer
+	// MUST succeed. This pins the inclusive ">=" half of the guard so a
+	// future off-by-one (e.g. "> oomEventSize" instead of "<
+	// oomEventSize") trips here.
+	t.Run("exactly_oom_event_size", func(t *testing.T) {
+		raw := make([]byte, oomEventSize)
+		evt, err := p.decodeEvent(raw)
+		if err != nil {
+			t.Fatalf("decodeEvent(size=oomEventSize) returned error: %v", err)
+		}
+		if evt.ProbeName != "memory" {
+			t.Errorf("ProbeName = %q, want %q", evt.ProbeName, "memory")
+		}
+		if _, ok := evt.Data.(OOMEvent); !ok {
+			t.Errorf("Data is %T, want OOMEvent", evt.Data)
+		}
+	})
+}
