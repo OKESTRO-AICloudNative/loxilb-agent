@@ -2,17 +2,16 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: Scope-frozen v1.0 (testbed validation + narrowed test/pkg/CI)
-current_plan: 1
-status: phase-inserted-ready-to-plan
-stopped_at: Phase 8.5 inserted (cross-layer correlation simplification); /gsd:discuss-phase 9 audit surfaced PROJECT.md §Active L34 unchecked + zero-caller dead correlator code
-last_updated: "2026-05-16T10:30:00.000Z"
-last_activity: 2026-05-16 -- Phase 8.5 inserted from Phase 9 discuss-audit; CONTEXT.md pre-populated; ready for /gsd:plan-phase 8.5
+status: executing
+stopped_at: "Phase 8.5 planning complete — 08.5-01-PLAN.md (1242 lines, 9 tasks) passed plan-checker after revision iter 1 (2 blockers + 3 warnings → all resolved); ready for /gsd:execute-phase 8.5"
+last_updated: "2026-05-16T02:07:35.313Z"
+last_activity: 2026-05-16 -- Phase 08.5 planning complete
 progress:
   total_phases: 14
-  completed_phases: 8
+  completed_phases: 7
   total_plans: 73
-  completed_plans: 67
-  percent: 58
+  completed_plans: 58
+  percent: 50
 ---
 
 # Project State
@@ -28,8 +27,8 @@ See: .planning/PROJECT.md (updated 2026-03-29)
 
 Phase: 08 (testbed-validation) — COMPLETE
 Plan: n/a (Phase 8 ran as findings-driven, not plan-numbered)
-Status: Ready to transition to Phase 9
-Last activity: 2026-05-16 -- Phase 8 closeout: F-08B + F-01 part 2 fixed and verified on AWS
+Status: Ready to execute
+Last activity: 2026-05-16 -- Phase 08.5 planning complete
 
 ### Phase 8 close notes
 
