@@ -101,6 +101,13 @@ build-markers:
 lint:
 	golangci-lint run ./...
 
+# Run the wiki convention lint (frontmatter + citations + MOCs + inbound +
+# link-integrity + 4 more). Source-of-truth: docs/wiki/CONVENTIONS.md.
+# Requires Python 3 and PyYAML (pip install pyyaml).
+.PHONY: wiki-lint
+wiki-lint:
+	@python3 scripts/wiki_lint.py docs/wiki/ --check all
+
 test:
 	go test ./...
 
@@ -198,4 +205,4 @@ test-scenarios: test-workloads
 	@echo "Running comprehensive test scenarios..."
 	cd test-workloads && ./test_scenarios.sh
 
-.PHONY: build clean test run docker subsys subsys-clean generate-ebpf test-ebpf test-nvml test-commonmon api-gen deps check-deps build-markers lint test-workloads test-basic test-scenarios test-coverage
+.PHONY: build clean test run docker subsys subsys-clean generate-ebpf test-ebpf test-nvml test-commonmon api-gen deps check-deps build-markers lint wiki-lint test-workloads test-basic test-scenarios test-coverage
