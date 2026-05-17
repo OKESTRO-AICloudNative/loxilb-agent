@@ -4,12 +4,12 @@ milestone: v1.0
 milestone_name: Scope-frozen v1.0 (testbed validation + narrowed test/pkg/CI)
 status: executing
 stopped_at: "Phase 9.1 closed verified under amended D-14 (v1.0 test-readiness gate GREEN); ready for /gsd:plan-phase 10"
-last_updated: "2026-05-17T08:08:15.223Z"
-last_activity: 2026-05-17 -- Phase 9.5 execution started
+last_updated: "2026-05-17T09:36:41.386Z"
+last_activity: 2026-05-17 -- Phase 09.5 planning complete
 progress:
   total_phases: 16
   completed_phases: 9
-  total_plans: 87
+  total_plans: 97
   completed_plans: 72
   percent: 56
 ---
@@ -27,8 +27,8 @@ See: .planning/PROJECT.md (updated 2026-03-29)
 
 Phase: 9.5 (Wiki Documentation (Phase 1-9.1 wrap-up)) — EXECUTING
 Plan: 1 of 10
-Status: Executing Phase 9.5
-Last activity: 2026-05-17 -- Phase 9.5 execution started
+Status: Ready to execute
+Last activity: 2026-05-17 -- Phase 09.5 planning complete
 
 ### Phase 9.1 close notes
 
