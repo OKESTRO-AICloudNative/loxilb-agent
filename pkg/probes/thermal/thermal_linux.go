@@ -37,6 +37,21 @@ import (
 	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/probes"
 )
 
+// ringbufReader abstracts ringbuf.Reader for testability.
+// Mirrors the seam shipped at pkg/aimon/vllm/vllm_marker_monitor.go:103-107.
+// *ringbuf.Reader (returned by ringbuf.NewReader) satisfies this interface
+// via its existing Read() (Record, error) and Close() error methods, so
+// production wiring is unchanged.
+type ringbufReader interface {
+	Read() (ringbuf.Record, error)
+	Close() error
+}
+
+// ringbufNewReader is the package-private factory indirection enabling
+// test injection. Production code uses ringbuf.NewReader; tests in
+// thermal_test.go may override this var to inject a fake reader factory.
+var ringbufNewReader = ringbuf.NewReader
+
 // kprobeTarget is the kernel function the thermal probe attaches to.
 // thermal_zone_trip runs when the thermal core processes a thermal zone
 // trip point — the same hook thermal.bpf.c uses.
@@ -84,7 +99,7 @@ type thermalProbe struct {
 	mu      sync.Mutex
 	objs    *thermalTraceObjects
 	link    link.Link
-	ringBuf *ringbuf.Reader
+	ringBuf ringbufReader
 	metrics *thermalMetrics
 
 	eventsDropped atomic.Uint64
@@ -117,7 +132,7 @@ func (p *thermalProbe) LoadProbes(ctx context.Context) error {
 		return fmt.Errorf("load thermal BPF objects: %w", err)
 	}
 
-	rb, err := ringbuf.NewReader(objs.ThermalEvents)
+	rb, err := ringbufNewReader(objs.ThermalEvents)
 	if err != nil {
 		_ = objs.Close()
 		return fmt.Errorf("open thermal ringbuf: %w", err)

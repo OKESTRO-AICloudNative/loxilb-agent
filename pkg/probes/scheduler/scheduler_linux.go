@@ -37,6 +37,21 @@ import (
 	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/probes"
 )
 
+// ringbufReader abstracts ringbuf.Reader for testability.
+// Mirrors the seam shipped at pkg/aimon/vllm/vllm_marker_monitor.go:103-107.
+// *ringbuf.Reader (returned by ringbuf.NewReader) satisfies this interface
+// via its existing Read() (Record, error) and Close() error methods, so
+// production wiring is unchanged.
+type ringbufReader interface {
+	Read() (ringbuf.Record, error)
+	Close() error
+}
+
+// ringbufNewReader is the package-private factory indirection enabling
+// test injection. Production code uses ringbuf.NewReader; tests in
+// scheduler_test.go may override this var to inject a fake reader factory.
+var ringbufNewReader = ringbuf.NewReader
+
 // kprobeTarget is the kernel function the scheduler probe attaches to.
 // finish_task_switch runs after a context switch completes, in the
 // context of the next task — the same hook scheduler.bpf.c uses.
@@ -82,7 +97,7 @@ type schedulerProbe struct {
 	mu      sync.Mutex
 	objs    *schedTraceObjects
 	link    link.Link
-	ringBuf *ringbuf.Reader
+	ringBuf ringbufReader
 	metrics *schedulerMetrics
 
 	eventsDropped atomic.Uint64
@@ -115,7 +130,7 @@ func (p *schedulerProbe) LoadProbes(ctx context.Context) error {
 		return fmt.Errorf("load scheduler BPF objects: %w", err)
 	}
 
-	rb, err := ringbuf.NewReader(objs.SchedEvents)
+	rb, err := ringbufNewReader(objs.SchedEvents)
 	if err != nil {
 		_ = objs.Close()
 		return fmt.Errorf("open scheduler ringbuf: %w", err)

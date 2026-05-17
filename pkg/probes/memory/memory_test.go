@@ -21,8 +21,15 @@ package memory
 import (
 	"context"
 	"encoding/binary"
+	"io"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/cilium/ebpf/ringbuf"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/goleak"
 
 	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/probes"
 )
@@ -211,4 +218,211 @@ func TestDecodeEvent_TruncatedBuffer(t *testing.T) {
 			t.Errorf("Data is %T, want OOMEvent", evt.Data)
 		}
 	})
+}
+
+// fakeRingbufReader is a programmable in-memory ringbuf.Reader stand-in
+// satisfying the package-private ringbufReader interface in
+// memory_linux.go. Pattern adapted from
+// pkg/aimon/vllm/reconnect_test.go:24-91 (errCountReader /
+// recordThenBlockReader). Each test owns one and assigns it directly to
+// p.ringBuf (the ringbufReader-typed field).
+//
+// Per the cross-package fake-duplication policy in 09.1-PATTERNS.md
+// (sibling-symmetry rule, S4 line 825), this fake is intentionally
+// duplicated in scheduler_test.go and thermal_test.go rather than
+// factored to a shared helpers package — clear per-package boundaries
+// outweigh ~15 LOC of duplication.
+type fakeRingbufReader struct {
+	mu        sync.Mutex
+	readFn    func() (ringbuf.Record, error)
+	closeCh   chan struct{}
+	closeOnce sync.Once
+}
+
+func (r *fakeRingbufReader) Read() (ringbuf.Record, error) {
+	r.mu.Lock()
+	fn := r.readFn
+	r.mu.Unlock()
+	return fn()
+}
+
+func (r *fakeRingbufReader) Close() error {
+	r.closeOnce.Do(func() { close(r.closeCh) })
+	return nil
+}
+
+// captureSink records every Event it receives in-memory. Used by the
+// readEvents loop tests to assert at least N events flowed through.
+// Non-blocking: Emit returns nil immediately, so it never trips the
+// probe's 50ms emit budget (D-10 non-blocking-emit contract).
+type captureSink struct {
+	mu     sync.Mutex
+	events []probes.Event
+}
+
+func (s *captureSink) Emit(_ context.Context, e probes.Event) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.events = append(s.events, e)
+	return nil
+}
+
+func (s *captureSink) len() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.events)
+}
+
+// TestMemoryProbe_ReadEvents_TransientBackoff drives the readEvents loop
+// (memory_linux.go:185-278) through the transient-error backoff branch:
+// fakeRingbufReader returns io.EOF five times (well under the >10
+// threshold at memory_linux.go:249), then yields one valid OOM record.
+// readEvents must NOT return an error within the 10-error window and
+// must deliver the valid record to the sink.
+//
+// Pitfall 3 (09.1-RESEARCH.md): t.Cleanup closes the reader FIRST
+// (unblocking the reader on the close path), then context cancel via
+// defer ensures the watcher goroutine exits before goleak runs.
+func TestMemoryProbe_ReadEvents_TransientBackoff(t *testing.T) {
+	defer goleak.VerifyNone(t)
+
+	p := &memoryProbe{metrics: newMemoryMetrics()}
+	var calls int32
+	fake := &fakeRingbufReader{
+		closeCh: make(chan struct{}),
+	}
+	fake.readFn = func() (ringbuf.Record, error) {
+		n := atomic.AddInt32(&calls, 1)
+		if n <= 5 {
+			return ringbuf.Record{}, io.EOF
+		}
+		// After the 5 transient EOFs deliver one valid record, then
+		// block on closeCh so the loop doesn't keep spinning out new
+		// records (ringbuf.ErrClosed signals a clean exit).
+		if n == 6 {
+			return ringbuf.Record{RawSample: makeOOMEvent(1234, 5678, 9999)}, nil
+		}
+		<-fake.closeCh
+		return ringbuf.Record{}, ringbuf.ErrClosed
+	}
+	p.ringBuf = fake
+
+	sink := &captureSink{}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	t.Cleanup(func() {
+		_ = fake.Close() // FIRST per Pitfall 3 (unblock the reader)
+		cancel()         // THEN cancel the context so the watcher exits
+	})
+
+	err := p.readEvents(ctx, sink)
+	require.NoError(t, err, "transient backoff must not return error within 10-err threshold")
+	require.GreaterOrEqual(t, sink.len(), 1, "at least 1 event must reach sink after backoff")
+}
+
+// TestMemoryProbe_ReadEvents_HardFailure drives readEvents past the
+// >10 consecutive-error threshold (memory_linux.go:249-251). The fake
+// returns io.EOF on every Read; the 50ms inter-error sleep
+// (memory_linux.go:252) means 11 errors fit comfortably inside a 1s
+// budget WITHOUT the 1-second backoff-reset window resetting the
+// counter (memory_linux.go:244-246). readEvents must return a wrapped
+// "memory ringbuf reader" error.
+func TestMemoryProbe_ReadEvents_HardFailure(t *testing.T) {
+	defer goleak.VerifyNone(t)
+
+	p := &memoryProbe{metrics: newMemoryMetrics()}
+	fake := &fakeRingbufReader{
+		closeCh: make(chan struct{}),
+	}
+	fake.readFn = func() (ringbuf.Record, error) {
+		return ringbuf.Record{}, io.EOF
+	}
+	p.ringBuf = fake
+
+	sink := &captureSink{}
+	// 2-second timeout is well above the worst-case 11 errors * 50ms
+	// = 550ms required to trip the threshold, but well below the 1s
+	// backoff-reset window so consecutiveErrors does NOT reset.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	t.Cleanup(func() {
+		_ = fake.Close()
+		cancel()
+	})
+
+	err := p.readEvents(ctx, sink)
+	require.Error(t, err, "hard failure (>10 errors) must return an error")
+	require.Contains(t, err.Error(), "memory ringbuf reader", "error must be wrapped with probe identity")
+}
+
+// TestMemoryProbe_ReadEvents_ContextCancel verifies the ctx-cancellation
+// path: the fake's Read blocks on closeCh; cancelling ctx triggers the
+// watcher goroutine (memory_linux.go:208-215) to close the reader,
+// which then returns ringbuf.ErrClosed and readEvents exits cleanly.
+func TestMemoryProbe_ReadEvents_ContextCancel(t *testing.T) {
+	defer goleak.VerifyNone(t)
+
+	p := &memoryProbe{metrics: newMemoryMetrics()}
+	fake := &fakeRingbufReader{
+		closeCh: make(chan struct{}),
+	}
+	fake.readFn = func() (ringbuf.Record, error) {
+		<-fake.closeCh
+		return ringbuf.Record{}, ringbuf.ErrClosed
+	}
+	p.ringBuf = fake
+
+	sink := &captureSink{}
+	ctx, cancel := context.WithCancel(context.Background())
+
+	t.Cleanup(func() {
+		_ = fake.Close()
+		cancel()
+	})
+
+	done := make(chan error, 1)
+	go func() {
+		done <- p.readEvents(ctx, sink)
+	}()
+
+	// Give readEvents time to enter the blocking Read.
+	time.Sleep(50 * time.Millisecond)
+	cancel()
+
+	select {
+	case err := <-done:
+		require.NoError(t, err, "ctx cancel must produce a clean exit (nil error)")
+	case <-time.After(2 * time.Second):
+		t.Fatal("readEvents did not return within 2s after ctx cancel")
+	}
+}
+
+// TestMemoryProbe_ReadEvents_RingbufClosed verifies the
+// ringbuf.ErrClosed exit path (memory_linux.go:233-241) when the reader
+// is closed externally (no ctx cancel). readEvents must return nil.
+func TestMemoryProbe_ReadEvents_RingbufClosed(t *testing.T) {
+	defer goleak.VerifyNone(t)
+
+	p := &memoryProbe{metrics: newMemoryMetrics()}
+	fake := &fakeRingbufReader{
+		closeCh: make(chan struct{}),
+	}
+	fake.readFn = func() (ringbuf.Record, error) {
+		return ringbuf.Record{}, ringbuf.ErrClosed
+	}
+	p.ringBuf = fake
+
+	sink := &captureSink{}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	t.Cleanup(func() {
+		_ = fake.Close()
+		cancel()
+	})
+
+	err := p.readEvents(ctx, sink)
+	require.NoError(t, err, "ringbuf.ErrClosed without ctx error must produce clean exit")
 }
