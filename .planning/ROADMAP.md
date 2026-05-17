@@ -293,9 +293,9 @@ Plans:
   7. AWS sweep is repeated until success criteria 1+2 are met simultaneously (operator budget cleared via Phase 9 sweep confirms ~$1.50/sweep on-demand)
 **Plans**: 7 plans
 Plans:
-- [ ] 09.1-01-PLAN.md — vLLM marker monitor uplift: redesign 3 skipped reconnect tests (no t.Skip, drop processEvents, t.Cleanup reader-close, explicit ringbufReconnects + factoryCalled assertions)
-- [ ] 09.1-02-PLAN.md — NVML driver coverage: introduce nvml.Interface injection on nvmlMonitorImpl + hand-rolled fake_nvml_test.go + ≥10 fake-driven lifecycle/decode tests (the load-bearing plugin-category refactor)
-- [ ] 09.1-03-PLAN.md — CUDA uprobe coverage: var-indirection seams (ebpfLoad/linkOpenExe/ringbufNewReader) + ≥9 uprobe injection + findProgramByName + decodeEvent tests
+- [x] 09.1-01-PLAN.md — vLLM marker monitor uplift: redesign 3 skipped reconnect tests (no t.Skip, drop processEvents, t.Cleanup reader-close, explicit ringbufReconnects + factoryCalled assertions)
+- [x] 09.1-02-PLAN.md — NVML driver coverage: introduce nvml.Interface injection on nvmlMonitorImpl + hand-rolled fake_nvml_test.go + ≥10 fake-driven lifecycle/decode tests (the load-bearing plugin-category refactor)
+- [x] 09.1-03-PLAN.md — CUDA uprobe coverage: var-indirection seams (ebpfLoad/linkOpenExe/ringbufNewReader) + ≥9 uprobe injection + findProgramByName + decodeEvent tests
 - [ ] 09.1-04-PLAN.md — commonmon monitor uplift: redesign 3 skipped lifecycle tests via runtime.Caller(0) repoRoot/bpfAssetPath helpers (no production diff); explicit Start/Stop/UpdatePIDFilter/EnableDisableProbeCategory assertions
 - [ ] 09.1-05-PLAN.md — gpumon export coverage: prometheus_test.go (httptest + isolated registry) + grpc_handler_test.go (InvalidArgument + MinScore) + extended health_score_renorm_test.go (≥6 algorithm cases)
 - [ ] 09.1-06-PLAN.md — probe _linux.go coverage: extract ringbufReader interface in memory/scheduler/thermal (mirror vLLM seam) + 12 sibling-symmetric readEvents tests (TransientBackoff/HardFailure/ContextCancel/RingbufClosed)
