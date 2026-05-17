@@ -136,7 +136,20 @@ metrics. Notes are grouped by cluster; within each cluster, follow the
 ### Integrations
 
 <!-- WAVE-2-INSERT cluster-6 -->
-_(empty — populated by plan 9.5-06)_
+- [[integrations/loxilb-integration]] — gRPC consumer contract (GetEndpointHealth + QueryCapacity on :50051)
+- [[integrations/vllm-integration]] — vLLM as primary AI workload, uprobe-based observation via libvllm_markers.so
+- [[integrations/vllm-marker-injection-ld-preload]] — LD_PRELOAD operator wiring (DaemonSet initContainer + hostPath + vLLM env var)
+- [[integrations/vllm-marker-library]] — the 21 C marker symbols + 3 init helpers in ai-framework-markers/vllm/
+- [[integrations/vllm-distributed-context]] — vllm_distributed_ctx_t propagation for multi-GPU/multi-node attribution
+- [[integrations/triton-integration-planned]] — placeholder note for forward-looking Triton integration (status: experimental)
+- [[integrations/cuda-runtime-integration]] — libcudart.so uprobe surface for framework-agnostic CUDA observation
+- [[integrations/kubernetes-integration]] — overview of K8s deployment surface (DaemonSet, RBAC, ConfigMap, Service)
+- [[integrations/kubernetes-daemonset]] — DaemonSet manifest deep-dive (privileges, hostPID, initContainer, capabilities, mounts)
+- [[integrations/kubernetes-rbac]] — least-privilege ServiceAccount + ClusterRole + ClusterRoleBinding
+- [[integrations/kubernetes-configmap]] — canonical agent config layout with in-cluster default kubeconfig
+- [[integrations/prometheus-scrape-integration]] — annotation-based pod discovery + Service-fronted scrape paths
+- [[integrations/grafana-dashboards]] — 10 bundled Grafana dashboards at monitoring/grafana/dashboards/
+- [[integrations/mcp-integration]] — MCP server on :8888 with 12 tools across stdio + HTTP transports
 
 ### Troubleshooting and decisions
 

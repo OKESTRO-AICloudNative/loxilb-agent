@@ -27,7 +27,20 @@ Integration internals: how the agent attaches to the integrated system, what
 data flows where, and which BPF / Go components implement the integration.
 
 <!-- WAVE-2-INSERT cluster-6 -->
-_(empty — populated by plan 9.5-06)_
+- [[integrations/loxilb-integration]] — gRPC consumer contract (GetEndpointHealth + QueryCapacity on :50051), the integration the agent exists to serve
+- [[integrations/vllm-integration]] — vLLM as primary AI workload; agent observes via uprobes on libvllm_markers.so
+- [[integrations/vllm-marker-injection-ld-preload]] — operator-side LD_PRELOAD wiring (DaemonSet initContainer + hostPath + vLLM env var)
+- [[integrations/vllm-marker-library]] — the 21 C marker symbols and 3 init helpers in ai-framework-markers/vllm/
+- [[integrations/vllm-distributed-context]] — vllm_distributed_ctx_t struct for multi-GPU/multi-node attribution
+- [[integrations/triton-integration-planned]] — placeholder note for forward-looking Triton integration (experimental)
+- [[integrations/cuda-runtime-integration]] — libcudart.so uprobe surface; the framework-agnostic CUDA observation layer
+- [[integrations/kubernetes-integration]] — overview of K8s deployment surface (DaemonSet + RBAC + ConfigMap + Service)
+- [[integrations/kubernetes-daemonset]] — DaemonSet manifest deep-dive (privileges, hostPID, initContainer, capabilities, mounts)
+- [[integrations/kubernetes-rbac]] — least-privilege ServiceAccount + ClusterRole + ClusterRoleBinding
+- [[integrations/kubernetes-configmap]] — canonical agent config layout (in-cluster kubeconfig default)
+- [[integrations/prometheus-scrape-integration]] — annotation-based pod discovery + Service-fronted scrape paths
+- [[integrations/grafana-dashboards]] — 10 bundled Grafana dashboards at monitoring/grafana/dashboards/
+- [[integrations/mcp-integration]] — MCP server on :8888 — 12 tools, stdio + HTTP transports (Phase 6 D-17/D-20 bounds protection)
 
 ## For users
 
