@@ -5,7 +5,7 @@ package vllm
 import (
 	"context"
 	"encoding/binary"
-	"fmt"
+	"errors"
 	"io"
 	"sync"
 	"sync/atomic"
@@ -14,6 +14,7 @@ import (
 
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/ringbuf"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/goleak"
 
 	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/aimon/common"
@@ -106,20 +107,18 @@ func makeMinimalRecord(eventType uint8) ringbuf.Record {
 // 2. After maxReconnectAttempts, calls reconnectRingBuffer
 // 3. After successful reconnect, events flow again
 // 4. ringbufReconnects counter is incremented
+//
+// Redesigned per Phase 9.1 plan 09.1-01 (RESEARCH §Pattern 1 + Pitfall 3):
+//   - CRITICAL FIX #1: Drop `go mon.processEvents(ctx)` from setup — the test
+//     drains mon.eventCh DIRECTLY; processEvents would compete and steal events.
+//   - CRITICAL FIX #2: t.Cleanup closes BOTH readers BEFORE mon.Stop — readers
+//     FIRST unblocks the readEvents goroutine (Pitfall 3 ordering); without
+//     this, mon.Stop deadlocks waiting for readEvents to exit, and goleak
+//     reports the leaked goroutine on test failure.
+//   - Explicit require.Equal assertions on production seams:
+//     ringbufReconnects atomic counter (vllm_marker_monitor.go:737) and
+//     factoryCalled (per-test atomic) cross-checks ringBufFactory invocation.
 func TestReadEvents_Reconnects(t *testing.T) {
-	// SKIPPED: pre-existing flake. The test spawns `processEvents` alongside
-	// the test loop and both compete to drain `mon.eventCh`, so the test
-	// only sees 1-of-2 post-reconnect events on Linux (Darwin masked the
-	// race). The Read() call on `recordThenBlockReader` then blocks on its
-	// closeCh forever (reader never gets Close()'d on test failure), so
-	// goleak reports the leaked goroutine. Plan 09-01 thought the &ebpf.Map{}
-	// sentinel was sufficient but never validated on Linux. The fix requires
-	// either dropping processEvents from these test setups or adding a
-	// t.Cleanup that closes the readers. Tracked as a follow-up plan in
-	// .planning/phases/09-test-suite-narrowed/deferred-items.md. The TEST-07
-	// primary gate (zero data races under `go test -race ./...`) is satisfied
-	// independently of these tests.
-	t.Skip("pre-existing test design flaw (eventCh consumer race + reader leak); tracked in deferred-items.md as TEST-VLLM-RECONNECT-REDESIGN")
 	defer goleak.VerifyNone(t)
 
 	mon := NewVLLMMarkerMonitor(nil)
@@ -130,97 +129,96 @@ func TestReadEvents_Reconnects(t *testing.T) {
 	mon.readBackoffs = []time.Duration{1 * time.Millisecond, 2 * time.Millisecond, 3 * time.Millisecond}
 	mon.maxReconnectAttempts = 3
 
-	// Phase 1: inject a reader that returns io.EOF maxReconnectAttempts+1 times
-	// then blocks. Production code triggers reconnect only when
-	// consecutiveErrors > maxReconnectAttempts (>3), so 3 EOFs are NOT
-	// enough — the loop sleeps on backoff and then calls Read a 4th time which
-	// blocks on the reader's closeCh, never reaching the reconnect branch.
-	mon.ringBuf = newErrCountReader(4)
+	// Inject reader that returns io.EOF maxReconnectAttempts+1 times then
+	// blocks. Production code uses `>`, not `>=`, at vllm_marker_monitor.go:710
+	// (`consecutiveErrors > m.maxReconnectAttempts`), so we need ONE MORE error
+	// than maxReconnectAttempts to trigger reconnect.
+	initialReader := newErrCountReader(4)
+	mon.ringBuf = initialReader
 
-	// Phase 2: after reconnect, the factory returns a reader with real events
-	postReconnectRecords := []ringbuf.Record{
+	// Post-reconnect: factory returns a reader pre-loaded with 2 records, then
+	// blocks. Records are drained directly from mon.eventCh below (NO
+	// processEvents goroutine — production drain is not the SUT here).
+	postReader := newRecordThenBlockReader([]ringbuf.Record{
 		makeMinimalRecord(uint8(AIEventScheduleStart)),
 		makeMinimalRecord(uint8(AIEventScheduleEnd)),
-	}
-	postReconnectReader := newRecordThenBlockReader(postReconnectRecords)
+	})
 
 	var factoryCalled int32
 	mon.ringBufFactory = func(_ *ebpf.Map) (ringBufReader, error) {
 		atomic.AddInt32(&factoryCalled, 1)
-		return postReconnectReader, nil
+		return postReader, nil
 	}
 
-	// Provide a fake collection with the expected map key so reconnect succeeds.
-	// Production guard at vllm_marker_monitor.go:816-819 returns false on nil map
-	// (correct — protects against torn-down map handles in shutdown ordering).
-	// The factory below ignores the map argument, but the guard fires BEFORE the
-	// factory is called, so we hand it a non-nil sentinel. Zero-value *ebpf.Map
-	// is fine because the production code only checks != nil, never dereferences.
-	sentinel := &ebpf.Map{}
+	// Non-nil sentinel — production guard at vllm_marker_monitor.go:817-820
+	// checks bpfMap != nil before invoking the factory. The factory below
+	// ignores the map argument, but the guard fires BEFORE the factory call,
+	// so a zero-value *ebpf.Map is sufficient (only != nil is checked, never
+	// dereferenced).
 	mon.collection = &ebpf.Collection{
-		Maps: map[string]*ebpf.Map{
-			"vllm_marker_events": sentinel,
-		},
+		Maps: map[string]*ebpf.Map{"vllm_marker_events": {}},
 	}
 
-	// Wire up goroutine lifecycle manually (bypassing Start)
 	mon.stopCh = make(chan struct{})
 	mon.running = true
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	mon.wg.Add(4)
-	go mon.readEvents(ctx)
-	go mon.processEvents(ctx)
-	// Lightweight stubs for periodicProcessDiscovery and periodicCleanup
-	go func() {
-		defer mon.wg.Done()
-		<-mon.stopCh
-	}()
-	go func() {
-		defer mon.wg.Done()
-		<-mon.stopCh
-	}()
+	// Pitfall 3 ordering: readers FIRST (unblock Read), then mon.Stop (orderly
+	// shutdown). Use a single closure to make ordering explicit.
+	//
+	// IMPORTANT: null out mon.collection BEFORE Stop. The sentinel
+	// `&ebpf.Map{}` we placed in Maps has a nil internal *sys.FD, so
+	// collection.Close() → map.Close() → fd.Close() would nil-panic on the
+	// uninitialized FD. Production code is fine in real life because real
+	// maps have real fds; the workaround is test-only.
+	t.Cleanup(func() {
+		_ = initialReader.Close()
+		_ = postReader.Close()
+		mon.mu.Lock()
+		mon.collection = nil
+		mon.mu.Unlock()
+		_ = mon.Stop(context.Background())
+	})
 
-	// Wait for the 2 post-reconnect events to arrive on eventCh
+	mon.wg.Add(1)
+	go mon.readEvents(ctx)
+	// NO processEvents — test loop drains mon.eventCh directly to avoid the
+	// consumer-race that caused the pre-existing skip flake.
+
+	// Drain mon.eventCh directly (no processEvents competition).
 	received := 0
 	timeout := time.After(5 * time.Second)
-	for received < len(postReconnectRecords) {
+	for received < 2 {
 		select {
 		case <-mon.eventCh:
 			received++
 		case <-timeout:
-			t.Fatalf("timed out waiting for events after reconnect (received %d/%d)",
-				received, len(postReconnectRecords))
+			t.Fatalf("timeout: received %d/2 events after reconnect", received)
 		}
 	}
 
-	// Verify reconnect was triggered exactly once
-	reconnects := atomic.LoadUint64(&mon.ringbufReconnects)
-	if reconnects != 1 {
-		t.Errorf("expected ringbufReconnects == 1, got %d", reconnects)
-	}
-
-	// Verify the factory was called (reconnect path used it)
-	if atomic.LoadInt32(&factoryCalled) != 1 {
-		t.Errorf("expected ringBufFactory called once, got %d", atomic.LoadInt32(&factoryCalled))
-	}
-
-	// Clean shutdown
-	if err := mon.Stop(ctx); err != nil {
-		t.Fatalf("Stop returned error: %v", err)
-	}
+	// EXPLICIT assertions on production seams (SC-3):
+	require.Equal(t, uint64(1), atomic.LoadUint64(&mon.ringbufReconnects),
+		"ringbufReconnects must increment exactly once after successful reconnect")
+	require.Equal(t, int32(1), atomic.LoadInt32(&factoryCalled),
+		"ringBufFactory must be invoked exactly once during reconnect")
 }
 
-// TestReadEvents_ReconnectFails verifies that when reconnectRingBuffer fails,
-// readEvents exits cleanly without panicking.
+// TestReadEvents_ReconnectFails verifies that when reconnectRingBuffer fails
+// (e.g., the BPF collection has been torn down), readEvents exits cleanly
+// without panicking and without incrementing the ringbufReconnects counter.
+//
+// Redesigned per Phase 9.1 plan 09.1-01 Task 2:
+//   - Use a factory closure that always returns (nil, err) so the production
+//     guard at vllm_marker_monitor.go:823-827 returns false from
+//     reconnectRingBuffer, causing readEvents to exit via the `return` at
+//     line 735.
+//   - factoryCalled MUST be ≥1 (production attempted the factory once before
+//     giving up). ringbufReconnects MUST stay 0 (no successful reconnect).
+//   - Pitfall 3 cleanup: reader.Close() FIRST, then mon.Stop().
 func TestReadEvents_ReconnectFails(t *testing.T) {
-	// SKIPPED: cascades from TestReadEvents_Reconnects's goroutine leak when
-	// run in the same `go test` invocation (the leaked readEvents goroutine
-	// from the prior test trips goleak here). Same root cause and tracking
-	// note as TestReadEvents_Reconnects — see deferred-items.md.
-	t.Skip("pre-existing cascade flake; tracked in deferred-items.md as TEST-VLLM-RECONNECT-REDESIGN")
 	defer goleak.VerifyNone(t)
 
 	mon := NewVLLMMarkerMonitor(nil)
@@ -229,11 +227,26 @@ func TestReadEvents_ReconnectFails(t *testing.T) {
 	mon.readBackoffs = []time.Duration{1 * time.Millisecond, 2 * time.Millisecond, 3 * time.Millisecond}
 	mon.maxReconnectAttempts = 3
 
-	// Reader that always returns io.EOF
-	mon.ringBuf = newErrCountReader(100) // more errors than maxReconnectAttempts
+	// Reader returns io.EOF enough times to trigger reconnect
+	// (consecutiveErrors > maxReconnectAttempts → 4 EOFs needed).
+	initialReader := newErrCountReader(4)
+	mon.ringBuf = initialReader
 
-	// Collection is nil → reconnect will fail (BPF map gone)
-	mon.collection = nil
+	// Non-nil sentinel so reconnectRingBuffer reaches the factory invocation
+	// (the guard at vllm_marker_monitor.go:812-820 must be satisfied so the
+	// factory error is the actual cause of failure — not the nil-collection
+	// short-circuit).
+	mon.collection = &ebpf.Collection{
+		Maps: map[string]*ebpf.Map{"vllm_marker_events": {}},
+	}
+
+	// Factory always returns an error → reconnect fails → readEvents exits.
+	simulatedErr := errors.New("simulated factory failure")
+	var factoryCalled int32
+	mon.ringBufFactory = func(_ *ebpf.Map) (ringBufReader, error) {
+		atomic.AddInt32(&factoryCalled, 1)
+		return nil, simulatedErr
+	}
 
 	mon.stopCh = make(chan struct{})
 	mon.running = true
@@ -241,11 +254,21 @@ func TestReadEvents_ReconnectFails(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	// Only readEvents goroutine — we want to verify it exits on its own
+	// Pitfall 3 cleanup: reader FIRST, Stop SECOND.
+	// Null out collection before Stop (see TestReadEvents_Reconnects rationale).
+	t.Cleanup(func() {
+		_ = initialReader.Close()
+		mon.mu.Lock()
+		mon.collection = nil
+		mon.mu.Unlock()
+		_ = mon.Stop(context.Background())
+	})
+
+	// Only readEvents goroutine — no processEvents to compete on eventCh.
 	mon.wg.Add(1)
 	go mon.readEvents(ctx)
 
-	// readEvents should exit after failing to reconnect
+	// readEvents should exit on its own after the failed reconnect.
 	done := make(chan struct{})
 	go func() {
 		mon.wg.Wait()
@@ -259,48 +282,57 @@ func TestReadEvents_ReconnectFails(t *testing.T) {
 		t.Fatal("readEvents did not exit after failed reconnect")
 	}
 
-	// Verify reconnect was NOT incremented (it failed)
-	reconnects := atomic.LoadUint64(&mon.ringbufReconnects)
-	if reconnects != 0 {
-		t.Errorf("expected ringbufReconnects == 0 after failed reconnect, got %d", reconnects)
-	}
-
-	// Clean up running state so Stop() doesn't try to double-close
-	close(mon.stopCh)
+	// Verify no successful reconnect was recorded.
+	require.Equal(t, uint64(0), atomic.LoadUint64(&mon.ringbufReconnects),
+		"ringbufReconnects must stay 0 when factory fails")
+	require.GreaterOrEqual(t, atomic.LoadInt32(&factoryCalled), int32(1),
+		"ringBufFactory must be invoked at least once during failed reconnect")
 }
 
-// TestReadEvents_NonTransientErrorNoReconnect verifies that a single non-io.EOF
-// error does not trigger backoff or reconnect.
+// TestReadEvents_NonTransientErrorNoReconnect verifies that a single
+// non-io.EOF, non-repeated error does NOT trigger backoff or reconnect.
+//
+// Production logic at vllm_marker_monitor.go:702-750: an error is "transient"
+// iff it is io.EOF OR it occurred within 1 second of the previous error.
+// A single, isolated non-EOF error therefore takes the non-transient branch
+// at line 746, which resets consecutiveErrors and does NOT invoke
+// reconnectRingBuffer.
+//
+// Redesigned per Phase 9.1 plan 09.1-01 Task 2:
+//   - Use nonTransientErrReader: emits ONE non-EOF error, then blocks on
+//     closeCh (mirroring errCountReader's shape without the EOF cycle).
+//   - Drive readEvents for ~200ms via a deadline check; assert both
+//     counters stayed at zero.
+//   - Pitfall 3 cleanup: reader.Close() FIRST, then mon.Stop().
+//   - factoryCalled MUST be 0 (factory never invoked because reconnect path
+//     was never taken).
+//   - ringbufReconnects MUST be 0.
 func TestReadEvents_NonTransientErrorNoReconnect(t *testing.T) {
-	// SKIPPED: same cascade as TestReadEvents_Reconnects — when TestReadEvents_Reconnects
-	// leaks a readEvents goroutine, goleak.VerifyNone here trips on that leak.
-	// Tracked in deferred-items.md as TEST-VLLM-RECONNECT-REDESIGN.
-	t.Skip("pre-existing cascade flake; tracked in deferred-items.md as TEST-VLLM-RECONNECT-REDESIGN")
 	defer goleak.VerifyNone(t)
 
 	mon := NewVLLMMarkerMonitor(nil)
 	mon.metrics = common.NewVLLMMetrics()
 	mon.initialized = true
 	mon.readBackoffs = []time.Duration{1 * time.Millisecond, 2 * time.Millisecond, 3 * time.Millisecond}
+	mon.maxReconnectAttempts = 3
 
-	// Custom reader: returns one generic error, then a valid record, then blocks
-	records := []ringbuf.Record{makeMinimalRecord(uint8(AIEventScheduleStart))}
-	reader := &singleErrThenRecordReader{
-		err:     fmt.Errorf("temporary glitch"),
-		records: records,
-		closeCh: make(chan struct{}),
-	}
+	simulatedErr := errors.New("non-transient simulated error")
+	reader := newNonTransientErrReader(simulatedErr)
 	mon.ringBuf = reader
 
-	// Use a non-nil sentinel for consistency with TestReadEvents_Reconnects.
-	// The production guard at vllm_marker_monitor.go:816-819 rejects nil; this
+	// Non-nil sentinel for consistency with the other reconnect tests.
+	// Production guard at vllm_marker_monitor.go:816-819 rejects nil; this
 	// test never triggers reconnect (only one non-transient error), but the
-	// sentinel keeps both tests aligned and hardens future maintenance.
-	sentinel := &ebpf.Map{}
+	// sentinel keeps all three tests' setups aligned.
 	mon.collection = &ebpf.Collection{
-		Maps: map[string]*ebpf.Map{
-			"vllm_marker_events": sentinel,
-		},
+		Maps: map[string]*ebpf.Map{"vllm_marker_events": {}},
+	}
+
+	// Factory MUST NOT be invoked — non-transient error path skips reconnect.
+	var factoryCalled int32
+	mon.ringBufFactory = func(_ *ebpf.Map) (ringBufReader, error) {
+		atomic.AddInt32(&factoryCalled, 1)
+		return nil, errors.New("factory should not be called in this test")
 	}
 
 	mon.stopCh = make(chan struct{})
@@ -309,60 +341,55 @@ func TestReadEvents_NonTransientErrorNoReconnect(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	mon.wg.Add(4)
+	// Pitfall 3 cleanup: reader FIRST, Stop SECOND.
+	// Null out collection before Stop (see TestReadEvents_Reconnects rationale).
+	t.Cleanup(func() {
+		_ = reader.Close()
+		mon.mu.Lock()
+		mon.collection = nil
+		mon.mu.Unlock()
+		_ = mon.Stop(context.Background())
+	})
+
+	// Only readEvents goroutine — no processEvents to compete on eventCh.
+	mon.wg.Add(1)
 	go mon.readEvents(ctx)
-	go mon.processEvents(ctx)
-	go func() {
-		defer mon.wg.Done()
-		<-mon.stopCh
-	}()
-	go func() {
-		defer mon.wg.Done()
-		<-mon.stopCh
-	}()
 
-	// Should receive the valid event despite the preceding error
-	select {
-	case <-mon.eventCh:
-		// Good — event received
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for event after non-transient error")
-	}
+	// Drive readEvents for ~200ms. The reader emits one error then blocks
+	// indefinitely on Read; if the production code mistakenly classified the
+	// error as transient, it would enter backoff and (eventually) reconnect.
+	<-time.After(200 * time.Millisecond)
 
-	// No reconnects should have occurred
-	reconnects := atomic.LoadUint64(&mon.ringbufReconnects)
-	if reconnects != 0 {
-		t.Errorf("expected ringbufReconnects == 0, got %d", reconnects)
-	}
-
-	if err := mon.Stop(ctx); err != nil {
-		t.Fatalf("Stop returned error: %v", err)
-	}
+	require.Equal(t, int32(0), atomic.LoadInt32(&factoryCalled),
+		"ringBufFactory MUST NOT be invoked when only a non-transient error occurs")
+	require.Equal(t, uint64(0), atomic.LoadUint64(&mon.ringbufReconnects),
+		"ringbufReconnects MUST stay 0 when reconnect path is not taken")
 }
 
-// singleErrThenRecordReader returns one error, then records, then blocks.
-type singleErrThenRecordReader struct {
+// nonTransientErrReader emits a single non-EOF error on the first Read, then
+// blocks until Close. Mirrors errCountReader's shape without the EOF cycle —
+// used to assert the production non-transient error branch.
+type nonTransientErrReader struct {
 	mu        sync.Mutex
 	err       error
-	errDone   bool
-	records   []ringbuf.Record
-	idx       int
+	errSent   bool
 	closeCh   chan struct{}
 	closeOnce sync.Once
 }
 
-func (r *singleErrThenRecordReader) Read() (ringbuf.Record, error) {
+func newNonTransientErrReader(err error) *nonTransientErrReader {
+	return &nonTransientErrReader{
+		err:     err,
+		closeCh: make(chan struct{}),
+	}
+}
+
+func (r *nonTransientErrReader) Read() (ringbuf.Record, error) {
 	r.mu.Lock()
-	if !r.errDone {
-		r.errDone = true
+	if !r.errSent {
+		r.errSent = true
 		r.mu.Unlock()
 		return ringbuf.Record{}, r.err
-	}
-	if r.idx < len(r.records) {
-		rec := r.records[r.idx]
-		r.idx++
-		r.mu.Unlock()
-		return rec, nil
 	}
 	r.mu.Unlock()
 
@@ -370,7 +397,7 @@ func (r *singleErrThenRecordReader) Read() (ringbuf.Record, error) {
 	return ringbuf.Record{}, ringbuf.ErrClosed
 }
 
-func (r *singleErrThenRecordReader) Close() error {
+func (r *nonTransientErrReader) Close() error {
 	r.closeOnce.Do(func() { close(r.closeCh) })
 	return nil
 }
