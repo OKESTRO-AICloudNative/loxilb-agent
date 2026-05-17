@@ -1,0 +1,54 @@
+# loxilb-ebpf-agent
+
+> GPU and AI-centric observability agent providing eBPF-based GPU monitoring, vLLM inference correlation, and real-time health data for loxilb load balancer routing.
+
+## Concepts
+
+<!-- WAVE-2-INSERT cluster-2 -->
+_(empty — populated by plan 9.5-02)_
+
+## Probes
+
+<!-- WAVE-2-INSERT cluster-3 -->
+_(empty — populated by plan 9.5-03)_
+
+## APIs
+
+<!-- WAVE-2-INSERT cluster-5 -->
+_(empty — populated by plan 9.5-05)_
+
+## Integrations
+
+<!-- WAVE-2-INSERT cluster-6 -->
+_(empty — populated by plan 9.5-06)_
+
+## Hardware
+
+<!-- WAVE-2-INSERT cluster-4 -->
+_(empty — populated by plan 9.5-04)_
+
+## How-tos
+
+<!-- WAVE-2-INSERT cluster-8 -->
+_(empty — populated by plan 9.5-08)_
+
+## Troubleshooting
+
+<!-- WAVE-2-INSERT cluster-7 -->
+_(empty — populated by plan 9.5-07)_
+
+## Decisions
+
+<!-- WAVE-2-INSERT cluster-7 -->
+_(empty — populated by plan 9.5-07)_
+
+## Optional
+
+- [MOC-developer](MOC-developer.md): Entry point for internal contributors building or extending the agent
+- [MOC-user](MOC-user.md): Entry point for operators and SREs deploying the agent
+- [MOC-architecture](MOC-architecture.md): System-level design and component overview hub
+- [MOC-probes](MOC-probes.md): Every probe (CUDA uprobe, vLLM markers, scheduler / memory / thermal, network)
+- [MOC-apis](MOC-apis.md): gRPC RPCs, REST endpoints, MCP tools, and Prometheus metric definitions
+- [MOC-integrations](MOC-integrations.md): vLLM, Triton, CUDA, Kubernetes, and loxilb integration hubs
+- [MOC-troubleshooting](MOC-troubleshooting.md): Diagnostic flows and per-symptom troubleshooting guides
+- [.planning/](../../.planning/): Source-of-truth phase plans, decisions, summaries, and verification records
