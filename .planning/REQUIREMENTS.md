@@ -157,6 +157,17 @@
 - [ ] **CICD-06**: Security scanning target -- `make security` runs govulncheck for known vulnerability detection
 - [ ] **CICD-07**: GitHub Actions workflow -- build, test, lint, release pipeline on push/PR/tag
 
+### Documentation (Phase 9.5)
+
+- [ ] **DOC-01**: Obsidian-vault-compatible wiki at `docs/wiki/` — YAML frontmatter, `[[wikilinks]]`, `#tags`, MOC navigation, plain Markdown (no site generator per D-13)
+- [ ] **DOC-02**: `llms.txt` manifest at vault root following Karpathy convention — lists every MOC plus a representative selection of atomic notes
+- [ ] **DOC-03**: ≥100 atomic notes covering every concept, probe, API, integration, and decision shipped through Phase 9.1 (planner target: 152 notes for headroom)
+- [ ] **DOC-04**: 7 MOC hubs (`MOC-developer`, `MOC-user`, `MOC-architecture`, `MOC-probes`, `MOC-apis`, `MOC-integrations`, `MOC-troubleshooting`) with audience-filtered link lists; graph view shows ≥3 inbound links per atomic note (no orphans)
+- [ ] **DOC-05**: Frontmatter conformance lint — uniform schema (audience, type, status, tags, sources, related) across all notes; enforced by `scripts/wiki_lint.py --check frontmatter`
+- [ ] **DOC-06**: Source-citation discipline — every code claim cites `path:line` (Karpathy "show your work"); enforced by `scripts/wiki_lint.py --check citations` (tolerates ADR-style path-only citations to `.planning/`/`docs/`)
+- [ ] **DOC-07**: LLM-standalone test — load 5 sampled atomic notes individually into fresh LLM context, ask 3 domain questions each, all 15 answerable from the note + its directly-linked notes
+- [ ] **DOC-08**: Two human walkthroughs (developer + user) successfully navigate to all major sub-topics within 3 hops from their MOC
+
 ## v2 Requirements
 
 ### Future Hardware Support
@@ -286,17 +297,26 @@
 | CICD-05 | Phase 11: CI (narrowed) | Pending |
 | CICD-06 | **Deferred to v1.1** (govulncheck) | Deferred |
 | CICD-07 | Phase 11: CI (narrowed) | Pending |
+| DOC-01 | Phase 9.5: Wiki Documentation (Phase 1-9.1 wrap-up) | Pending |
+| DOC-02 | Phase 9.5: Wiki Documentation (Phase 1-9.1 wrap-up) | Pending |
+| DOC-03 | Phase 9.5: Wiki Documentation (Phase 1-9.1 wrap-up) | Pending |
+| DOC-04 | Phase 9.5: Wiki Documentation (Phase 1-9.1 wrap-up) | Pending |
+| DOC-05 | Phase 9.5: Wiki Documentation (Phase 1-9.1 wrap-up) | Pending |
+| DOC-06 | Phase 9.5: Wiki Documentation (Phase 1-9.1 wrap-up) | Pending |
+| DOC-07 | Phase 9.5: Wiki Documentation (Phase 1-9.1 wrap-up) | Pending |
+| DOC-08 | Phase 9.5: Wiki Documentation (Phase 1-9.1 wrap-up) | Pending |
 
 **Coverage:**
-- v1 requirements: 84 total (includes TEST-00 and K8S-00 pre-work; 14 requirements added in the 2026-04-20 Step 0 review)
-- **v1.0 (frozen 2026-05-15):** 73 active (TEST-08, MON-04 absent; **11 deferred** — K8S-00/04/05/06/08, PKG-03/05/08, CICD-04/06)
+- v1 requirements: 92 total (includes TEST-00 and K8S-00 pre-work; 14 requirements added in the 2026-04-20 Step 0 review; **8 DOC requirements added 2026-05-17 for Phase 9.5**)
+- **v1.0 (frozen 2026-05-15):** 81 active (TEST-08, MON-04 absent; **11 deferred** — K8S-00/04/05/06/08, PKG-03/05/08, CICD-04/06)
 - **v1.1:** 11 deferred requirements above + the design preserved at `.planning/deferred/v1-1-kubernetes-integration/`
-- Mapped to phases: 84
+- Mapped to phases: 92
 - Unmapped: 0
 
 ---
 *Requirements defined: 2026-03-29*
-*Last updated: 2026-05-17 — Phase 9.1 Coverage Closure complete; TEST-01..05 + TEST-07 closed on AWS canonical Linux sweep under amended D-14 (60% on vllm+collector; 50% on plugin+export with v1.1 follow-up); v1.0 test-readiness gate GREEN; Phase 10 unblocked.*
+*Last updated: 2026-05-17 — Phase 9.5 plans authored; **DOC-01..DOC-08 registered** (wiki documentation requirements: vault format, llms.txt, ≥100 atomic notes, 7 MOCs, frontmatter lint, source-citation discipline, LLM-standalone test, human walkthroughs).*
+*Previous: 2026-05-17 — Phase 9.1 Coverage Closure complete; TEST-01..05 + TEST-07 closed on AWS canonical Linux sweep under amended D-14 (60% on vllm+collector; 50% on plugin+export with v1.1 follow-up); v1.0 test-readiness gate GREEN; Phase 10 unblocked.*
 *Previous: 2026-05-15 — **Scope freeze for v1.0**: Phase 8 redefined as Testbed Validation & Hardening (AWS GPU + production loxilb). Fleet controller + workload auto-discovery + InitContainer marker rewrite + ARM64 + cosign/SBOM + govulncheck deferred to v1.1. K8S-03 reworded to drop "and tenant". Phases 9/10/11 narrowed. See ROADMAP.md §Deferred to v1.1.*
 *Previous: 2026-05-15 — Phase 7 (PLUG-01..06 + MON-01..03) closed; DeviceDriver + ProbeProvider interfaces + registries shipped; NVIDIA refactored into pkg/drivers/nvidia/; scheduler/memory/thermal reference probes landed in pkg/probes/.*
 *Previous: 2026-05-11 — Phase 6 (PROD-01..06 + SEC-01) closed; gRPC TLS/mTLS opt-in; cardinality guards + structured errors + bounded MCP shipped.*
