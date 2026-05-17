@@ -136,12 +136,37 @@ _(empty — populated by plan 9.5-08)_
 ## Troubleshooting
 
 <!-- WAVE-2-INSERT cluster-7 -->
-_(empty — populated by plan 9.5-07)_
+- [Probe not attaching](troubleshooting/troubleshoot-probe-not-attaching.md): probe metrics report device_monitoring_enabled=0 or plugin_health{state="failed"}
+- [libcudart.so not found](troubleshooting/troubleshoot-cuda-lib-not-found.md): agent logs "libcudart not found in any of allCudartPaths" and CUDA uprobe disabled
+- [Missing Prometheus metrics](troubleshooting/troubleshoot-missing-metrics.md): :9090/metrics returns 200 but specific families (cuda_*, kernel_*, vllm_*) are absent
+- [vLLM marker library not loading](troubleshooting/troubleshoot-vllm-markers-not-loading.md): libvllm_markers.so not mapped into the vLLM process via LD_PRELOAD
+- [vLLM marker loaded but zero events](troubleshooting/troubleshoot-vllm-zero-events.md): marker library mapped into vLLM but events_received_total stays at 0
+- [Agent CPU overhead above 5%](troubleshooting/troubleshoot-high-cpu-overhead.md): agent process exceeds the 5% CPU SLO on a busy GPU node
+- [BPF program load failed](troubleshooting/troubleshoot-bpf-load-failed.md): kernel rejects BPF program load (BTF, verifier, or capability)
+- [CAP_BPF missing on K8s pod](troubleshooting/troubleshoot-cap-bpf-missing.md): pod logs "operation not permitted" on bpf() syscall — capabilities block missing
+- [gRPC TLS handshake failed](troubleshooting/troubleshoot-grpc-tls-handshake-failed.md): loxilb gRPC client cannot complete TLS handshake with agent server
+- [Prometheus cardinality explosion](troubleshooting/troubleshoot-cardinality-explosion.md): scrape timeouts + loxilb_agent_metrics_dropped_total climbing
+- [Shutdown exceeds 10s SLO](troubleshooting/troubleshoot-shutdown-not-clean.md): SIGTERM-to-exit duration exceeds the 10-second graceful-shutdown budget
+- [Duplicate Prometheus collector registration in tests](troubleshooting/troubleshoot-double-prometheus-registration.md): test panic from re-MustRegister against the default registerer
 
 ## Decisions
 
 <!-- WAVE-2-INSERT cluster-7 -->
-_(empty — populated by plan 9.5-07)_
+- [Remove bpftime](decisions/decision-remove-bpftime.md): Phase 1 DEAD-01..06 deleted ~4 215 lines of bpftime integration; kernel eBPF is the only path
+- [Use ebpf.PossibleCPU() for per-CPU map aggregation](decisions/decision-bug01-possible-cpu.md): Phase 2 BUG-01 replaced runtime.NumCPU() with the kernel-driven possible-CPU count
+- [Kernel metrics ship as CPU-side approximations](decisions/decision-kernel-metrics-cpu-side-approximation.md): Phase 2.1 D-01/D-02 honesty discipline for kernel_* metric family
+- [Replace hand-rolled NVML CGO with go-nvml runtime dlopen](decisions/decision-go-nvml-dlopen.md): Phase 3 DEP-01 removed libnvidia-ml-dev build dep
+- [slog replaces logrus and log.Printf](decisions/decision-slog-replaces-logrus.md): Phase 3 DEP-02 migrated ~140 sites to Go 1.21+ stdlib structured logging
+- [Bounded shutdown via errgroup.WithContext](decisions/decision-errgroup-bounded-shutdown.md): Phase 3 DEP-03 deterministic 10s shutdown budget
+- [SIGHUP reload uses an 8-key allow-list](decisions/decision-sighup-allowlist.md): Phase 5 CONF-06 D-07 safe-to-reload allow-list
+- [gRPC TLS / mTLS is opt-in](decisions/decision-grpc-tls-opt-in.md): Phase 6 SEC-01 opt-in TLS with no plaintext fall-back
+- [Plugin architecture phased as Tier A then Tier B](decisions/decision-plugin-architecture-tier-a-b.md): Phase 7 D-01..D-04 sequencing for the plugin refactor
+- [Degrade-and-continue on plugin failure](decisions/decision-degrade-and-continue.md): Phase 7 D-06 non-fatal plugin Initialize failure policy
+- [EventCorrelator simplification (net -400 LOC)](decisions/decision-event-correlator-simplification.md): Phase 8.5 ~17:1 delete on the speculative cross-layer correlator
+- [Phase 9.1 D-14 coverage bar amendment](decisions/decision-coverage-amended-d14.md): 2026-05-17 operator-approved 60%/50% category split
+- [Test-seam discipline (four canonical patterns)](decisions/decision-test-seam-discipline.md): the four hermetic-test seams every kernel/driver code path must use
+- [Wiki ships as an Obsidian vault (Phase 9.5 meta-decision)](decisions/decision-wiki-vault-format.md): Phase 9.5 D-01..D-14 wiki format meta-decision
+- [v1 scope freeze (2026-05-15)](decisions/decision-scope-freeze-v1.md): operator-approved freeze ending v1.0 scope additions
 
 ## Optional
 
