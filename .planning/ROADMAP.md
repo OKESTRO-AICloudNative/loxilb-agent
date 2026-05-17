@@ -277,9 +277,25 @@ Plans:
 - [x] 09-06-PLAN.md — TEST-05: gRPC golden-fixture schema-only replay (pkg/gpumon/golden_replay_test.go)
 - [ ] 09-07-PLAN.md — TEST-07: repo-wide race-detector audit + make test-coverage 60% gate + AWS sweep + phase close (single atomic commit per D-12)
 
+**Verification (canonical Linux sweep 2026-05-17, AWS g5.xlarge):** SC-1 (race) ✅ PASS / SC-2 ⚠️ PARTIAL (6 tests t.Skip pending redesign) / SC-3 (golden replay) ✅ PASS / SC-4 (coverage) ❌ FAIL (vllm 45.6 / collector 24.6 / export 25.6 / plugin 7.0 vs 60.0 target). Phase status `gaps_found` — handoff to Phase 9.1. See `.planning/phases/09-test-suite-narrowed/09-VERIFICATION.md`.
+
+### Phase 9.1: Coverage Closure (production-ready uplift)
+**Goal**: Close the per-category coverage gap from Phase 9 to the D-14 60% bar on the canonical AWS Linux measurement, redesign the 6 skipped tests, and prove production-readiness for v1.0 before Phase 10 packaging.
+**Depends on**: Phase 9
+**Requirements**: TEST-01..05 + TEST-07 from Phase 9 (re-asserted on every category being ≥60% AND zero `t.Skip` in production-critical paths).
+**Success Criteria** (what must be TRUE):
+  1. AWS canonical Linux sweep: `go test -race ./... -count=1` exits 0 with zero `DATA RACE` lines AND **zero `t.Skip` calls in production-critical paths** (`pkg/aimon/vllm/reconnect_test.go`, `pkg/commonmon/monitor_test.go`)
+  2. `make test-coverage` reports **≥60.0% on all four categories** (vllm, collector, export, plugin) — `plugin` ≥60% specifically requires the NVML / CUDA-uprobe mock framework to land
+  3. The three vLLM reconnect tests pass without `t.Skip` (redesigned to drop `processEvents` from setup OR wire `t.Cleanup` for reader close), and the production reconnect logic in `pkg/aimon/vllm/vllm_marker_monitor.go:660-800` is covered with explicit assertions on `ringbufReconnects` counter + factory invocation
+  4. The three commonmon lifecycle tests pass without `t.Skip` (redesigned to use a `runtime.Caller`-derived absolute BPF asset path OR a fresh BPF asset locator), and Start/Stop/UpdatePIDFilter/EnableDisableProbeCategory all have explicit assertions
+  5. `pkg/drivers/nvidia/cuda_uprobe.go` (1,423 LoC) and `pkg/drivers/nvidia/nvml_linux.go` (416 LoC) are exercised by injected-interface mocks covering attach/detach orchestration, library discovery, error paths, and ECC / throttle decode
+  6. `pkg/gpumon/prometheus.go` (1,139 LoC), `pkg/gpumon/grpc.go` (459 LoC), and `pkg/gpumon/health_score.go` (401 LoC) have explicit handler / RPC / algorithm tests covering >=60% of each file
+  7. AWS sweep is repeated until success criteria 1+2 are met simultaneously (operator budget cleared via Phase 9 sweep confirms ~$1.50/sweep on-demand)
+**Plans**: TBD (target 7 plans per the 9.1 outline in 09-VERIFICATION.md §Decision)
+
 ### Phase 10: K8s + Packaging (narrowed)
 **Goal**: The agent is distributable as a static binary, Docker image, and Helm-chart DaemonSet — with v1 K8s pod-context enrichment (cgroup parser + informer) and CAP_BPF least-privilege deployment
-**Depends on**: Phase 9
+**Depends on**: Phase 9.1
 **Requirements**: **K8S-01** (pod-context enrichment via cgroup + node-scoped informer), **K8S-03** (pod_name + namespace + service labels — `tenant` deferred per scope-freeze D-08), **K8S-07** (CAP_BPF DaemonSet manifest + privileged fallback), **PKG-01** (static binary), **PKG-02** (Docker image), **PKG-04** (DaemonSet Helm chart), **PKG-06** (install script), **PKG-07** (`make release`), **SUPPORT-01** (supported-platform matrix). K8S-02 keeps the existing LD_PRELOAD+hostPath sample as the v1 reference (the InitContainer + emptyDir rewrite is v1.1).
 **Success Criteria** (what must be TRUE):
   1. Single static binary with embedded eBPF programs runs on bare-metal GPU nodes without additional runtime dependencies

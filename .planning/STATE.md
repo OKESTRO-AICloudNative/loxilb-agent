@@ -3,15 +3,15 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: Scope-frozen v1.0 (testbed validation + narrowed test/pkg/CI)
 status: executing
-stopped_at: "Phase 9 context gathered (16 decisions across 4 gray areas; ready for /gsd:plan-phase 9)"
-last_updated: "2026-05-16T12:46:41.818Z"
-last_activity: 2026-05-16 -- Phase 09 execution started
+stopped_at: "Phase 9 verification gaps_found (race+fuzz PASS, coverage<60% on all 4 categories); Phase 9.1 inserted in ROADMAP — ready for /gsd:plan-phase 9.1"
+last_updated: "2026-05-17T01:30:00.000Z"
+last_activity: 2026-05-17 -- Phase 9 AWS sweep executed (race PASS, fuzz PASS, coverage FAIL); Phase 9.1 inserted
 progress:
-  total_phases: 14
+  total_phases: 15
   completed_phases: 8
   total_plans: 80
-  completed_plans: 59
-  percent: 57
+  completed_plans: 65
+  percent: 60
 ---
 
 # Project State
@@ -21,14 +21,26 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-29)
 
 **Core value:** Reliably collect GPU metrics, correlate with inference stages, and expose actionable health data to loxilb -- with clean architecture extensible to NPU/IPU hardware.
-**Current focus:** Phase 09 — test-suite-narrowed
+**Current focus:** Phase 09.1 — Coverage Closure (production-ready uplift; v1.0 release blocker)
 
 ## Current Position
 
-Phase: 09 (test-suite-narrowed) — EXECUTING
-Plan: 1 of 7
-Status: Executing Phase 09
-Last activity: 2026-05-16 -- Phase 09 execution started
+Phase: 09 (test-suite-narrowed) — VERIFICATION gaps_found
+Plan: 6/7 executed + sweep run; verification status `gaps_found`; handoff to Phase 9.1
+Status: AWS canonical Linux sweep complete 2026-05-17 — race+fuzz PASS, coverage<60% on all 4 categories. Phase 9.1 inserted in ROADMAP between Phase 9 and Phase 10. v1.0 release blocked on Phase 9.1.
+Last activity: 2026-05-17 -- Phase 9 AWS sweep executed (race PASS, fuzz PASS, coverage FAIL); 09-VERIFICATION.md written; Phase 9.1 inserted in ROADMAP — ready for /gsd:plan-phase 9.1
+
+### Phase 9 close notes
+
+- **AWS sweep executed 2026-05-17T00:30Z-01:00Z** on g5.xlarge on-demand in ap-northeast-2 (spot quota exceeded; on-demand fallback approved by operator). Cost ~$1.50.
+- **TEST-07 race-detector gate: PASS** — `go test -race ./... -count=1` exits 0 with **zero `DATA RACE`** lines and zero `FAIL` markers across 17 packages.
+- **FuzzParseEvent 60s gate: PASS** — 832,941 executions, 36 interesting inputs, **zero crashers** in `testdata/fuzz/FuzzParseEvent/`.
+- **Coverage gate: FAIL on all 4 categories** — vllm 45.6% / collector 24.6% / export 25.6% / plugin 7.0% (vs D-14 60% target).
+- **6 production-critical tests `t.Skip` pending redesign** — 3 vLLM reconnect (`TEST-VLLM-RECONNECT-REDESIGN`) + 3 commonmon BPF-lifecycle (`TEST-COMMONMON-BPF-INTEGRATION-PATH`).
+- **Operator decision 2026-05-17:** quality > schedule. Open Phase 9.1 dedicated to coverage closure at the full 60%-per-category bar including `plugin`. v1.0 release blocked on 9.1.
+- **Phase 9 stays at status `gaps_found`** — VERIFICATION.md committed; Phase 9.1 inserted in ROADMAP.md targeting all 4 categories ≥60% AND zero skipped tests in critical paths.
+
+### Phase 8 close notes
 
 ### Phase 8 close notes
 
@@ -197,7 +209,8 @@ Recent decisions affecting current work:
 - [ ] Review mcp-go v0.43.2 → v0.46.0 API diff for breaking changes before DEP bump
 - [ ] Fleet controller architecture design doc (K8S-00) must be completed before K8S-04/05/06 planning
 - [ ] pkg/commonmon/ TCP/network probe relocation to pkg/probes/network/ — DEFERRED to Phase 7.x per RESEARCH §pkg/commonmon network relocation verdict (HIGH blast radius — BUG-05 + Phase 6 D-13 cardinality + errgroup re-audit required)
-- [ ] pkg/commonmon TestMetricsLabels panic + pkg/probes/memory Linux test-build failure — pre-existing, logged in Phase 5/7 deferred-items.md; needs a commonmon/memory-probe test-fix follow-up or fold into Phase 9 test suite
+- [x] ~~pkg/commonmon TestMetricsLabels panic + pkg/probes/memory Linux test-build failure~~ — RESOLVED 2026-05-17 in Phase 9 sweep (`8c99ee3`): TestMetricsLabels label-arg fix from Plan 09-01 (`d940589`) confirmed on Linux; pkg/probes/memory uint16 constant overflow fixed by routing through int16 runtime variable.
+- [ ] **Phase 9.1 — Coverage Closure (v1.0 release blocker)** — 60% per-category on all 4 categories (vllm, collector, export, plugin); redesign 6 skipped tests (3 vLLM reconnect, 3 commonmon BPF-lifecycle); multiple AWS sweep iterations until race + fuzz + coverage all green simultaneously with zero `t.Skip` in production-critical paths. See `.planning/phases/09-test-suite-narrowed/09-VERIFICATION.md` §Decision and ROADMAP §Phase 9.1.
 - [ ] Plugin hot-reload via SIGHUP — Open question deferred per RESEARCH §7; restart required for v1 Plugin keys (drivers.X.enabled / probes.X.enabled)
 - [ ] TEST-06 plugin lifecycle integration tests — Phase 9 scope (full attach/detach/re-attach lifecycle with multi-driver fanout, manual-only on Linux testbed)
 

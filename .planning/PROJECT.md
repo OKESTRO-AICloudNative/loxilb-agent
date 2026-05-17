@@ -113,8 +113,26 @@ Single-line digests; full text in `.planning/phases/08.5-cross-layer-correlation
 | Phase 8.5 | D-07 | Amendment, not retraction, of Phase 02.0.5 D-02 — pkg/commonmon stays untouched conclusion preserved; only evidence chain item 2 (cross_layer_correlator.go consumption) is superseded |
 | Phase 8.5 | D-08 | AWS testbed harness must pass 18/18 unchanged; vllm_active_requests gauge value on synthetic-driver L4 run matches pre-deletion baseline (zero behavioral change to anything loxilb consumes) |
 
+### Phase 9 + 9.1 Decisions (Test Suite + Coverage Closure — 2026-05-17)
+
+Single-line digests; full text in `.planning/phases/09-test-suite-narrowed/09-CONTEXT.md` + `09-VERIFICATION.md`.
+
+| Phase | ID | Decision |
+|-------|------|----------|
+| Phase 9 | D-13 | TEST-04 covers BOTH `collector` and `plugin` categories simultaneously (pkg/probes/* sits in both) |
+| Phase 9 | D-14 | Hard per-category coverage threshold = 60.0%, gated by `make test-coverage` |
+| Phase 9 | D-15 | Canonical coverage measurement is the AWS Linux g5.xlarge sweep; Darwin numbers are advisory |
+| Phase 9 | D-11 | Single atomic commit per plan |
+| Phase 9 | D-12 | Plan 09-07 scope expanded to include phase-close doc updates within the same atomic commit |
+| Phase 9 | Sweep | 2026-05-17 AWS sweep: race+fuzz PASS; coverage FAIL on all 4 categories (vllm 45.6 / collector 24.6 / export 25.6 / plugin 7.0); 6 production tests `t.Skip`'d pending redesign; status `gaps_found` — handoff to Phase 9.1 |
+| Phase 9.1 | D-01 | Quality > schedule (operator decision 2026-05-17): v1.0 release blocked on Phase 9.1; targets are full D-14 60% on **all four** categories including `plugin` |
+| Phase 9.1 | D-02 | Plugin 60% requires a real NVML / CUDA-uprobe mock framework (no GPU-hardware shortcut); multiple AWS sweep iterations are acceptable (cost approved) |
+| Phase 9.1 | D-03 | Zero `t.Skip` in production-critical paths (`pkg/aimon/vllm/reconnect_test.go`, `pkg/commonmon/monitor_test.go`); both must be redesigned not bypassed |
+| Phase 9.1 | D-04 | Phase 10 (K8s + Packaging) `Depends on` updated from Phase 9 → Phase 9.1 |
+
 ---
-*Last updated: 2026-05-16 — Phase 8.5 (Cross-Layer Correlation Simplification) closed: 269-LOC dead CrossLayerCorrelator deleted; EventCorrelator slimmed 466→~40 LOC (sync.Map + atomic counters); outEventCh / EventCh() surface removed from VLLMMarkerMonitor; CrossLayerMetrics + VLLMMetrics.CrossLayer field removed; doc retractions to PROJECT.md / REQUIREMENTS.md / ROADMAP.md; Phase 02.0.5 D-02 evidence chain amended (conclusion preserved). Net delete ~700 LOC, ~40 LOC kept (17:1 ratio). Zero customer-visible change.*
+*Last updated: 2026-05-17 — Phase 9 AWS sweep completed; race+fuzz PASS, coverage<60% on all four categories. Phase 9.1 inserted in ROADMAP between Phase 9 and Phase 10 as a dedicated coverage-closure phase; v1.0 release blocked on Phase 9.1 per operator decision (quality > schedule). PROJECT.md §Active "Fresh test suite aligned with cleaned architecture" remains unchecked until Phase 9.1 closes with all 4 categories ≥60% on the canonical Linux measurement AND zero skipped tests in production-critical paths.*
+*Previous: 2026-05-16 — Phase 8.5 (Cross-Layer Correlation Simplification) closed: 269-LOC dead CrossLayerCorrelator deleted; EventCorrelator slimmed 466→~40 LOC (sync.Map + atomic counters); outEventCh / EventCh() surface removed from VLLMMarkerMonitor; CrossLayerMetrics + VLLMMetrics.CrossLayer field removed; doc retractions to PROJECT.md / REQUIREMENTS.md / ROADMAP.md; Phase 02.0.5 D-02 evidence chain amended (conclusion preserved). Net delete ~700 LOC, ~40 LOC kept (17:1 ratio). Zero customer-visible change.*
 *Previous: 2026-05-15 — Phase 7 (Plugin Architecture) closed: DeviceDriver + ProbeProvider interfaces + sibling registries shipped; NVIDIA refactored into pkg/drivers/nvidia/; scheduler/memory/thermal reference probes landed in pkg/probes/; Phase 6 D-11 component allow-list amended (9th value `plugin`). Phase 7 Key Decisions table added.*
 *Previous: 2026-04-20 — Step 0 review: CGO-NVML wording fixed; scheduler/memory/thermal probes moved from out-of-scope to in-scope (MON-01/02/03); workload auto-discovery added (K8S-08); SEC-01 gRPC TLS, CONF-06 SIGHUP, K8S-07 CAP_BPF, PKG-08 release hosting, SUPPORT-01 platform matrix added to Active list; OpenTelemetry and Mutating Webhook explicitly listed in Out of Scope. 2026-04-25 — Phase 02.0.5 D-07 build-discipline gate added under §Constraints.*
 *Earlier: 2026-03-29 after initialization*
