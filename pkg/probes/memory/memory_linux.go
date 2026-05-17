@@ -37,6 +37,21 @@ import (
 	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/probes"
 )
 
+// ringbufReader abstracts ringbuf.Reader for testability.
+// Mirrors the seam shipped at pkg/aimon/vllm/vllm_marker_monitor.go:103-107.
+// *ringbuf.Reader (returned by ringbuf.NewReader) satisfies this interface
+// via its existing Read() (Record, error) and Close() error methods, so
+// production wiring is unchanged.
+type ringbufReader interface {
+	Read() (ringbuf.Record, error)
+	Close() error
+}
+
+// ringbufNewReader is the package-private factory indirection enabling
+// test injection. Production code uses ringbuf.NewReader; tests in
+// memory_test.go may override this var to inject a fake reader factory.
+var ringbufNewReader = ringbuf.NewReader
+
 // kprobeTarget is the kernel function the memory probe attaches to.
 // oom_kill_process runs when the kernel OOM killer selects a victim
 // task — the same hook memory.bpf.c uses.
@@ -85,7 +100,7 @@ type memoryProbe struct {
 	mu      sync.Mutex
 	objs    *memoryTraceObjects
 	link    link.Link
-	ringBuf *ringbuf.Reader
+	ringBuf ringbufReader
 	metrics *memoryMetrics
 
 	eventsDropped atomic.Uint64
@@ -118,7 +133,7 @@ func (p *memoryProbe) LoadProbes(ctx context.Context) error {
 		return fmt.Errorf("load memory BPF objects: %w", err)
 	}
 
-	rb, err := ringbuf.NewReader(objs.MemoryEvents)
+	rb, err := ringbufNewReader(objs.MemoryEvents)
 	if err != nil {
 		_ = objs.Close()
 		return fmt.Errorf("open memory ringbuf: %w", err)
