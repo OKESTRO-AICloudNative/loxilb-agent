@@ -320,7 +320,7 @@ Plans:
   6. Every code reference in every note cites `path:line` (Karpathy-style "show your work" discipline)
   7. LLM standalone test: load 5 sampled atomic notes individually into fresh LLM context, ask 3 domain questions each, all 15 answerable from the note + its directly-linked notes
   8. Two human walkthroughs (developer + user) successfully navigate to all major sub-topics within 3 hops from their MOC
-**Plans**: 10 plans
+**Plans**: 14 plans (10 original + 4 gap-closure for UAT-diagnosed issues)
 Plans:
 - [x] 09.5-01-PLAN.md — Wave 1 scaffolding: vault folders + CONVENTIONS.md + README.md + llms.txt + 7 MOC stubs + 7 templates (WAVE-2-INSERT markers seeded)
 - [x] 09.5-02-PLAN.md — Wave 2 cluster Architecture: 25 atomic notes A01-A25 (3-source data fusion + plugin interfaces + lifecycle + health + options + test seams)
@@ -332,6 +332,12 @@ Plans:
 - [x] 09.5-08-PLAN.md — Wave 2 cluster User track: 17 howto notes U01-U17 (install/build/deploy/configure/enable/reload/scrape/verify/attach)
 - [x] 09.5-09-PLAN.md — Wave 3 knowledge-graph lint: scripts/wiki_lint.py (9-check modes per RESEARCH §Validation Architecture) + make wiki-lint Makefile target
 - [x] 09.5-10-PLAN.md — Wave 4 README + walkthroughs + verification: top-level README.md update + 2 walkthrough scripts (DOC-08) + scripts/wiki_llm_sample.py (DOC-07 harness) + 09.5-VERIFICATION.md (SC-1..SC-8)
+
+**Gap closure (post-UAT 2026-05-17 — closes 7 SC-7 issues diagnosed in 09.5-HUMAN-UAT.md):**
+- [ ] 09.5-11-PLAN.md — Wave 1: cuda-uprobe alternatives section (gap 6) + vllm-marker factory-pattern sentence (gap 11) + VERIFICATION spec LRU mislabel correction (gap 7 spec-level)
+- [ ] 09.5-12-PLAN.md — Wave 1: cardinality troubleshoot counter rename + LRU drop (gaps 7+8) + cardinality-guards When-to-use section + stray-LRU polish (gaps 7+9)
+- [ ] 09.5-13-PLAN.md — Wave 1: vllm-integration application-logs Alternatives section (gap 12) + double-prom-registration sync.Once coexisting-patterns section (gap 14)
+- [ ] 09.5-14-PLAN.md — Wave 2: regenerate 4 llm_samples blobs + re-run SC-7-Q6/Q7/Q8/Q9/Q11/Q12/Q14 fresh-subagent tests + update 09.5-HUMAN-UAT.md outcomes
 
 ### Phase 10: K8s + Packaging (narrowed)
 **Goal**: The agent is distributable as a static binary, Docker image, and Helm-chart DaemonSet — with v1 K8s pod-context enrichment (cgroup parser + informer) and CAP_BPF least-privilege deployment
@@ -379,7 +385,7 @@ Phases execute in numeric order: 1 -> 2 -> 2.0.5 -> 2.1 -> 3 -> 4 -> 5 -> 6 -> 7
 | 8.5. Cross-layer correlation simplification | 1/1 | Complete   | 2026-05-16 |
 | 9. Test Suite (narrowed) | 7/7 | Complete (via Phase 9.1) | 2026-05-17 |
 | 9.1. Coverage Closure (production-ready uplift) | 7/7 | Complete (7/7 SC under amended D-14: 60% vllm+collector / 50% plugin+export with v1.1 follow-up) | 2026-05-17 |
-| 9.5. Wiki Documentation (Phase 1-9.1 wrap-up) | 10/10 | Complete   | 2026-05-17 |
+| 9.5. Wiki Documentation (Phase 1-9.1 wrap-up) | 10/14 | Gap-closure pending (4 plans 09.5-11/12/13/14 added 2026-05-17 to close 7 SC-7 issues diagnosed in HUMAN-UAT) | 2026-05-17 (original); gap closure pending |
 | 10. K8s + Packaging (narrowed) | 0/TBD | Not started — unblocked by Phase 9.1; K8S-01/03/07 + PKG-01/02/04/06/07 + SUPPORT-01 | - |
 | 11. CI (narrowed) | 0/TBD | Not started — CICD-01/02/03/05/07 | - |
 
