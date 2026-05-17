@@ -3,15 +3,15 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: Scope-frozen v1.0 (testbed validation + narrowed test/pkg/CI)
 status: executing
-stopped_at: "Phase 9 verification gaps_found (race+fuzz PASS, coverage<60% on all 4 categories); Phase 9.1 inserted in ROADMAP — ready for /gsd:plan-phase 9.1"
-last_updated: "2026-05-17T01:30:00.000Z"
-last_activity: 2026-05-17 -- Phase 9 AWS sweep executed (race PASS, fuzz PASS, coverage FAIL); Phase 9.1 inserted
+stopped_at: "Phase 9 context gathered (16 decisions across 4 gray areas; ready for /gsd:plan-phase 9)"
+last_updated: "2026-05-17T02:30:16.269Z"
+last_activity: 2026-05-17 -- Phase 9.1 execution started
 progress:
   total_phases: 15
   completed_phases: 8
-  total_plans: 80
+  total_plans: 87
   completed_plans: 65
-  percent: 60
+  percent: 53
 ---
 
 # Project State
@@ -21,14 +21,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-29)
 
 **Core value:** Reliably collect GPU metrics, correlate with inference stages, and expose actionable health data to loxilb -- with clean architecture extensible to NPU/IPU hardware.
-**Current focus:** Phase 09.1 — Coverage Closure (production-ready uplift; v1.0 release blocker)
+**Current focus:** Phase 9.1 — Coverage Closure (production-ready uplift)
 
 ## Current Position
 
-Phase: 09 (test-suite-narrowed) — VERIFICATION gaps_found
-Plan: 6/7 executed + sweep run; verification status `gaps_found`; handoff to Phase 9.1
-Status: AWS canonical Linux sweep complete 2026-05-17 — race+fuzz PASS, coverage<60% on all 4 categories. Phase 9.1 inserted in ROADMAP between Phase 9 and Phase 10. v1.0 release blocked on Phase 9.1.
-Last activity: 2026-05-17 -- Phase 9 AWS sweep executed (race PASS, fuzz PASS, coverage FAIL); 09-VERIFICATION.md written; Phase 9.1 inserted in ROADMAP — ready for /gsd:plan-phase 9.1
+Phase: 9.1 (Coverage Closure (production-ready uplift)) — EXECUTING
+Plan: 1 of 7
+Status: Executing Phase 9.1
+Last activity: 2026-05-17 -- Phase 9.1 execution started
 
 ### Phase 9 close notes
 
