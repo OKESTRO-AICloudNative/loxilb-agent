@@ -21,12 +21,15 @@ package memory
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/link"
 	"github.com/cilium/ebpf/ringbuf"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/goleak"
@@ -399,9 +402,170 @@ func TestMemoryProbe_ReadEvents_ContextCancel(t *testing.T) {
 	}
 }
 
-// TestMemoryProbe_ReadEvents_RingbufClosed verifies the
-// ringbuf.ErrClosed exit path (memory_linux.go:233-241) when the reader
-// is closed externally (no ctx cancel). readEvents must return nil.
+// fakeKprobeLink is a programmable kprobeLink stand-in satisfying the
+// package-private 1-method kprobeLink interface in memory_linux.go. The
+// Close-only surface is sufficient because DetachProbes is the only
+// site that calls into the link from production code. Per the
+// sibling-symmetry rule (09.1-PATTERNS.md S4), this fake is intentionally
+// duplicated in scheduler_test.go and thermal_test.go rather than shared.
+type fakeKprobeLink struct {
+	closeErr   error
+	closeCount atomic.Int32
+}
+
+func (f *fakeKprobeLink) Close() error {
+	f.closeCount.Add(1)
+	return f.closeErr
+}
+
+// withSwappedBPFLoader replaces the package-private bpfLoadObjects var
+// with the supplied stub for the duration of the test, restoring the
+// original at t.Cleanup. Sequential execution (no t.Parallel) is the
+// safety contract — mirrors 9.1-03's var-swap discipline (T-09.1-03-03).
+func withSwappedBPFLoader(t *testing.T, stub func(obj interface{}, opts *ebpf.CollectionOptions) error) {
+	t.Helper()
+	orig := bpfLoadObjects
+	t.Cleanup(func() { bpfLoadObjects = orig })
+	bpfLoadObjects = stub
+}
+
+// withSwappedRingbufNewReader replaces ringbufNewReader for the duration
+// of the test, restoring at t.Cleanup.
+func withSwappedRingbufNewReader(t *testing.T, stub func(*ebpf.Map) (*ringbuf.Reader, error)) {
+	t.Helper()
+	orig := ringbufNewReader
+	t.Cleanup(func() { ringbufNewReader = orig })
+	ringbufNewReader = stub
+}
+
+// withSwappedLinkKprobe replaces linkKprobe for the duration of the test,
+// restoring at t.Cleanup.
+func withSwappedLinkKprobe(t *testing.T, stub func(string, *ebpf.Program, *link.KprobeOptions) (kprobeLink, error)) {
+	t.Helper()
+	orig := linkKprobe
+	t.Cleanup(func() { linkKprobe = orig })
+	linkKprobe = stub
+}
+
+// TestMemoryProbe_LoadProbes_Success verifies the happy-path LoadProbes
+// flow (memory_linux.go:124-145) with both seams swapped: the BPF loader
+// stub returns nil leaving objs zero-valued, the ringbuf factory stub
+// returns a non-nil fake reader. Post-condition: p.objs and p.ringBuf
+// are both set, and a second call is a no-op (idempotency contract).
+//
+// Sibling-symmetric with TestSchedulerProbe_LoadProbes_Success and
+// TestThermalProbe_LoadProbes_Success.
+func TestMemoryProbe_LoadProbes_Success(t *testing.T) {
+	var loaderCalls int32
+	withSwappedBPFLoader(t, func(obj interface{}, opts *ebpf.CollectionOptions) error {
+		atomic.AddInt32(&loaderCalls, 1)
+		return nil
+	})
+	withSwappedRingbufNewReader(t, func(_ *ebpf.Map) (*ringbuf.Reader, error) {
+		// Returning a typed-nil *ringbuf.Reader is fine here — the
+		// LoadProbes contract only checks the error; the reader is
+		// stashed in p.ringBuf via the interface, never dereferenced
+		// in this test.
+		return nil, nil
+	})
+
+	p := &memoryProbe{metrics: newMemoryMetrics()}
+	require.NoError(t, p.LoadProbes(context.Background()))
+	require.NotNil(t, p.objs, "objs must be set after successful LoadProbes")
+	require.Equal(t, int32(1), atomic.LoadInt32(&loaderCalls))
+
+	// Idempotency: a second call must be a no-op (loader NOT called again).
+	require.NoError(t, p.LoadProbes(context.Background()))
+	require.Equal(t, int32(1), atomic.LoadInt32(&loaderCalls), "LoadProbes must be idempotent (loader called exactly once)")
+}
+
+// TestMemoryProbe_LoadProbes_LoaderError verifies the loader error path
+// (memory_linux.go:132-134): bpfLoadObjects returns a sentinel; LoadProbes
+// must wrap it with "load memory BPF objects".
+func TestMemoryProbe_LoadProbes_LoaderError(t *testing.T) {
+	sentinel := errors.New("loader fault")
+	withSwappedBPFLoader(t, func(_ interface{}, _ *ebpf.CollectionOptions) error {
+		return sentinel
+	})
+
+	p := &memoryProbe{metrics: newMemoryMetrics()}
+	err := p.LoadProbes(context.Background())
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "load memory BPF objects", "error must be wrapped with probe identity")
+	require.ErrorIs(t, err, sentinel, "wrapped error must preserve the sentinel via %w")
+	require.Nil(t, p.objs, "objs must remain nil on loader error")
+}
+
+// TestMemoryProbe_AttachProbes_NotLoaded verifies the guard at
+// memory_linux.go:153-155: calling AttachProbes without a prior
+// successful LoadProbes returns "memory probe not loaded".
+func TestMemoryProbe_AttachProbes_NotLoaded(t *testing.T) {
+	p := &memoryProbe{metrics: newMemoryMetrics()}
+	err := p.AttachProbes(context.Background())
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "not loaded", "must guard against unloaded probe")
+}
+
+// TestMemoryProbe_AttachProbes_KprobeError verifies the kprobe error wrap
+// at memory_linux.go:160-162: when linkKprobe returns a sentinel,
+// AttachProbes wraps it with "attach memory kprobe".
+func TestMemoryProbe_AttachProbes_KprobeError(t *testing.T) {
+	withSwappedBPFLoader(t, func(_ interface{}, _ *ebpf.CollectionOptions) error { return nil })
+	withSwappedRingbufNewReader(t, func(_ *ebpf.Map) (*ringbuf.Reader, error) { return nil, nil })
+	sentinel := errors.New("kprobe attach failed")
+	withSwappedLinkKprobe(t, func(_ string, _ *ebpf.Program, _ *link.KprobeOptions) (kprobeLink, error) {
+		return nil, sentinel
+	})
+
+	p := &memoryProbe{metrics: newMemoryMetrics()}
+	require.NoError(t, p.LoadProbes(context.Background()))
+
+	err := p.AttachProbes(context.Background())
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "attach memory kprobe", "error must be wrapped with probe + operation identity")
+	require.ErrorIs(t, err, sentinel)
+	require.Nil(t, p.link, "link must remain nil on kprobe error")
+}
+
+// TestMemoryProbe_AttachProbes_Success verifies the happy-path AttachProbes
+// flow: LoadProbes succeeds, linkKprobe returns a fake link, and the
+// second call is a no-op (idempotency contract from memory_linux.go:156-158).
+func TestMemoryProbe_AttachProbes_Success(t *testing.T) {
+	withSwappedBPFLoader(t, func(_ interface{}, _ *ebpf.CollectionOptions) error { return nil })
+	withSwappedRingbufNewReader(t, func(_ *ebpf.Map) (*ringbuf.Reader, error) { return nil, nil })
+
+	fake := &fakeKprobeLink{}
+	var kprobeCalls int32
+	withSwappedLinkKprobe(t, func(_ string, _ *ebpf.Program, _ *link.KprobeOptions) (kprobeLink, error) {
+		atomic.AddInt32(&kprobeCalls, 1)
+		return fake, nil
+	})
+
+	p := &memoryProbe{metrics: newMemoryMetrics()}
+	require.NoError(t, p.LoadProbes(context.Background()))
+	require.NoError(t, p.AttachProbes(context.Background()))
+	require.NotNil(t, p.link, "link must be set after successful AttachProbes")
+	require.Equal(t, int32(1), atomic.LoadInt32(&kprobeCalls))
+
+	// Idempotency: second AttachProbes is a no-op.
+	require.NoError(t, p.AttachProbes(context.Background()))
+	require.Equal(t, int32(1), atomic.LoadInt32(&kprobeCalls), "AttachProbes must be idempotent (linkKprobe called exactly once)")
+}
+
+// TestMemoryProbe_Start_NotLoaded verifies the soft-failure exit at
+// memory_linux.go:203-212: when the probe has not been loaded (ringBuf
+// nil), Start logs a warning and returns nil — it MUST NOT cancel the
+// parent errgroup. This is the "degrade and continue" contract.
+func TestMemoryProbe_Start_NotLoaded(t *testing.T) {
+	defer goleak.VerifyNone(t)
+
+	p := &memoryProbe{metrics: newMemoryMetrics()}
+	sink := &captureSink{}
+	err := p.Start(context.Background(), sink)
+	require.NoError(t, err, "Start on unloaded probe must return nil (soft failure)")
+	require.Equal(t, 0, sink.len(), "no events must be delivered when probe is not loaded")
+}
+
 func TestMemoryProbe_ReadEvents_RingbufClosed(t *testing.T) {
 	defer goleak.VerifyNone(t)
 

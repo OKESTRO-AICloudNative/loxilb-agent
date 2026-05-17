@@ -30,6 +30,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/link"
 	"github.com/cilium/ebpf/ringbuf"
 	"github.com/prometheus/client_golang/prometheus"
@@ -47,10 +48,34 @@ type ringbufReader interface {
 	Close() error
 }
 
+// kprobeLink abstracts link.Link for testability. We only call Close()
+// from DetachProbes, so a 1-method interface suffices and avoids the
+// unexported isLink() that prevents non-link-package fakes. link.Link
+// satisfies this interface via its existing Close() error method, so
+// production wiring is unchanged.
+type kprobeLink interface {
+	Close() error
+}
+
 // ringbufNewReader is the package-private factory indirection enabling
 // test injection. Production code uses ringbuf.NewReader; tests in
 // scheduler_test.go may override this var to inject a fake reader factory.
 var ringbufNewReader = ringbuf.NewReader
+
+// bpfLoadObjects is the package-private factory indirection enabling
+// test injection of the BPF-object loader. Production code uses
+// loadSchedTraceObjects (bpf2go-generated); tests may override.
+var bpfLoadObjects = loadSchedTraceObjects
+
+// linkKprobe is the package-private factory indirection enabling
+// test injection of link.Kprobe. Production code uses link.Kprobe;
+// tests may override to return a fake kprobeLink. The adapter pattern
+// is needed because the production link.Kprobe returns link.Link (which
+// has an unexported isLink() method) — we narrow to kprobeLink at the
+// seam so tests can inject a Close-only fake.
+var linkKprobe = func(symbol string, prog *ebpf.Program, opts *link.KprobeOptions) (kprobeLink, error) {
+	return link.Kprobe(symbol, prog, opts)
+}
 
 // kprobeTarget is the kernel function the scheduler probe attaches to.
 // finish_task_switch runs after a context switch completes, in the
@@ -96,7 +121,7 @@ var _ probes.ProbeProvider = (*schedulerProbe)(nil)
 type schedulerProbe struct {
 	mu      sync.Mutex
 	objs    *schedTraceObjects
-	link    link.Link
+	link    kprobeLink
 	ringBuf ringbufReader
 	metrics *schedulerMetrics
 
@@ -126,7 +151,7 @@ func (p *schedulerProbe) LoadProbes(ctx context.Context) error {
 	}
 
 	objs := &schedTraceObjects{}
-	if err := loadSchedTraceObjects(objs, nil); err != nil {
+	if err := bpfLoadObjects(objs, nil); err != nil {
 		return fmt.Errorf("load scheduler BPF objects: %w", err)
 	}
 
@@ -153,7 +178,7 @@ func (p *schedulerProbe) AttachProbes(ctx context.Context) error {
 	if p.link != nil {
 		return nil
 	}
-	kp, err := link.Kprobe(kprobeTarget, p.objs.SchedulerSwitch, nil)
+	kp, err := linkKprobe(kprobeTarget, p.objs.SchedulerSwitch, nil)
 	if err != nil {
 		return fmt.Errorf("attach scheduler kprobe %q: %w", kprobeTarget, err)
 	}

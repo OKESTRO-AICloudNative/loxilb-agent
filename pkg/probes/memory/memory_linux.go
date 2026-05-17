@@ -30,6 +30,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/link"
 	"github.com/cilium/ebpf/ringbuf"
 	"github.com/prometheus/client_golang/prometheus"
@@ -47,10 +48,34 @@ type ringbufReader interface {
 	Close() error
 }
 
+// kprobeLink abstracts link.Link for testability. We only call Close()
+// from DetachProbes, so a 1-method interface suffices and avoids the
+// unexported isLink() that prevents non-link-package fakes. link.Link
+// satisfies this interface via its existing Close() error method, so
+// production wiring is unchanged.
+type kprobeLink interface {
+	Close() error
+}
+
 // ringbufNewReader is the package-private factory indirection enabling
 // test injection. Production code uses ringbuf.NewReader; tests in
 // memory_test.go may override this var to inject a fake reader factory.
 var ringbufNewReader = ringbuf.NewReader
+
+// bpfLoadObjects is the package-private factory indirection enabling
+// test injection of the BPF-object loader. Production code uses
+// loadMemoryTraceObjects (bpf2go-generated); tests may override.
+var bpfLoadObjects = loadMemoryTraceObjects
+
+// linkKprobe is the package-private factory indirection enabling
+// test injection of link.Kprobe. Production code uses link.Kprobe;
+// tests may override to return a fake kprobeLink. The adapter pattern
+// is needed because the production link.Kprobe returns link.Link (which
+// has an unexported isLink() method) — we narrow to kprobeLink at the
+// seam so tests can inject a Close-only fake.
+var linkKprobe = func(symbol string, prog *ebpf.Program, opts *link.KprobeOptions) (kprobeLink, error) {
+	return link.Kprobe(symbol, prog, opts)
+}
 
 // kprobeTarget is the kernel function the memory probe attaches to.
 // oom_kill_process runs when the kernel OOM killer selects a victim
@@ -99,7 +124,7 @@ var _ probes.ProbeProvider = (*memoryProbe)(nil)
 type memoryProbe struct {
 	mu      sync.Mutex
 	objs    *memoryTraceObjects
-	link    link.Link
+	link    kprobeLink
 	ringBuf ringbufReader
 	metrics *memoryMetrics
 
@@ -129,7 +154,7 @@ func (p *memoryProbe) LoadProbes(ctx context.Context) error {
 	}
 
 	objs := &memoryTraceObjects{}
-	if err := loadMemoryTraceObjects(objs, nil); err != nil {
+	if err := bpfLoadObjects(objs, nil); err != nil {
 		return fmt.Errorf("load memory BPF objects: %w", err)
 	}
 
@@ -156,7 +181,7 @@ func (p *memoryProbe) AttachProbes(ctx context.Context) error {
 	if p.link != nil {
 		return nil
 	}
-	kp, err := link.Kprobe(kprobeTarget, p.objs.MemoryOomKill, nil)
+	kp, err := linkKprobe(kprobeTarget, p.objs.MemoryOomKill, nil)
 	if err != nil {
 		return fmt.Errorf("attach memory kprobe %q: %w", kprobeTarget, err)
 	}

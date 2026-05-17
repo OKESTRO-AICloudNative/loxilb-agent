@@ -21,12 +21,15 @@ package thermal
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/link"
 	"github.com/cilium/ebpf/ringbuf"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/goleak"
@@ -370,9 +373,141 @@ func TestThermalProbe_ReadEvents_ContextCancel(t *testing.T) {
 	}
 }
 
-// TestThermalProbe_ReadEvents_RingbufClosed verifies the
-// ringbuf.ErrClosed exit path. Sibling-symmetric with
-// TestMemoryProbe_ReadEvents_RingbufClosed.
+// fakeKprobeLink is a programmable kprobeLink stand-in satisfying the
+// package-private 1-method kprobeLink interface in thermal_linux.go.
+// Per the sibling-symmetry rule (09.1-PATTERNS.md S4), this fake is
+// intentionally duplicated here rather than shared with memory_test.go
+// / scheduler_test.go.
+type fakeKprobeLink struct {
+	closeErr   error
+	closeCount atomic.Int32
+}
+
+func (f *fakeKprobeLink) Close() error {
+	f.closeCount.Add(1)
+	return f.closeErr
+}
+
+// withSwappedBPFLoader replaces the package-private bpfLoadObjects var
+// with the supplied stub for the duration of the test, restoring at
+// t.Cleanup. Sequential execution (no t.Parallel) is the safety contract.
+func withSwappedBPFLoader(t *testing.T, stub func(obj interface{}, opts *ebpf.CollectionOptions) error) {
+	t.Helper()
+	orig := bpfLoadObjects
+	t.Cleanup(func() { bpfLoadObjects = orig })
+	bpfLoadObjects = stub
+}
+
+func withSwappedRingbufNewReader(t *testing.T, stub func(*ebpf.Map) (*ringbuf.Reader, error)) {
+	t.Helper()
+	orig := ringbufNewReader
+	t.Cleanup(func() { ringbufNewReader = orig })
+	ringbufNewReader = stub
+}
+
+func withSwappedLinkKprobe(t *testing.T, stub func(string, *ebpf.Program, *link.KprobeOptions) (kprobeLink, error)) {
+	t.Helper()
+	orig := linkKprobe
+	t.Cleanup(func() { linkKprobe = orig })
+	linkKprobe = stub
+}
+
+// TestThermalProbe_LoadProbes_Success verifies the happy-path LoadProbes
+// flow (thermal_linux.go:123-144). Sibling-symmetric with
+// TestMemoryProbe_LoadProbes_Success.
+func TestThermalProbe_LoadProbes_Success(t *testing.T) {
+	var loaderCalls int32
+	withSwappedBPFLoader(t, func(_ interface{}, _ *ebpf.CollectionOptions) error {
+		atomic.AddInt32(&loaderCalls, 1)
+		return nil
+	})
+	withSwappedRingbufNewReader(t, func(_ *ebpf.Map) (*ringbuf.Reader, error) { return nil, nil })
+
+	p := &thermalProbe{metrics: newThermalMetrics()}
+	require.NoError(t, p.LoadProbes(context.Background()))
+	require.NotNil(t, p.objs)
+	require.Equal(t, int32(1), atomic.LoadInt32(&loaderCalls))
+
+	require.NoError(t, p.LoadProbes(context.Background()))
+	require.Equal(t, int32(1), atomic.LoadInt32(&loaderCalls), "LoadProbes must be idempotent")
+}
+
+// TestThermalProbe_LoadProbes_LoaderError verifies the loader error wrap.
+// Sibling-symmetric with TestMemoryProbe_LoadProbes_LoaderError.
+func TestThermalProbe_LoadProbes_LoaderError(t *testing.T) {
+	sentinel := errors.New("loader fault")
+	withSwappedBPFLoader(t, func(_ interface{}, _ *ebpf.CollectionOptions) error { return sentinel })
+
+	p := &thermalProbe{metrics: newThermalMetrics()}
+	err := p.LoadProbes(context.Background())
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "load thermal BPF objects")
+	require.ErrorIs(t, err, sentinel)
+	require.Nil(t, p.objs)
+}
+
+// TestThermalProbe_AttachProbes_NotLoaded verifies the unloaded-probe guard.
+func TestThermalProbe_AttachProbes_NotLoaded(t *testing.T) {
+	p := &thermalProbe{metrics: newThermalMetrics()}
+	err := p.AttachProbes(context.Background())
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "not loaded")
+}
+
+// TestThermalProbe_AttachProbes_KprobeError verifies the kprobe error wrap.
+func TestThermalProbe_AttachProbes_KprobeError(t *testing.T) {
+	withSwappedBPFLoader(t, func(_ interface{}, _ *ebpf.CollectionOptions) error { return nil })
+	withSwappedRingbufNewReader(t, func(_ *ebpf.Map) (*ringbuf.Reader, error) { return nil, nil })
+	sentinel := errors.New("kprobe attach failed")
+	withSwappedLinkKprobe(t, func(_ string, _ *ebpf.Program, _ *link.KprobeOptions) (kprobeLink, error) {
+		return nil, sentinel
+	})
+
+	p := &thermalProbe{metrics: newThermalMetrics()}
+	require.NoError(t, p.LoadProbes(context.Background()))
+
+	err := p.AttachProbes(context.Background())
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "attach thermal kprobe")
+	require.ErrorIs(t, err, sentinel)
+	require.Nil(t, p.link)
+}
+
+// TestThermalProbe_AttachProbes_Success verifies the happy-path AttachProbes
+// + idempotency.
+func TestThermalProbe_AttachProbes_Success(t *testing.T) {
+	withSwappedBPFLoader(t, func(_ interface{}, _ *ebpf.CollectionOptions) error { return nil })
+	withSwappedRingbufNewReader(t, func(_ *ebpf.Map) (*ringbuf.Reader, error) { return nil, nil })
+
+	fake := &fakeKprobeLink{}
+	var kprobeCalls int32
+	withSwappedLinkKprobe(t, func(_ string, _ *ebpf.Program, _ *link.KprobeOptions) (kprobeLink, error) {
+		atomic.AddInt32(&kprobeCalls, 1)
+		return fake, nil
+	})
+
+	p := &thermalProbe{metrics: newThermalMetrics()}
+	require.NoError(t, p.LoadProbes(context.Background()))
+	require.NoError(t, p.AttachProbes(context.Background()))
+	require.NotNil(t, p.link)
+	require.Equal(t, int32(1), atomic.LoadInt32(&kprobeCalls))
+
+	require.NoError(t, p.AttachProbes(context.Background()))
+	require.Equal(t, int32(1), atomic.LoadInt32(&kprobeCalls), "AttachProbes must be idempotent")
+}
+
+// TestThermalProbe_Start_NotLoaded verifies the soft-failure exit when
+// the probe has not been loaded.
+func TestThermalProbe_Start_NotLoaded(t *testing.T) {
+	defer goleak.VerifyNone(t)
+
+	p := &thermalProbe{metrics: newThermalMetrics()}
+	sink := &captureSink{}
+	err := p.Start(context.Background(), sink)
+	require.NoError(t, err, "Start on unloaded probe must return nil (soft failure)")
+	require.Equal(t, 0, sink.len())
+}
+
 func TestThermalProbe_ReadEvents_RingbufClosed(t *testing.T) {
 	defer goleak.VerifyNone(t)
 
