@@ -185,7 +185,23 @@ metrics. Notes are grouped by cluster; within each cluster, follow the
 ### How-tos for contributors
 
 <!-- WAVE-2-INSERT cluster-8 -->
-_(empty — populated by plan 9.5-08)_
+- [[howto-build-from-source]] — build the eBPF + Go binary from source (primary developer recipe)
+- [[howto-install-baremetal]] — install agent + systemd unit on a bare-metal Linux + NVIDIA host
+- [[howto-deploy-daemonset]] — deploy the agent as a privileged K8s DaemonSet
+- [[howto-deploy-with-helm]] — Phase 10 Helm chart placeholder (status: experimental)
+- [[howto-deploy-bare-gpu-docker]] — run the agent in plain Docker on a non-K8s GPU node
+- [[howto-configure-yaml]] — configure the agent via YAML
+- [[howto-configure-cli-flags]] — configure via cobra CLI flags
+- [[howto-configure-env-vars]] — narrow Phase 5 CONF-03 env-var surface
+- [[howto-enable-vllm-monitoring]] — enable vLLM observation end-to-end
+- [[howto-enable-probes]] — enable Phase 7 scheduler / memory / thermal probe plugins
+- [[howto-enable-mcp-server]] — enable the MCP server (Phase 6 PROD-06)
+- [[howto-enable-tls-mtls]] — enable opt-in TLS or mTLS on the gRPC endpoint
+- [[howto-reload-config-sighup]] — apply config changes via SIGHUP (8-key allow-list)
+- [[howto-scrape-prometheus]] — wire a Prometheus scrape against the agent
+- [[howto-import-grafana-dashboards]] — load the 10 bundled Grafana dashboards
+- [[howto-verify-installation]] — five-check post-install verification
+- [[howto-attach-to-running-vllm-pod]] — bring a running vLLM pod under observation
 
 ## Conventions
 
