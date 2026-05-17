@@ -12,7 +12,7 @@ related:
   - "[[health-score-algorithm]]"
 tags: [concept, ebpf, nvml, kubernetes]
 sources:
-  - CLAUDE.md
+  - pkg/gpumon/CLAUDE.md
   - pkg/drivers/nvidia/nvml_linux.go
 phase_introduced: 1
 ---
@@ -65,8 +65,10 @@ type assertions. The renormalized weighted sum is the routing-decision
 input loxilb consumes over gRPC. See [[health-score-algorithm]] for the
 exact formula.
 
-CLAUDE.md §Multi-Source Data Fusion is the canonical text-form
-description of the same three-way join.
+The post-Phase-7 inventory at `pkg/gpumon/CLAUDE.md` is the canonical
+text-form description of where each data source lands (gpumon owns
+fusion; drivers own NVML; commonmon and probes packages own kernel
+events) after the Phase 7 PLUG-05 relocation.
 
 ## See also
 

@@ -13,7 +13,7 @@ related:
   - "[[plugin-architecture]]"
 tags: [concept, ebpf, phase-1]
 sources:
-  - CLAUDE.md
+  - pkg/gpumon/CLAUDE.md
   - pkg/gpumon/monitor.go:75-135
 phase_introduced: 1
 ---
@@ -56,12 +56,15 @@ It composes:
 - a `PrometheusExporter` and `GRPCServer` for the integration layer
   (`pkg/gpumon/monitor.go:79-80`).
 
-The three-layer diagram in `CLAUDE.md` §Architecture Components shows the
-canonical data flow: BPF kprobes/uprobes write per-CPU map entries and
-ringbuf events → the control plane reads + aggregates them, correlates
-with NVML (`pkg/drivers/nvidia/nvml_linux.go`) and Kubernetes state, runs
-health scoring, and serves the results over gRPC (50051), Prometheus
-(9090), and the MCP transport (8888).
+The three-layer data flow is canonical: BPF kprobes/uprobes write
+per-CPU map entries and ringbuf events → the control plane reads +
+aggregates them, correlates with NVML (`pkg/drivers/nvidia/nvml_linux.go`)
+and Kubernetes state, runs health scoring, and serves the results over
+gRPC (50051), Prometheus (9090), and the MCP transport (8888). The
+post-Phase-7 file inventory at `pkg/gpumon/CLAUDE.md` enumerates the
+orchestrator + exporter + gRPC + health-scoring surfaces that the
+control plane now owns after the NVIDIA-specific code relocated to
+`pkg/drivers/nvidia/`.
 
 The orchestrator does NOT import `pkg/drivers/nvidia` directly — that
 would be a circular import. Instead, `main.go` constructs concrete
