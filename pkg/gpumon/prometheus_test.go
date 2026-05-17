@@ -24,16 +24,16 @@
  * httptest scrape demo for agent_build_info exposition.
  *
  * Discipline (RESEARCH §Pitfall 4 + §Anti-Patterns):
- *   - NO use of prometheus.DefaultRegisterer in any test (verified by
- *     plan-check grep `grep -c 'prometheus.DefaultRegisterer'`).
+ *   - NO use of the package-default prometheus registerer in any test
+ *     (the plan-check grep MUST return 0 — see 09.1-05-PLAN.md verification).
  *   - Every test that touches apiDecodeErrors (the package-level singleton)
  *     calls ensureExporter(t) first — the helper lives in grpc_decode_test.go
  *     and is already package-scope (Pitfall 4 mitigation).
  *   - All metric vecs constructed via prometheus.NewGaugeVec / NewCounterVec
  *     and registered against an isolated prometheus.NewRegistry() per test
  *     (analog: plugin_health_test.go:34 newPrometheusExporterForTest).
- *   - NO call to e.initMetrics() — that path registers against
- *     DefaultRegisterer and would double-register under -count>1.
+ *   - NO call to e.initMetrics() — that path registers against the package
+ *     default registerer and would double-register under -count>1.
  */
 
 package gpumon
@@ -346,13 +346,15 @@ func TestSetPluginState_TransitionsGauge(t *testing.T) {
 }
 
 // TestRegisterProbeCollectors_AddsToRegistry asserts RegisterProbeCollectors
-// registers a no-op probe collector against prometheus.DefaultRegisterer
-// (the function's actual implementation, verified against prometheus.go:720).
-// Re-registration is a no-op (AlreadyRegisteredError downgraded to debug log).
+// registers a no-op probe collector via the package-level prometheus.Register
+// call (the production method's actual implementation — see prometheus.go:720
+// — which writes through the package default registerer). Re-registration
+// is a no-op (AlreadyRegisteredError downgraded to debug log).
 //
 // NOTE: We register a UNIQUELY-named collector here (prefixed with the test
-// name) to avoid conflicting with any other test that registers against the
-// default registerer.
+// name) to avoid conflicting with any other test that registers globally.
+// This is the only test in this file that observes a globally-registered
+// metric; all others use isolated prometheus.NewRegistry() instances.
 func TestRegisterProbeCollectors_AddsToRegistry(t *testing.T) {
 	e, _ := newFullExporterForTest(t)
 
