@@ -131,7 +131,25 @@
 ## How-tos
 
 <!-- WAVE-2-INSERT cluster-8 -->
-_(empty — populated by plan 9.5-08)_
+- [Install on a bare-metal Linux + NVIDIA host](howto/howto-install-baremetal.md): install agent + systemd unit via scripts/install_gpu_agent.sh
+- [Build from source](howto/howto-build-from-source.md): build the eBPF + Go binary from source via the Makefile
+- [Deploy as a Kubernetes DaemonSet](howto/howto-deploy-daemonset.md): primary K8s deployment recipe — apply namespace + RBAC + ConfigMap + DaemonSet
+- [Deploy with Helm (Phase 10 placeholder)](howto/howto-deploy-with-helm.md): status: experimental — falls back to manifests/daemonset.yaml until the chart ships
+- [Deploy in bare Docker on a GPU node](howto/howto-deploy-bare-gpu-docker.md): docker run with --gpus all + privileged + host PID/network for non-K8s nodes
+- [Configure via YAML](howto/howto-configure-yaml.md): canonical declarative config path through manifests/configmap.yaml
+- [Configure via CLI flags](howto/howto-configure-cli-flags.md): cobra CLI flags (highest precedence in CLI > env > YAML > default)
+- [Configure via environment variables](howto/howto-configure-env-vars.md): narrow Phase 5 CONF-03 env-var surface — LOXILB_AGENT_LOXILB_GRPC_ENDPOINT only
+- [Enable vLLM monitoring](howto/howto-enable-vllm-monitoring.md): turn on --enable-vllm-monitoring + LD_PRELOAD libvllm_markers.so into vLLM
+- [Enable Phase 7 probes](howto/howto-enable-probes.md): enable scheduler / memory / thermal ProbeProvider plugins
+- [Enable the MCP server](howto/howto-enable-mcp-server.md): bring up the embedded MCP server (stdio or http transport)
+- [Enable TLS or mTLS on the gRPC endpoint](howto/howto-enable-tls-mtls.md): Phase 6 SEC-01 opt-in TLS / mTLS for the gRPC :50051 surface
+- [Reload config via SIGHUP](howto/howto-reload-config-sighup.md): apply config changes live for the 8-key Phase 5 CONF-06 allow-list
+- [Scrape the agent's Prometheus metrics](howto/howto-scrape-prometheus.md): wire Prometheus to the agent via annotation-based pod discovery or static targets
+- [Import the bundled Grafana dashboards](howto/howto-import-grafana-dashboards.md): load 10 prebuilt dashboards via provisioning or manual import
+- [Verify a fresh agent installation](howto/howto-verify-installation.md): five-check post-install verification — metrics + healthz + readyz + bpftool + effective-configuration banner
+- [Attach to a running vLLM pod](howto/howto-attach-to-running-vllm-pod.md): bring an already-running vLLM workload under observation by restarting with LD_PRELOAD
+- [Add a new DeviceDriver plugin](howto/howto-add-new-driver.md): 9-step recipe for adding a vendor GPU driver (AMD, Intel, future accelerators) under the Phase 7 plugin model
+- [Add a new ProbeProvider plugin](howto/howto-add-new-probe.md): 10-step recipe for adding a kprobe / uprobe ProbeProvider plugin
 
 ## Troubleshooting
 

@@ -50,7 +50,8 @@ Symptom-driven diagnostic how-tos: start from what you observe and walk
 toward the fix.
 
 <!-- WAVE-2-INSERT cluster-8 -->
-_(empty — populated by plan 9.5-08)_
+- [[howto-verify-installation]] — five-check post-install verification (metrics + healthz + readyz + bpftool + banner); the bridge from "did I install correctly?" into the troubleshooting cluster
+- [[howto-reload-config-sighup]] — apply SIGHUP-safe config changes live; reload is the right diagnostic before reaching for a restart
 
 ## Conventions
 

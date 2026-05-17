@@ -76,7 +76,23 @@ into Prometheus or routing decisions to flow into loxilb, start here.
 ### How-tos for operators
 
 <!-- WAVE-2-INSERT cluster-8 -->
-_(empty — populated by plan 9.5-08)_
+- [[howto-install-baremetal]] — install agent + systemd unit on a bare-metal Linux + NVIDIA host
+- [[howto-build-from-source]] — build the eBPF + Go binary from source via the Makefile
+- [[howto-deploy-daemonset]] — deploy the agent as a privileged K8s DaemonSet (primary K8s recipe)
+- [[howto-deploy-with-helm]] — Phase 10 Helm chart placeholder (status: experimental — fall back to daemonset)
+- [[howto-deploy-bare-gpu-docker]] — run the agent in plain Docker on a non-K8s GPU node
+- [[howto-configure-yaml]] — configure the agent via YAML (canonical declarative path)
+- [[howto-configure-cli-flags]] — configure via cobra CLI flags (highest precedence)
+- [[howto-configure-env-vars]] — narrow Phase 5 CONF-03 env-var surface (LOXILB_AGENT_LOXILB_GRPC_ENDPOINT)
+- [[howto-enable-vllm-monitoring]] — enable vLLM observation end-to-end (agent flag + LD_PRELOAD)
+- [[howto-enable-probes]] — enable Phase 7 scheduler / memory / thermal probe plugins
+- [[howto-enable-mcp-server]] — enable the MCP server (Phase 6 PROD-06)
+- [[howto-enable-tls-mtls]] — enable opt-in TLS or mTLS on the gRPC endpoint (Phase 6 SEC-01)
+- [[howto-reload-config-sighup]] — apply config changes via SIGHUP (8-key allow-list)
+- [[howto-scrape-prometheus]] — wire a Prometheus scrape against the agent
+- [[howto-import-grafana-dashboards]] — load the 10 bundled Grafana dashboards
+- [[howto-verify-installation]] — five-check post-install verification (metrics + healthz + readyz + bpftool + banner)
+- [[howto-attach-to-running-vllm-pod]] — bring a running vLLM pod under observation (restart with LD_PRELOAD)
 
 ## Conventions
 

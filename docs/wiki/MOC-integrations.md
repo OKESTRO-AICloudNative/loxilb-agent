@@ -48,7 +48,12 @@ Integration how-tos: step-by-step recipes for wiring the agent to vLLM,
 Triton, Kubernetes, Grafana, and loxilb in production.
 
 <!-- WAVE-2-INSERT cluster-8 -->
-_(empty — populated by plan 9.5-08)_
+- [[howto-enable-vllm-monitoring]] — wire vLLM observation end-to-end (agent flag + LD_PRELOAD)
+- [[howto-enable-mcp-server]] — bring up the MCP server for an MCP-capable client (stdio or http)
+- [[howto-enable-tls-mtls]] — secure the gRPC endpoint with TLS or mTLS for the loxilb integration
+- [[howto-scrape-prometheus]] — wire a Prometheus server to scrape the agent
+- [[howto-import-grafana-dashboards]] — provision the 10 bundled Grafana dashboards
+- [[howto-attach-to-running-vllm-pod]] — bring an already-running vLLM workload under observation
 
 ## Conventions
 
