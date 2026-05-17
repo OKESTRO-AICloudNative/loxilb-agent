@@ -10,7 +10,7 @@ related:
   - "[[integrations/grafana-dashboards]]"
   - "[[prometheus-exporter]]"
   - "[[howto-scrape-prometheus]]"
-tags: [howto, prometheus, phase-1]
+tags: [prometheus, phase-1]
 sources:
   - monitoring/grafana/dashboards
   - monitoring/grafana/provisioning/dashboards/dashboards.yml

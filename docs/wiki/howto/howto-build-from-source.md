@@ -12,7 +12,7 @@ related:
   - "[[reference/supported-platforms-matrix]]"
   - "[[hardware/go-nvml-runtime-dlopen]]"
   - "[[architecture/linux-stub-pattern]]"
-tags: [howto, phase-1]
+tags: [concept, phase-1]
 sources:
   - Makefile
   - Makefile:33-86

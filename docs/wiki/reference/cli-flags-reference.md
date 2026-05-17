@@ -9,7 +9,7 @@ updated: 2026-05-17
 related:
   - "[[all-config-options]]"
   - "[[howto/howto-configure-cli-flags]]"
-tags: [reference, phase-1]
+tags: [concept, phase-1]
 sources:
   - main.go:74-121
 phase_introduced: 1

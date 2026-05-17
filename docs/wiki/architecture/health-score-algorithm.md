@@ -9,7 +9,7 @@ updated: 2026-05-17
 related:
   - "[[health-score-renormalization]]"
   - "[[apis/grpc-getendpointhealth]]"
-  - "[[apis/health-score-threshold]]"
+  - "[[reference/all-config-options]]"
 tags: [concept, phase-1]
 sources:
   - pkg/gpumon/health_score.go:38-98
@@ -95,4 +95,4 @@ Two entry points exist for backward compatibility:
 
 - [[health-score-renormalization]] — Phase 7 D-15 W'[t] = W[t]/Σ_active formula
 - [[apis/grpc-getendpointhealth]] — gRPC endpoint that returns the score (cross-cluster)
-- [[apis/health-score-threshold]] — operator-tunable HealthScoreMin (cross-cluster)
+- [[reference/all-config-options]] — operator-tunable HealthScoreMin (cross-cluster)

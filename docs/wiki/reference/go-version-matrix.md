@@ -9,7 +9,7 @@ updated: 2026-05-17
 related:
   - "[[architecture/graceful-shutdown-errgroup]]"
   - "[[decisions/decision-slog-replaces-logrus]]"
-tags: [reference, phase-3]
+tags: [concept, phase-3]
 sources:
   - go.mod
   - .planning/REQUIREMENTS.md

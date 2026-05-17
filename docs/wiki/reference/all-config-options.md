@@ -11,7 +11,7 @@ related:
   - "[[architecture/sighup-reload-allowlist]]"
   - "[[apis/grpc-tls-mtls]]"
   - "[[cli-flags-reference]]"
-tags: [reference, phase-5]
+tags: [concept, phase-5]
 sources:
   - options/options.go:32-432
   - options/reload.go:71-79

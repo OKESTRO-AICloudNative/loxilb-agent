@@ -14,7 +14,7 @@ related:
   - "[[plugin-health-gauge]]"
   - "[[architecture/degrade-and-continue]]"
   - "[[troubleshoot-probe-not-attaching]]"
-tags: [howto, probe, phase-7]
+tags: [probe, phase-7]
 sources:
   - main.go:117-120
 phase_introduced: 7

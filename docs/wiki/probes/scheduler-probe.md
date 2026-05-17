@@ -10,6 +10,7 @@ related:
   - "[[probe-provider-interface]]"
   - "[[scheduler-bpf-hooks]]"
   - "[[ringbuf-streaming]]"
+  - "[[howto-enable-probes]]"
 tags: [probe, ebpf, phase-7]
 sources:
   - pkg/probes/scheduler/scheduler_linux.go

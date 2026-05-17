@@ -14,7 +14,7 @@ related:
   - "[[troubleshoot-vllm-markers-not-loading]]"
   - "[[troubleshoot-vllm-zero-events]]"
   - "[[vllm-lifecycle-metrics]]"
-tags: [howto, vllm, phase-1]
+tags: [vllm, phase-1]
 sources:
   - main.go:94-95
   - manifests/sample-vllm-deployment.yaml

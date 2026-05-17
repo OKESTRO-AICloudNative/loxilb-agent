@@ -10,6 +10,7 @@ related:
   - "[[nvidia-driver]]"
   - "[[architecture/degrade-and-continue]]"
   - "[[go-nvml-runtime-dlopen]]"
+  - "[[decision-go-nvml-dlopen]]"
 tags: [hardware, nvml, phase-3]
 sources:
   - pkg/drivers/nvidia/nvml_linux.go:117-183

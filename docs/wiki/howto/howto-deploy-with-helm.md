@@ -10,7 +10,7 @@ related:
   - "[[howto-deploy-daemonset]]"
   - "[[integrations/kubernetes-daemonset]]"
   - "[[integrations/kubernetes-configmap]]"
-tags: [howto, kubernetes, phase-1]
+tags: [kubernetes, phase-1]
 sources:
   - manifests/daemonset.yaml
   - manifests/configmap.yaml

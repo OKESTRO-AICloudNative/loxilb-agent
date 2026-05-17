@@ -11,7 +11,7 @@ related:
   - "[[architecture/startup-banner]]"
   - "[[decision-sighup-allowlist]]"
   - "[[howto-configure-yaml]]"
-tags: [howto, phase-5]
+tags: [concept, phase-5]
 sources:
   - options/reload.go:59-80
   - main.go:205-220

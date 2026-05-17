@@ -12,7 +12,7 @@ related:
   - "[[troubleshoot-grpc-tls-handshake-failed]]"
   - "[[grpc-getendpointhealth]]"
   - "[[grpc-querycapacity]]"
-tags: [howto, grpc, phase-6]
+tags: [grpc, phase-6]
 sources:
   - options/tls.go
   - options/tls.go:43-75

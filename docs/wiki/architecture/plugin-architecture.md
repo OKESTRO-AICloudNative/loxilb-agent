@@ -13,6 +13,7 @@ related:
   - "[[probe-registry]]"
   - "[[plugin-lifecycle]]"
   - "[[degrade-and-continue]]"
+  - "[[decision-plugin-architecture-tier-a-b]]"
 tags: [concept, phase-7]
 sources:
   - pkg/drivers/driver.go:76-116

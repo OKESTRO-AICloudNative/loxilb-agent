@@ -14,7 +14,7 @@ related:
   - "[[architecture/startup-banner]]"
   - "[[troubleshoot-probe-not-attaching]]"
   - "[[troubleshoot-cap-bpf-missing]]"
-tags: [howto, phase-6]
+tags: [concept, phase-6]
 sources:
   - pkg/healthz/handlers.go
   - pkg/healthz/handlers.go:26-62

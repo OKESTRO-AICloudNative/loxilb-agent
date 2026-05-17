@@ -14,7 +14,8 @@ related:
   - "[[howto-verify-installation]]"
   - "[[howto-scrape-prometheus]]"
   - "[[troubleshoot-cap-bpf-missing]]"
-tags: [howto, kubernetes, phase-1]
+  - "[[howto-deploy-bare-gpu-docker]]"
+tags: [kubernetes, phase-1]
 sources:
   - manifests/daemonset.yaml
   - manifests/namespace.yaml

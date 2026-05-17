@@ -11,6 +11,7 @@ related:
   - "[[hardware/nvml-interface-injection]]"
   - "[[vllm-marker-reconnect]]"
   - "[[troubleshoot-double-prometheus-registration]]"
+  - "[[decision-wiki-vault-format]]"
 tags: [decision, phase-9.1]
 sources:
   - .planning/PROJECT.md

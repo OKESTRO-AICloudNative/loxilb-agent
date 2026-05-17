@@ -12,7 +12,7 @@ related:
   - "[[howto-import-grafana-dashboards]]"
   - "[[troubleshoot-missing-metrics]]"
   - "[[troubleshoot-cardinality-explosion]]"
-tags: [howto, prometheus, phase-1]
+tags: [prometheus, phase-1]
 sources:
   - manifests/daemonset.yaml:22-25
   - manifests/service.yaml
