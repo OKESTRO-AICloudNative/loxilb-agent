@@ -65,11 +65,16 @@ func TestNVIDIADriverIntegration(t *testing.T) {
 // without real libnvidia-ml.so.
 // ──────────────────────────────────────────────────────────────────────────
 
-// newTestMonitor constructs nvmlMonitorImpl directly with the injected fake
+// newNVMLTestMonitor constructs nvmlMonitorImpl directly with the injected fake
 // lib. Bypasses NewNVMLMonitorReal (whose nvml.New() default-on would shadow
 // the fake). Returns a monitor with a short polling interval so the initial
 // pollLoop pass completes quickly in throttle/ECC/multi-GPU decode tests.
-func newTestMonitor(fake *fakeNVMLLib) *nvmlMonitorImpl {
+//
+// Renamed from newTestMonitor (9.1-02) to newNVMLTestMonitor during 9.1-07
+// AWS sweep — collided with cuda_uprobe_test.go's newTestMonitor (9.1-03).
+// Both files are //go:build linux so the conflict was invisible on Darwin
+// (Rule 3 blocking-issue fix per RESEARCH §Pattern 7 decision rule).
+func newNVMLTestMonitor(fake *fakeNVMLLib) *nvmlMonitorImpl {
 	cfg := DefaultNVMLConfig()
 	cfg.PollingInterval = 25 * time.Millisecond
 	return &nvmlMonitorImpl{
@@ -124,7 +129,7 @@ func TestNVMLMonitor_Start_HappyPath_TwoDevices(t *testing.T) {
 			1: {name: "A10G-1", temp: 72, memInfo: nvml.Memory{Total: 24 << 30, Used: 16 << 30, Free: 8 << 30}},
 		},
 	}
-	m := newTestMonitor(fake)
+	m := newNVMLTestMonitor(fake)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
@@ -143,7 +148,7 @@ func TestNVMLMonitor_Start_HappyPath_TwoDevices(t *testing.T) {
 // DEP-01 D-02 graceful: LIBRARY_NOT_FOUND must NOT error.
 func TestNVMLMonitor_Start_LibraryNotFound_Graceful(t *testing.T) {
 	fake := &fakeNVMLLib{initErr: nvml.ERROR_LIBRARY_NOT_FOUND}
-	m := newTestMonitor(fake)
+	m := newNVMLTestMonitor(fake)
 	t.Cleanup(func() { _ = m.Stop() })
 
 	require.NoError(t, m.Start(context.Background()),
@@ -161,7 +166,7 @@ func TestNVMLMonitor_Start_LibraryNotFound_Graceful(t *testing.T) {
 // operator gets a clear signal.
 func TestNVMLMonitor_Start_DriverNotLoaded_ReturnsError(t *testing.T) {
 	fake := &fakeNVMLLib{initErr: nvml.ERROR_DRIVER_NOT_LOADED}
-	m := newTestMonitor(fake)
+	m := newNVMLTestMonitor(fake)
 	t.Cleanup(func() { _ = m.Stop() })
 
 	err := m.Start(context.Background())
@@ -175,7 +180,7 @@ func TestNVMLMonitor_Start_DriverNotLoaded_ReturnsError(t *testing.T) {
 // NO_PERMISSION must surface as a hard error so operators see the cap drop.
 func TestNVMLMonitor_Start_NoPermission_ReturnsError(t *testing.T) {
 	fake := &fakeNVMLLib{initErr: nvml.ERROR_NO_PERMISSION}
-	m := newTestMonitor(fake)
+	m := newNVMLTestMonitor(fake)
 	t.Cleanup(func() { _ = m.Stop() })
 
 	err := m.Start(context.Background())
@@ -196,7 +201,7 @@ func TestNVMLMonitor_Start_DeviceHandleFailure_ShutdownAndError(t *testing.T) {
 			// 1: missing on purpose
 		},
 	}
-	m := newTestMonitor(fake)
+	m := newNVMLTestMonitor(fake)
 	t.Cleanup(func() { _ = m.Stop() })
 
 	err := m.Start(context.Background())
@@ -221,7 +226,7 @@ func TestNVMLMonitor_ThrottleDecode_ThermalActive(t *testing.T) {
 			},
 		},
 	}
-	m := newTestMonitor(fake)
+	m := newNVMLTestMonitor(fake)
 	t.Cleanup(func() { _ = m.Stop() })
 
 	require.NoError(t, m.Start(context.Background()))
@@ -243,7 +248,7 @@ func TestNVMLMonitor_ThrottleDecode_NoReasons(t *testing.T) {
 			},
 		},
 	}
-	m := newTestMonitor(fake)
+	m := newNVMLTestMonitor(fake)
 	t.Cleanup(func() { _ = m.Stop() })
 
 	require.NoError(t, m.Start(context.Background()))
@@ -265,7 +270,7 @@ func TestNVMLMonitor_ECCDecode_Nonzero(t *testing.T) {
 			},
 		},
 	}
-	m := newTestMonitor(fake)
+	m := newNVMLTestMonitor(fake)
 	t.Cleanup(func() { _ = m.Stop() })
 
 	require.NoError(t, m.Start(context.Background()))
@@ -287,7 +292,7 @@ func TestNVMLMonitor_ECCDecode_Zero(t *testing.T) {
 			},
 		},
 	}
-	m := newTestMonitor(fake)
+	m := newNVMLTestMonitor(fake)
 	t.Cleanup(func() { _ = m.Stop() })
 
 	require.NoError(t, m.Start(context.Background()))
@@ -317,7 +322,7 @@ func TestNVMLMonitor_MultiGPUProcessAggregation(t *testing.T) {
 			},
 		},
 	}
-	m := newTestMonitor(fake)
+	m := newNVMLTestMonitor(fake)
 	t.Cleanup(func() { _ = m.Stop() })
 
 	require.NoError(t, m.Start(context.Background()))
@@ -337,7 +342,7 @@ func TestNVMLMonitor_GetDeviceStats_RaceSafeDuringPolling(t *testing.T) {
 			0: {name: "A10G-0", memInfo: nvml.Memory{Total: 24 << 30, Used: 1 << 30, Free: 23 << 30}},
 		},
 	}
-	m := newTestMonitor(fake)
+	m := newNVMLTestMonitor(fake)
 	require.NoError(t, m.Start(context.Background()))
 	t.Cleanup(func() { _ = m.Stop() })
 
