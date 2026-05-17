@@ -26,7 +26,31 @@ metrics. Notes are grouped by cluster; within each cluster, follow the
 ### Architecture and concepts
 
 <!-- WAVE-2-INSERT cluster-2 -->
-_(empty — populated by plan 9.5-02)_
+- [[architecture-overview]] — three-layer architecture (kernel eBPF → Go control plane → integrations)
+- [[three-data-sources]] — eBPF + NVML + Kubernetes data fusion
+- [[ebpf-data-plane]] — the 5 BPF programs and shared headers
+- [[go-control-plane]] — GPUMonitor orchestrator and main.go runAgent
+- [[cgo-bridge-pattern]] — Go ↔ C bridge in pkg/drivers/nvidia/gpuebpf_linux.go
+- [[per-cpu-map-aggregation]] — ebpf.PossibleCPU() pattern for per-CPU map reads (BUG-01)
+- [[ringbuf-streaming]] — kernel-to-userspace push model for decoded events
+- [[plugin-architecture]] — Phase 7 DeviceDriver + ProbeProvider plugin model
+- [[driver-interface]] — DeviceDriver 5 core methods + 3 optional sub-interfaces
+- [[probe-provider-interface]] — ProbeProvider 6 methods + Sink + Event
+- [[driver-registry]] — RWMutex-guarded driver registry with degrade-and-continue
+- [[probe-registry]] — sibling registry for probes (Load/Attach/Start lifecycle)
+- [[plugin-lifecycle]] — Initialize / Load / Attach / Start / Stop state machine
+- [[degrade-and-continue]] — Phase 7 D-06 failure policy
+- [[health-score-algorithm]] — weighted-sum composite GPU routing score
+- [[health-score-renormalization]] — Phase 7 D-15 deterministic W'[t]=W[t]/Σ_active
+- [[event-correlator-slim]] — Phase 8.5 ~100-LOC vLLM lifecycle counter
+- [[metrics-registry]] — central Prometheus registration for vLLM lifecycle and phase metrics
+- [[options-config-loading]] — Options schema + CLI > env > YAML > default merge
+- [[sighup-reload-allowlist]] — Phase 5 CONF-06 8-key safe-reload allow-list
+- [[startup-banner]] — single slog.Info("effective_configuration", ...) emit
+- [[graceful-shutdown-errgroup]] — Phase 3 DEP-03 bounded 10s shutdown via errgroup
+- [[atomic-pointer-options-snapshot]] — lock-free live config snapshot via atomic.Pointer[Options]
+- [[linux-stub-pattern]] — //go:build linux paired with //go:build !linux stub
+- [[test-seam-discipline]] — Phase 9.1 canonical seams for hermetic unit tests
 
 ### Probes
 
