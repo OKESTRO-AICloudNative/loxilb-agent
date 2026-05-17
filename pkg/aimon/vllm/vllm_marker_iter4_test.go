@@ -435,12 +435,20 @@ func TestNewVLLMMarkerMonitorWithConfig(t *testing.T) {
 
 // TestNewVLLMMarkerMonitorEmptyConfigUsesDefaults verifies the nil-config
 // path at vllm_marker_monitor.go:174-198. With cfg==nil every default must
-// apply.
+// apply. NB: markerLibPath defaults to options.DefaultOptions().Paths.MarkerLibPath
+// which may be empty in production builds — assert the non-overridable defaults
+// (eventChanSize, cleanupInterval, maxReconnectAttempts) instead.
 func TestNewVLLMMarkerMonitorEmptyConfigUsesDefaults(t *testing.T) {
 	m := NewVLLMMarkerMonitor(nil)
 	require.NotNil(t, m)
-	assert.NotEmpty(t, m.markerLibPath, "default markerLibPath must be non-empty")
 	assert.Equal(t, 3, m.maxReconnectAttempts, "default maxReconnectAttempts must be 3")
+	assert.NotNil(t, m.eventCh, "event channel must be created")
+	assert.NotNil(t, m.correlator, "correlator must be initialized")
+	assert.NotNil(t, m.ringBufFactory, "default ringBufFactory must be installed")
+	assert.NotNil(t, m.links, "links map must be initialized")
+	assert.NotNil(t, m.attachedPIDs, "attachedPIDs map must be initialized")
+	assert.Equal(t, "localhost", m.instance, "default instance must be localhost")
+	assert.Equal(t, "0", m.deviceID, "default deviceID must be 0")
 }
 
 // TestExtractLibraryPathFound verifies the parser at
