@@ -58,7 +58,20 @@ into Prometheus or routing decisions to flow into loxilb, start here.
 ### Troubleshooting
 
 <!-- WAVE-2-INSERT cluster-7 -->
-_(empty — populated by plan 9.5-07)_
+- [[troubleshoot-probe-not-attaching]] — probe shows device_monitoring_enabled=0 or plugin_health{state="failed"}
+- [[troubleshoot-cuda-lib-not-found]] — agent logs "libcudart not found in any of allCudartPaths"
+- [[troubleshoot-missing-metrics]] — Prometheus scrape returns 200 but specific families are missing
+- [[troubleshoot-vllm-markers-not-loading]] — libvllm_markers.so not mapped into the vLLM process address space
+- [[troubleshoot-vllm-zero-events]] — marker library loaded but events_received_total stays at 0
+- [[troubleshoot-high-cpu-overhead]] — agent process consuming more than 5% CPU on a busy GPU node
+- [[troubleshoot-bpf-load-failed]] — BPF program load failed (BTF, verifier, or capability error)
+- [[troubleshoot-cap-bpf-missing]] — BPF load fails with "operation not permitted" on K8s pod
+- [[troubleshoot-grpc-tls-handshake-failed]] — loxilb-side gRPC TLS handshake refused or unverifiable
+- [[troubleshoot-cardinality-explosion]] — Prometheus scrape timeout + agent_metrics_dropped_total climbing
+- [[decision-sighup-allowlist]] — Phase 5 CONF-06 8-key SIGHUP safe-reload allow-list (operator-facing)
+- [[decision-grpc-tls-opt-in]] — Phase 6 SEC-01 opt-in TLS / mTLS (operator-facing)
+- [[decision-coverage-amended-d14]] — Phase 9.1 D-14 2026-05-17 amendment (v1.0 vs v1.1 commitments)
+- [[decision-scope-freeze-v1]] — 2026-05-15 v1.0 scope freeze (what ships in v1.0 vs v1.1)
 
 ### How-tos for operators
 

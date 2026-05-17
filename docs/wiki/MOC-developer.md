@@ -154,7 +154,33 @@ metrics. Notes are grouped by cluster; within each cluster, follow the
 ### Troubleshooting and decisions
 
 <!-- WAVE-2-INSERT cluster-7 -->
-_(empty — populated by plan 9.5-07)_
+- [[troubleshoot-probe-not-attaching]] — probe shows device_monitoring_enabled=0 or plugin_health{state="failed"}
+- [[troubleshoot-cuda-lib-not-found]] — agent logs "libcudart not found in any of allCudartPaths"
+- [[troubleshoot-missing-metrics]] — Prometheus scrape returns 200 but specific families are missing
+- [[troubleshoot-vllm-markers-not-loading]] — libvllm_markers.so not mapped into the vLLM process address space
+- [[troubleshoot-vllm-zero-events]] — marker library loaded but events_received_total stays at 0
+- [[troubleshoot-high-cpu-overhead]] — agent process consuming more than 5% CPU on a busy GPU node
+- [[troubleshoot-bpf-load-failed]] — BPF program load failed (BTF, verifier, or capability error)
+- [[troubleshoot-cap-bpf-missing]] — BPF load fails with "operation not permitted" on K8s pod
+- [[troubleshoot-grpc-tls-handshake-failed]] — loxilb-side gRPC TLS handshake refused or unverifiable
+- [[troubleshoot-cardinality-explosion]] — Prometheus scrape timeout + agent_metrics_dropped_total climbing
+- [[troubleshoot-shutdown-not-clean]] — SIGTERM exceeds the 10-second shutdown SLO
+- [[troubleshoot-double-prometheus-registration]] — test panic "duplicate metrics collector registration"
+- [[decision-remove-bpftime]] — Phase 1 DEAD-01..06 bpftime removal (~4 215 LOC)
+- [[decision-bug01-possible-cpu]] — Phase 2 BUG-01 ebpf.PossibleCPU() over runtime.NumCPU()
+- [[decision-kernel-metrics-cpu-side-approximation]] — Phase 2.1 D-01/D-02 honesty discipline
+- [[decision-go-nvml-dlopen]] — Phase 3 DEP-01 runtime dlopen + libnvidia-ml-dev removal
+- [[decision-slog-replaces-logrus]] — Phase 3 DEP-02 stdlib log/slog migration
+- [[decision-errgroup-bounded-shutdown]] — Phase 3 DEP-03 + Phase 8 F-01 closeLinksConcurrent
+- [[decision-sighup-allowlist]] — Phase 5 CONF-06 8-key safe-reload allow-list
+- [[decision-grpc-tls-opt-in]] — Phase 6 SEC-01 opt-in TLS / mTLS
+- [[decision-plugin-architecture-tier-a-b]] — Phase 7 D-01..D-04 sequencing
+- [[decision-degrade-and-continue]] — Phase 7 D-06 plugin Initialize failure policy
+- [[decision-event-correlator-simplification]] — Phase 8.5 ~17:1 net-delete correlator slim
+- [[decision-coverage-amended-d14]] — Phase 9.1 D-14 2026-05-17 amendment (60%/50% split)
+- [[decision-test-seam-discipline]] — four canonical hermetic-test patterns
+- [[decision-wiki-vault-format]] — Phase 9.5 D-01..D-14 wiki meta-decision
+- [[decision-scope-freeze-v1]] — 2026-05-15 v1.0 scope freeze
 
 ### How-tos for contributors
 

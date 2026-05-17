@@ -68,7 +68,11 @@ These 25 notes form the architecture cluster; start with [[architecture-overview
 ### Architecture decisions
 
 <!-- WAVE-2-INSERT cluster-7 -->
-_(empty — populated by plan 9.5-07)_
+- [[decision-plugin-architecture-tier-a-b]] — Phase 7 D-01..D-04 Tier-A-then-Tier-B sequencing
+- [[decision-degrade-and-continue]] — Phase 7 D-06 plugin Initialize failure policy
+- [[decision-event-correlator-simplification]] — Phase 8.5 ~17:1 net-delete correlator slim
+- [[decision-wiki-vault-format]] — Phase 9.5 D-01..D-14 wiki vault meta-decision
+- [[decision-scope-freeze-v1]] — 2026-05-15 v1.0 scope freeze (architecture-shaping)
 
 ## Conventions
 
