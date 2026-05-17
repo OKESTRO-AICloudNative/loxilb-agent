@@ -51,10 +51,14 @@ func makeOOMEvent(tsNs uint64, killedPID, triggeredPID uint32) []byte {
 	raw[19] = 5                           // hdr.cpu_id
 	le.PutUint32(raw[32:36], killedPID)
 	le.PutUint32(raw[36:40], triggeredPID)
-	le.PutUint64(raw[40:48], 4096)                // total_vm_kb
-	le.PutUint64(raw[48:56], 2048)                // rss_kb
-	le.PutUint16(raw[56:58], uint16(int16(-100))) // oom_score_adj
-	le.PutUint64(raw[76:84], 512)                 // pages_freed
+	le.PutUint64(raw[40:48], 4096) // total_vm_kb
+	le.PutUint64(raw[48:56], 2048) // rss_kb
+	// uint16(int16(-100)) as a typed constant chain fails Go 1.24's constant-
+	// conversion rule ("constant -100 overflows uint16"); route the value
+	// through a runtime int16 variable so the conversion happens at runtime.
+	oomScore := int16(-100)
+	le.PutUint16(raw[56:58], uint16(oomScore)) // oom_score_adj
+	le.PutUint64(raw[76:84], 512)              // pages_freed
 	return raw
 }
 

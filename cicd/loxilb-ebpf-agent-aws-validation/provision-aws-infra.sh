@@ -26,7 +26,7 @@ TF_DIR="$SCRIPT_DIR/terraform"
 USE_SPOT="${USE_SPOT:-false}"
 if [[ "$USE_SPOT" == "true" ]]; then
   export TF_VAR_use_spot=true
-  echo "Mode: SPOT instances (saves ~$2/hr per g5.xlarge in ap-northeast-2)"
+  echo "Mode: SPOT instances (saves ~\$2/hr per g5.xlarge in ap-northeast-2)"
 else
   export TF_VAR_use_spot=false
   echo "Mode: ON-DEMAND instances"
