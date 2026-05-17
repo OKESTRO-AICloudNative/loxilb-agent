@@ -34,7 +34,24 @@
 ## Probes
 
 <!-- WAVE-2-INSERT cluster-3 -->
-_(empty — populated by plan 9.5-03)_
+- [Scheduler probe](probes/scheduler-probe.md): Phase 7 MON-01 scheduler ProbeProvider (finish_task_switch kprobe)
+- [Scheduler BPF hooks](probes/scheduler-bpf-hooks.md): SEC handler reference for `pkg/probes/scheduler/scheduler.bpf.c`
+- [Memory probe](probes/memory-probe.md): Phase 7 MON-02 memory probe (oom_kill_process kprobe)
+- [Memory BPF hooks](probes/memory-bpf-hooks.md): SEC handler reference for `pkg/probes/memory/memory.bpf.c`
+- [Thermal probe](probes/thermal-probe.md): Phase 7 MON-03 thermal probe (thermal_zone_trip kprobe)
+- [Thermal BPF hooks](probes/thermal-bpf-hooks.md): SEC handler reference for `pkg/probes/thermal/thermal.bpf.c`
+- [Network probe](probes/network-probe.md): Phase 1 pre-plugin commonmon TCP/socket-ops monitor
+- [Network TCP hooks](probes/network-tcp-hooks.md): 8 TCP kprobes + sockops handler enumeration
+- [CUDA uprobe monitor](probes/cuda-uprobe-monitor.md): CUDA runtime uprobe orchestrator (allocation/copy/sync/launch tracking)
+- [CUDA uprobe attach set](probes/cuda-uprobe-attach-set.md): reference table of the 35 attached CUDA functions
+- [CUDA launch/sync pairing](probes/cuda-launch-sync-pairing.md): launch/sync pairing protocol producing kernel_execution_time_seconds
+- [CUDA Graph launch tracking](probes/cuda-graph-launch-tracking.md): cudaGraphLaunch handlers for vLLM warmed-graph replay
+- [vLLM marker monitor](probes/vllm-marker-monitor.md): vLLM marker monitor (21 SEC handlers, per-PID uprobe attach)
+- [vLLM marker attach set](probes/vllm-marker-attach-set.md): reference table of the 21 vLLM marker functions
+- [vLLM marker reconnect](probes/vllm-marker-reconnect.md): Phase 9.1 reconnect-logic redesign (factory pattern + ringbufReconnects counter)
+- [vLLM hello monitor](probes/vllm-hello-monitor.md): 1-handler verification probe for marker-pipeline preconditions
+- [Kernel symbolizer LRU](probes/kernel-symbolizer-lru.md): per-PID func_ptr → demangled-name intrusive LRU
+- [Per-PID top-K LRU](probes/per-pid-topk-lru.md): per-PID K-slot top-K with "full AND new → other" semantics
 
 ## APIs
 
