@@ -5,7 +5,31 @@
 ## Concepts
 
 <!-- WAVE-2-INSERT cluster-2 -->
-_(empty — populated by plan 9.5-02)_
+- [Architecture overview](architecture/architecture-overview.md): three-layer architecture (kernel eBPF → Go control plane → integrations)
+- [Three-source data fusion](architecture/three-data-sources.md): eBPF + NVML + Kubernetes data fusion
+- [eBPF data plane](architecture/ebpf-data-plane.md): the 5 BPF programs and shared headers
+- [Go control plane](architecture/go-control-plane.md): GPUMonitor orchestrator and main.go runAgent
+- [CGO bridge pattern](architecture/cgo-bridge-pattern.md): Go ↔ C bridge in pkg/drivers/nvidia/gpuebpf_linux.go
+- [Per-CPU map aggregation](architecture/per-cpu-map-aggregation.md): ebpf.PossibleCPU() pattern for per-CPU map reads (BUG-01)
+- [Ring buffer event streaming](architecture/ringbuf-streaming.md): kernel-to-userspace push model for decoded events
+- [Plugin architecture](architecture/plugin-architecture.md): Phase 7 DeviceDriver + ProbeProvider plugin model
+- [DeviceDriver interface](architecture/driver-interface.md): DeviceDriver 5 core methods + 3 optional sub-interfaces
+- [ProbeProvider interface](architecture/probe-provider-interface.md): ProbeProvider 6 methods + Sink + Event
+- [Driver registry](architecture/driver-registry.md): RWMutex-guarded driver registry with degrade-and-continue
+- [Probe registry](architecture/probe-registry.md): sibling registry for probes (Load/Attach/Start lifecycle)
+- [Plugin lifecycle](architecture/plugin-lifecycle.md): Initialize / Load / Attach / Start / Stop state machine
+- [Degrade-and-continue policy](architecture/degrade-and-continue.md): Phase 7 D-06 failure policy
+- [Health score algorithm](architecture/health-score-algorithm.md): weighted-sum composite GPU routing score
+- [Health score renormalization](architecture/health-score-renormalization.md): Phase 7 D-15 deterministic W'[t]=W[t]/Σ_active
+- [Slim event correlator](architecture/event-correlator-slim.md): Phase 8.5 ~100-LOC vLLM lifecycle counter
+- [vLLM metrics registry](architecture/metrics-registry.md): central Prometheus registration for vLLM lifecycle and phase metrics
+- [Options and config loading](architecture/options-config-loading.md): Options schema + CLI > env > YAML > default merge
+- [SIGHUP reload allow-list](architecture/sighup-reload-allowlist.md): Phase 5 CONF-06 8-key safe-reload allow-list
+- [Effective-configuration startup banner](architecture/startup-banner.md): single slog.Info("effective_configuration", ...) emit
+- [Graceful shutdown via errgroup](architecture/graceful-shutdown-errgroup.md): Phase 3 DEP-03 bounded 10s shutdown via errgroup
+- [atomic.Pointer options snapshot](architecture/atomic-pointer-options-snapshot.md): lock-free live config snapshot via atomic.Pointer[Options]
+- [Linux-only / !linux stub pattern](architecture/linux-stub-pattern.md): //go:build linux paired with //go:build !linux stub
+- [Test-seam discipline](architecture/test-seam-discipline.md): Phase 9.1 canonical seams for hermetic unit tests
 
 ## Probes
 
