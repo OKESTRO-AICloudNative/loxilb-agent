@@ -25,7 +25,24 @@ into Prometheus or routing decisions to flow into loxilb, start here.
 ### APIs and metrics for operators
 
 <!-- WAVE-2-INSERT cluster-5 -->
-_(empty — populated by plan 9.5-05)_
+- [[grpc-tls-mtls]] — opt-in TLS/mTLS on the gRPC routing API
+- [[rest-json-handlers]] — JSON-over-HTTP /api/health and /api/capacity for ad-hoc inspection
+- [[healthz-endpoint]] — K8s liveness probe at /healthz (always 200)
+- [[readyz-endpoint]] — K8s readiness probe at /readyz with lame-duck pattern
+- [[prometheus-exporter]] — :9090/metrics endpoint
+- [[gpu-device-metrics]] — gpu_* device telemetry from NVML
+- [[cuda-aggregate-metrics]] — cuda_* per-process aggregate metrics
+- [[kernel-uprobe-metrics]] — kernel_execution_time histogram + launch counters
+- [[agent-self-metrics]] — agent_build_info / uptime_seconds / errors_total
+- [[plugin-health-gauge]] — agent_plugin_health visibility into driver/probe lifecycle
+- [[vllm-lifecycle-metrics]] — vLLM request lifecycle counters
+- [[vllm-phase-metrics]] — vLLM per-phase histograms (TTFT / ITL backing data)
+- [[commonmon-network-metrics]] — network_* / tcp_* per-process series
+- [[commonmon-inference-latency-metrics]] — framework-agnostic inference latency
+- [[reference/all-metrics-table]] — exhaustive flat metric lookup
+- [[reference/all-config-options]] — full Options schema + SIGHUP allow-list
+- [[reference/cli-flags-reference]] — 27 cobra CLI flags
+- [[reference/supported-platforms-matrix]] — SUPPORT-01 platform matrix
 
 ### Integrations
 

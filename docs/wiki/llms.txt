@@ -56,7 +56,45 @@
 ## APIs
 
 <!-- WAVE-2-INSERT cluster-5 -->
-_(empty — populated by plan 9.5-05)_
+- [GetEndpointHealth gRPC RPC](apis/grpc-getendpointhealth.md): primary gRPC RPC consumed by loxilb
+- [QueryCapacity gRPC RPC](apis/grpc-querycapacity.md): capacity-side gRPC RPC for routing decisions
+- [gRPC TLS and mTLS](apis/grpc-tls-mtls.md): Phase 6 SEC-01 opt-in TLS/mTLS
+- [gRPC unary interceptor](apis/grpc-interceptors.md): UnaryServerInterceptor (panic-recover, peer extraction, errors_total chokepoint)
+- [gRPC request validation](apis/grpc-request-validation.md): Phase 6 PROD-05 per-handler validators
+- [REST JSON handlers for health and capacity](apis/rest-json-handlers.md): JSON-over-HTTP /api/health and /api/capacity
+- [REST API decode-error counter](apis/rest-api-decode-errors.md): Phase 2 BUG-02 decode-error counter
+- [/healthz liveness probe endpoint](apis/healthz-endpoint.md): K8s liveness probe (always 200)
+- [/readyz readiness probe endpoint](apis/readyz-endpoint.md): K8s readiness probe with lame-duck pattern
+- [MCP server](apis/mcp-server.md): MCP server, 12 tools, Phase 6 PROD-06 idempotent shutdown
+- [MCP tool — get_current_metrics](apis/mcp-tool-getcurrentmetrics.md): MCP tool current-metrics catalog
+- [MCP tool — health_check](apis/mcp-tool-healthcheck.md): MCP tool per-agent health summary
+- [MCP tool — get_probe_config](apis/mcp-tool-getprobeconfig.md): MCP tool effective probe configuration
+- [MCP tool — list_agents](apis/mcp-tool-listagents.md): MCP tools discover + status + compare agents
+- [MCP tool — query_timeseries](apis/mcp-tool-querytimeseries.md): MCP tool range query with bounds
+- [MCP analysis tools](apis/mcp-tool-analysis.md): MCP tools latency / GPU util / memory leak
+- [MCP diagnosis tools](apis/mcp-tool-diagnosis.md): MCP tools diagnose_issue + correlate_events
+- [MCP bounds protection](apis/mcp-bounds-protection.md): Phase 6 D-17/D-20 time-range validator
+- [Prometheus exporter](apis/prometheus-exporter.md): :9090/metrics single-registration site
+- [Cardinality guards](apis/cardinality-guards.md): Phase 6 PROD-04 cap-with-counter LRU
+- [Prometheus metrics naming convention](apis/metrics-naming-convention.md): loxilb_agent_ namespace + label rules
+- [GPU device metrics (gpu_*)](apis/gpu-device-metrics.md): gpu_* family from NVML (15 series)
+- [CUDA aggregate metrics (cuda_*)](apis/cuda-aggregate-metrics.md): cuda_* per-PID family (11 series, guarded)
+- [Kernel uprobe metrics (kernel_*)](apis/kernel-uprobe-metrics.md): Phase 2.1 kernel_* family
+- [Agent self-metrics (agent_*)](apis/agent-self-metrics.md): Phase 6 PROD-03 build_info / uptime / errors_total
+- [Plugin health gauge (plugin_health)](apis/plugin-health-gauge.md): Phase 7 D-07 plugin_health (LRU bypass)
+- [vLLM lifecycle metrics](apis/vllm-lifecycle-metrics.md): vLLM lifecycle counters
+- [vLLM phase metrics](apis/vllm-phase-metrics.md): vLLM per-phase histograms
+- [vLLM ingest metrics](apis/vllm-ingest-metrics.md): vLLM ringbuf + correlator ingest health
+- [commonmon network metrics](apis/commonmon-network-metrics.md): commonmon TCP/socket-ops series
+- [commonmon inference-latency metrics](apis/commonmon-inference-latency-metrics.md): framework-agnostic inference latency
+- [commonmon scheduler metrics](apis/commonmon-scheduler-metrics.md): commonmon sched_* family
+- [commonmon memory and thermal metrics](apis/commonmon-memory-thermal-metrics.md): commonmon memory_* + thermal_*
+- [Phase 7 per-probe events metrics](apis/probe-events-metrics.md): Phase 7 per-probe events_total triplets
+- [All Prometheus metrics — exhaustive lookup](reference/all-metrics-table.md): exhaustive flat metric lookup
+- [All configuration options](reference/all-config-options.md): full Options schema + SIGHUP allow-list
+- [CLI flags reference](reference/cli-flags-reference.md): 27 cobra CLI flags
+- [Supported platforms matrix](reference/supported-platforms-matrix.md): SUPPORT-01 kernel/K8s/NVIDIA/Go/CUDA
+- [Go version matrix](reference/go-version-matrix.md): Go ≥1.21 since Phase 3 DEP-05
 
 ## Integrations
 
