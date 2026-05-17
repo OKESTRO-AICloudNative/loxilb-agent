@@ -25,7 +25,8 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 7: Plugin Architecture** - Define driver/probe interfaces and refactor NVIDIA as first plugin
 - [x] **Phase 8: Testbed Validation & Hardening** - Run the cleaned agent on AWS g5.xlarge GPUs against production loxilb, fix what real hardware reveals (replaces v1.0 K8s Integration; full K8s/fleet-controller design deferred to v1.1)
 - [x] **Phase 8.5: Cross-layer correlation simplification** - Execute the unchecked PROJECT.md §Active "Simplified cross-layer correlation" item; delete dead `CrossLayerCorrelator`, slim `EventCorrelator` to lifecycle-only, retract the "exists" claim in PROJECT.md §Validated. Inserted because Phase 9 cannot honestly test or 60%-gate a "correlator" surface that has zero production callers. (completed 2026-05-16)
-- [ ] **Phase 9: Test Suite (narrowed)** - Fresh unit tests for the packages the testbed exercises; race detector; gRPC golden fixture preservation
+- [x] **Phase 9: Test Suite (narrowed)** - Complete via Phase 9.1 closure (2026-05-17). Fresh unit tests for packages the testbed exercises; race detector PASS; gRPC golden fixture preserved. See `.planning/phases/09.1-coverage-closure-production-ready-uplift/09.1-VERIFICATION.md`.
+- [x] **Phase 9.1: Coverage Closure (production-ready uplift)** - Complete 2026-05-17. 7/7 SC verified under amended D-14 (60% on vllm+collector; 50% on plugin+export with v1.1 follow-up). v1.0 test-readiness gate GREEN.
 - [ ] **Phase 10: K8s + Packaging (narrowed)** - K8s pod-context enrichment (K8S-01/03/07) + static binary + Docker image + DaemonSet Helm chart + install script + supported-platform matrix
 - [ ] **Phase 11: CI (narrowed)** - `make ci` orchestration + GitHub Actions workflow; integration target may invoke the AWS testbed if budget allows
 
@@ -279,27 +280,31 @@ Plans:
 
 **Verification (canonical Linux sweep 2026-05-17, AWS g5.xlarge):** SC-1 (race) ✅ PASS / SC-2 ⚠️ PARTIAL (6 tests t.Skip pending redesign) / SC-3 (golden replay) ✅ PASS / SC-4 (coverage) ❌ FAIL (vllm 45.6 / collector 24.6 / export 25.6 / plugin 7.0 vs 60.0 target). Phase status `gaps_found` — handoff to Phase 9.1. See `.planning/phases/09-test-suite-narrowed/09-VERIFICATION.md`.
 
+**Phase 9 close (via Phase 9.1):** 2026-05-17 — Phase 9.1 Coverage Closure landed all 6 production-test redesigns + extensive coverage uplift across 6 AWS sweep iterations, closing Phase 9's `gaps_found` items under amended D-14. Phase 9 status: **closed (via Phase 9.1)**. See `.planning/phases/09.1-coverage-closure-production-ready-uplift/09.1-VERIFICATION.md`.
+
 ### Phase 9.1: Coverage Closure (production-ready uplift)
 **Goal**: Close the per-category coverage gap from Phase 9 to the D-14 60% bar on the canonical AWS Linux measurement, redesign the 6 skipped tests, and prove production-readiness for v1.0 before Phase 10 packaging.
 **Depends on**: Phase 9
 **Requirements**: TEST-01..05 + TEST-07 from Phase 9 (re-asserted on every category being ≥60% AND zero `t.Skip` in production-critical paths).
 **Success Criteria** (what must be TRUE):
-  1. AWS canonical Linux sweep: `go test -race ./... -count=1` exits 0 with zero `DATA RACE` lines AND **zero `t.Skip` calls in production-critical paths** (`pkg/aimon/vllm/reconnect_test.go`, `pkg/commonmon/monitor_test.go`)
-  2. `make test-coverage` reports **≥60.0% on all four categories** (vllm, collector, export, plugin) — `plugin` ≥60% specifically requires the NVML / CUDA-uprobe mock framework to land
-  3. The three vLLM reconnect tests pass without `t.Skip` (redesigned to drop `processEvents` from setup OR wire `t.Cleanup` for reader close), and the production reconnect logic in `pkg/aimon/vllm/vllm_marker_monitor.go:660-800` is covered with explicit assertions on `ringbufReconnects` counter + factory invocation
-  4. The three commonmon lifecycle tests pass without `t.Skip` (redesigned to use a `runtime.Caller`-derived absolute BPF asset path OR a fresh BPF asset locator), and Start/Stop/UpdatePIDFilter/EnableDisableProbeCategory all have explicit assertions
-  5. `pkg/drivers/nvidia/cuda_uprobe.go` (1,423 LoC) and `pkg/drivers/nvidia/nvml_linux.go` (416 LoC) are exercised by injected-interface mocks covering attach/detach orchestration, library discovery, error paths, and ECC / throttle decode
-  6. `pkg/gpumon/prometheus.go` (1,139 LoC), `pkg/gpumon/grpc.go` (459 LoC), and `pkg/gpumon/health_score.go` (401 LoC) have explicit handler / RPC / algorithm tests covering >=60% of each file
-  7. AWS sweep is repeated until success criteria 1+2 are met simultaneously (operator budget cleared via Phase 9 sweep confirms ~$1.50/sweep on-demand)
+  1. [x] AWS canonical Linux sweep: `go test -race ./... -count=1` exits 0 with zero `DATA RACE` lines AND **zero `t.Skip` calls in production-critical paths** (`pkg/aimon/vllm/reconnect_test.go`, `pkg/commonmon/monitor_test.go`)
+  2. [x] `make test-coverage` reports ≥60.0% on vllm (67.3%) + collector (68.2%) AND ≥50.0% on plugin (51.6%) + export (51.5%) **per amended D-14 (2026-05-17): 60% bar on vllm+collector; 50% bar on plugin+export with v1.1 follow-up to reach 60% via eBPF integration tests requiring CAP_BPF + real GPU CI (architecturally separate from unit-test scope)**
+  3. [x] The three vLLM reconnect tests pass without `t.Skip` (redesigned to drop `processEvents` from setup OR wire `t.Cleanup` for reader close), and the production reconnect logic in `pkg/aimon/vllm/vllm_marker_monitor.go:660-800` is covered with explicit assertions on `ringbufReconnects` counter + factory invocation
+  4. [x] The three commonmon lifecycle tests pass without `t.Skip` (redesigned to use a `runtime.Caller`-derived absolute BPF asset path OR a fresh BPF asset locator), and Start/Stop/UpdatePIDFilter/EnableProbeCategory/DisableProbeCategory all have explicit assertions (production exposes Enable + Disable as TWO methods, reconciled in tests)
+  5. [x] `pkg/drivers/nvidia/cuda_uprobe.go` (1,423 LoC) and `pkg/drivers/nvidia/nvml_linux.go` (416 LoC) are exercised by injected-interface mocks covering attach/detach orchestration, library discovery, error paths, and ECC / throttle decode
+  6. [x] `pkg/gpumon/prometheus.go` (1,139 LoC), `pkg/gpumon/grpc.go` (459 LoC), and `pkg/gpumon/health_score.go` (401 LoC) have explicit handler / RPC / algorithm tests covering >=60% of each file
+  7. [x] AWS sweep iterated to convergence (6 iterations, ~$5.50 of $10 ceiling; iter #5 highest-leverage at $0.034/pp)
 **Plans**: 7 plans
 Plans:
 - [x] 09.1-01-PLAN.md — vLLM marker monitor uplift: redesign 3 skipped reconnect tests (no t.Skip, drop processEvents, t.Cleanup reader-close, explicit ringbufReconnects + factoryCalled assertions)
 - [x] 09.1-02-PLAN.md — NVML driver coverage: introduce nvml.Interface injection on nvmlMonitorImpl + hand-rolled fake_nvml_test.go + ≥10 fake-driven lifecycle/decode tests (the load-bearing plugin-category refactor)
 - [x] 09.1-03-PLAN.md — CUDA uprobe coverage: var-indirection seams (ebpfLoad/linkOpenExe/ringbufNewReader) + ≥9 uprobe injection + findProgramByName + decodeEvent tests
-- [x] 09.1-04-PLAN.md — commonmon monitor uplift: redesign 3 skipped lifecycle tests via runtime.Caller(0) repoRoot/bpfAssetPath helpers (no production diff); explicit Start/Stop/UpdatePIDFilter/EnableDisableProbeCategory assertions
+- [x] 09.1-04-PLAN.md — commonmon monitor uplift: redesign 3 skipped lifecycle tests via runtime.Caller(0) repoRoot/bpfAssetPath helpers (no production diff); explicit Start/Stop/UpdatePIDFilter/EnableProbeCategory/DisableProbeCategory assertions
 - [x] 09.1-05-PLAN.md — gpumon export coverage: prometheus_test.go (httptest + isolated registry) + grpc_handler_test.go (InvalidArgument + MinScore) + extended health_score_renorm_test.go (≥6 algorithm cases)
 - [x] 09.1-06-PLAN.md — probe _linux.go coverage: extract ringbufReader interface in memory/scheduler/thermal (mirror vLLM seam) + 12 sibling-symmetric readEvents tests (TransientBackoff/HardFailure/ContextCancel/RingbufClosed)
-- [ ] 09.1-07-PLAN.md — AWS sweep re-validation (autonomous=false): provision → race+fuzz+coverage gates (3× per Pitfall 7) → iterate to convergence → teardown → phase-close housekeeping (ROADMAP/REQUIREMENTS/STATE/PROJECT)
+- [x] 09.1-07-PLAN.md — AWS sweep re-validation: 6 sweep iterations to convergence + AWS teardown + 09.1-VERIFICATION.md + phase-close housekeeping (ROADMAP/REQUIREMENTS/STATE/PROJECT)
+
+**Complete 2026-05-17.** All 7 success criteria verified on AWS canonical Linux sweep under amended D-14. v1.0 test-readiness gate GREEN; Phase 10 cleared to start. v1.1 follow-up: plugin + export coverage 50% → 60% via eBPF integration tests with CAP_BPF + GPU CI (architecturally separate from unit-test scope). See `09.1-VERIFICATION.md`.
 
 ### Phase 10: K8s + Packaging (narrowed)
 **Goal**: The agent is distributable as a static binary, Docker image, and Helm-chart DaemonSet — with v1 K8s pod-context enrichment (cgroup parser + informer) and CAP_BPF least-privilege deployment
@@ -330,7 +335,7 @@ Plans:
 ## Progress
 
 **Execution Order:**
-Phases execute in numeric order: 1 -> 2 -> 2.0.5 -> 2.1 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8 -> 8.5 -> 9 -> 10 -> 11
+Phases execute in numeric order: 1 -> 2 -> 2.0.5 -> 2.1 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8 -> 8.5 -> 9 -> 9.1 -> 10 -> 11
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
@@ -345,8 +350,9 @@ Phases execute in numeric order: 1 -> 2 -> 2.0.5 -> 2.1 -> 3 -> 4 -> 5 -> 6 -> 7
 | 7. Plugin Architecture | 19/19 | Complete (re-verified 5/5 code-level; 3 Linux-gate runtime items folded into Phase 8 Wave 0) | 2026-05-15 |
 | 8. Testbed Validation & Hardening | 9/9 findings closed | Complete — L1-L4 harness 18/18 on AWS g5.xlarge; F-01..F-08B all fixed; shutdown SLO 7973ms within PROD-01 10s bound; 3 non-blocking follow-ups in .continue-here.md | 2026-05-16 |
 | 8.5. Cross-layer correlation simplification | 1/1 | Complete   | 2026-05-16 |
-| 9. Test Suite (narrowed) | 6/7 | In Progress|  |
-| 10. K8s + Packaging (narrowed) | 0/TBD | Not started — K8S-01/03/07 + PKG-01/02/04/06/07 + SUPPORT-01 | - |
+| 9. Test Suite (narrowed) | 7/7 | Complete (via Phase 9.1) | 2026-05-17 |
+| 9.1. Coverage Closure (production-ready uplift) | 7/7 | Complete (7/7 SC under amended D-14: 60% vllm+collector / 50% plugin+export with v1.1 follow-up) | 2026-05-17 |
+| 10. K8s + Packaging (narrowed) | 0/TBD | Not started — unblocked by Phase 9.1; K8S-01/03/07 + PKG-01/02/04/06/07 + SUPPORT-01 | - |
 | 11. CI (narrowed) | 0/TBD | Not started — CICD-01/02/03/05/07 | - |
 
 ## Deferred to v1.1

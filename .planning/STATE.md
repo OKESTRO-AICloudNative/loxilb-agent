@@ -2,16 +2,16 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: Scope-frozen v1.0 (testbed validation + narrowed test/pkg/CI)
-status: executing
-stopped_at: "Phase 9 context gathered (16 decisions across 4 gray areas; ready for /gsd:plan-phase 9)"
-last_updated: "2026-05-17T02:30:16.269Z"
-last_activity: 2026-05-17 -- Phase 9.1 execution started
+status: ready-for-phase-10
+stopped_at: "Phase 9.1 closed verified under amended D-14 (v1.0 test-readiness gate GREEN); ready for /gsd:plan-phase 10"
+last_updated: "2026-05-17T16:30:00Z"
+last_activity: "2026-05-17 -- Phase 9.1 closed (6 sweep iters, $5.50, +21-44pp/category vs Phase 9 baseline, D-14 amended for plugin+export with v1.1 follow-up)"
 progress:
   total_phases: 15
-  completed_phases: 8
+  completed_phases: 9
   total_plans: 87
-  completed_plans: 65
-  percent: 53
+  completed_plans: 72
+  percent: 83
 ---
 
 # Project State
@@ -21,14 +21,24 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-29)
 
 **Core value:** Reliably collect GPU metrics, correlate with inference stages, and expose actionable health data to loxilb -- with clean architecture extensible to NPU/IPU hardware.
-**Current focus:** Phase 9.1 — Coverage Closure (production-ready uplift)
+**Current focus:** Phase 10 — Kubernetes + Packaging (unblocked)
 
 ## Current Position
 
-Phase: 9.1 (Coverage Closure (production-ready uplift)) — EXECUTING
-Plan: 1 of 7
-Status: Executing Phase 9.1
-Last activity: 2026-05-17 -- Phase 9.1 execution started
+Phase: 9.1 closed; ready for Phase 10 planning
+Plan: Phase 9.1 complete (7/7); Phase 10 plans TBD
+Status: Phase 9.1 closed verified under amended D-14; v1.0 test-readiness gate GREEN
+Last activity: 2026-05-17 -- Phase 9.1 closed (6 sweep iters, $5.50, +21-44pp/category vs Phase 9 baseline, D-14 amended for plugin+export with v1.1 follow-up)
+
+### Phase 9.1 close notes
+
+- **AWS canonical Linux sweep across 6 iterations** on g5.xlarge in ap-northeast-2. Total spend ~$5.50 of $10 ceiling.
+- **SC-1 race detector + zero `t.Skip`:** PASS across all iterations (3 vLLM reconnect + 3 commonmon lifecycle tests redesigned).
+- **Coverage final (iter#6):** vllm 67.3% / collector 68.2% / plugin 51.6% / export 51.5% (vs Phase 9 baseline 45.6 / 24.6 / 7.0 / 25.6 — deltas +21.7 / +43.6 / +44.6 / +25.9pp).
+- **D-14 amendment (operator-approved 2026-05-17):** 60% bar preserved on vllm + collector; plugin + export bar reduced to 50% with v1.1 follow-up to reach 60% via eBPF integration tests requiring CAP_BPF + real GPU CI (architecturally separate from unit-test scope).
+- **In-flight blocker fixes:** `a91e32e` (newTestMonitor rename — Darwin missed due to //go:build linux) + `2180946` (goleak cleanup ordering: defer LIFO vs t.Cleanup LIFO).
+- **AWS infrastructure torn down:** 9 resources destroyed; zero g5.xlarge running.
+- **Phase 9 status flipped to closed** (via Phase 9.1) in ROADMAP. v1.0 release unblocked; Phase 10 cleared to start.
 
 ### Phase 9 close notes
 
@@ -68,7 +78,7 @@ Last activity: 2026-05-17 -- Phase 9.1 execution started
   - `pkg/probes/memory` test-build failure on Linux — flagged by 07-06 as pre-existing from 07-10 (`memory_test.go:56 constant -100 overflows uint16`), logged in `.planning/phases/07-plugin-architecture/deferred-items.md`. Needs a fix at verification or a gap-closure plan.
   - bpf2go generation for `pkg/probes/{scheduler,memory,thermal}/*.bpf.c` + the Linux-build-tagged probe/driver tests run only on the Linux remote-gate, not the Darwin host.
 
-Progress: [████████░░] 78%
+Progress: [████████░░] 83%
 
 ## Performance Metrics
 
@@ -196,6 +206,14 @@ Recent decisions affecting current work:
 - [07-10]: MON-02 — pkg/probes/memory/ self-contained ProbeProvider package; Plan 07-03 staged log replaced; pkg/commonmon/collectors.go:548 stub DELETED
 - [07-11]: MON-03 — pkg/probes/thermal/ self-contained ProbeProvider package; Plan 07-03 staged log replaced; pkg/commonmon/collectors.go:566 stub DELETED; ALL Phase 7 TODO(07-XX) comments in main.go cleared; Wave 4 reference probes complete (3 packages parallel-shipped with disjoint files + composable Makefile/main.go append-only edits)
 - [07-12]: Phase-close docs alignment — ROADMAP §Phase 7 12 plans enumerated + §Phases [x] + §Progress 12/12 Complete; REQUIREMENTS.md 9 Phase 7 checkboxes flipped; STATE.md progress 51/65 78%; PROJECT.md Key Decisions Phase 7 entries; Phase 6 06-CONTEXT.md §Phase 7 Amendments section recording D-11 9th-value addition; pkg/gpumon/CLAUDE.md updated for post-PLUG-05 surface
+- [09.1-01]: vLLM reconnect tests redesigned with t.Cleanup-based reader-close ordering (not defer LIFO); explicit ringbufReconnects + factory invocation count assertions; 0 t.Skip in `pkg/aimon/vllm/reconnect_test.go`
+- [09.1-02]: NVML driver tested via nvml.Interface injection seam on nvmlMonitorImpl; hand-rolled fake_nvml_test.go + ≥10 fake-driven tests covering lifecycle / ECC / throttle decode; load-bearing plugin-category refactor
+- [09.1-03]: CUDA uprobe var-indirection seams (ebpfLoad/linkOpenExe/ringbufNewReader as package-level vars) + ≥9 uprobe attach + findProgramByName + decodeEvent tests; orchestration logic above the kernel-attach call covered, attach itself remains integration-test territory
+- [09.1-04]: commonmon lifecycle tests redesigned via runtime.Caller(0)-derived repoRoot + bpfAssetPath helpers (no production diff); explicit Start/Stop/UpdatePIDFilter/EnableProbeCategory/DisableProbeCategory assertions (production exposes Enable + Disable as TWO methods)
+- [09.1-05]: gpumon export coverage — prometheus_test.go (httptest + isolated registry to avoid double-MustRegister) + grpc_handler_test.go (InvalidArgument + MinScore) + extended health_score_renorm_test.go (≥6 algorithm cases)
+- [09.1-06]: probe _linux.go coverage — ringbufReader interface extraction in memory/scheduler/thermal (mirror vLLM seam from 09.1-01) + 12 sibling-symmetric readEvents tests (TransientBackoff/HardFailure/ContextCancel/RingbufClosed)
+- [09.1-07]: AWS canonical Linux sweep iterated 6× to convergence; ~$5.50 of $10 ceiling (iter #5 highest-leverage at $0.034/pp); D-14 amended (operator-approved 2026-05-17): 60% vllm+collector preserved; plugin+export reduced to 50% with v1.1 follow-up via eBPF integration tests (CAP_BPF + GPU CI required, architecturally separate from unit-test scope)
+- [09.1-07]: Final coverage iter#6: vllm 67.3% / collector 68.2% / plugin 51.6% / export 51.5%; deltas vs Phase 9 baseline +21.7 / +43.6 / +44.6 / +25.9pp; race PASS, fuzz PASS, zero t.Skip in production-critical paths; AWS infrastructure torn down (zero g5.xlarge running)
 
 ### Roadmap Evolution
 
@@ -210,7 +228,7 @@ Recent decisions affecting current work:
 - [ ] Fleet controller architecture design doc (K8S-00) must be completed before K8S-04/05/06 planning
 - [ ] pkg/commonmon/ TCP/network probe relocation to pkg/probes/network/ — DEFERRED to Phase 7.x per RESEARCH §pkg/commonmon network relocation verdict (HIGH blast radius — BUG-05 + Phase 6 D-13 cardinality + errgroup re-audit required)
 - [x] ~~pkg/commonmon TestMetricsLabels panic + pkg/probes/memory Linux test-build failure~~ — RESOLVED 2026-05-17 in Phase 9 sweep (`8c99ee3`): TestMetricsLabels label-arg fix from Plan 09-01 (`d940589`) confirmed on Linux; pkg/probes/memory uint16 constant overflow fixed by routing through int16 runtime variable.
-- [ ] **Phase 9.1 — Coverage Closure (v1.0 release blocker)** — 60% per-category on all 4 categories (vllm, collector, export, plugin); redesign 6 skipped tests (3 vLLM reconnect, 3 commonmon BPF-lifecycle); multiple AWS sweep iterations until race + fuzz + coverage all green simultaneously with zero `t.Skip` in production-critical paths. See `.planning/phases/09-test-suite-narrowed/09-VERIFICATION.md` §Decision and ROADMAP §Phase 9.1.
+- [x] ~~**Phase 9.1 — Coverage Closure (v1.0 release blocker)**~~ — CLOSED 2026-05-17 under amended D-14 (60% vllm+collector; 50% plugin+export with v1.1 follow-up). 6 sweep iters, ~$5.50 spend, zero `t.Skip` in production-critical paths, race PASS. See `.planning/phases/09.1-coverage-closure-production-ready-uplift/09.1-VERIFICATION.md`. v1.1 follow-up: plugin + export 50% → 60% via eBPF integration tests with CAP_BPF + GPU CI.
 - [ ] Plugin hot-reload via SIGHUP — Open question deferred per RESEARCH §7; restart required for v1 Plugin keys (drivers.X.enabled / probes.X.enabled)
 - [ ] TEST-06 plugin lifecycle integration tests — Phase 9 scope (full attach/detach/re-attach lifecycle with multi-driver fanout, manual-only on Linux testbed)
 
@@ -230,9 +248,9 @@ Recent decisions affecting current work:
 
 ## Session Continuity
 
-Last session: 2026-05-16T08:23:17.787Z
-Stopped at: Phase 9 context gathered (16 decisions across 4 gray areas; ready for /gsd:plan-phase 9)
-Resume file: none — Phase 8.5 SUMMARY + VERIFICATION committed; Phase 9 dir not yet created (awaiting /gsd:discuss-phase 9 or /gsd:plan-phase 9)
+Last session: 2026-05-17T16:30:00Z
+Stopped at: Phase 9.1 closed verified under amended D-14 (v1.0 test-readiness gate GREEN); ready for /gsd:plan-phase 10
+Resume file: none — Phase 9.1 SUMMARY + VERIFICATION committed; Phase 10 dir not yet created (awaiting /gsd:discuss-phase 10 or /gsd:plan-phase 10)
 
 **Active work:** Phase 8.5 (Cross-layer correlation simplification) — INSERTED 2026-05-16 from /gsd:discuss-phase 9 milestone audit. Audit found `CrossLayerCorrelator` (269 LOC, //go:build linux) has 0 production callers; `EventCorrelator` (466 LOC) has 1 caller (`VLLMMarkerMonitor.ProcessEvent` discards return value, uses only `GetActiveRequests`/`GetStatistics`/`CleanupStale` for self-metrics); `EventCh()` has 0 production subscribers (only `eventch_test.go`). PROJECT.md §Validated L21 claims a "cross-layer correlation engine — existing" that was never wired; PROJECT.md §Active L34 has an unchecked "Simplified cross-layer correlation" item with no phase home. Phase 8.5 executes both: deletes dead code, slims EventCorrelator to ~40 LOC of lifecycle tracking, retracts §Validated claim, flips §Active checkbox, updates REQUIREMENTS.md CICD-03 + ROADMAP §Phase 9 SC4 wording to drop the phantom "correlator", amends Phase 02.0.5 D-02 evidence chain. Single atomic plan. Zero behavioral change to loxilb-visible surfaces (Phase 8 D-12 gRPC invariant preserved; `vllm_active_requests` gauge value unchanged).
 

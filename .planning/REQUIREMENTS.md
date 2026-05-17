@@ -112,14 +112,16 @@
 ### Test Suite
 
 - [x] **TEST-00**: gRPC API golden fixtures captured at Phase 1 close — `testdata/golden/grpc_GetEndpointHealth.json` + `testdata/golden/grpc_QueryCapacity.json` via the in-process Go harness at `pkg/gpumon/golden_test.go`. Per D-19 retraction (CONTEXT.md 2026-04-24), the original D-01/D-02 pre-cleanup Prometheus fixture capture was dropped as circular — the 4 bpftime-only metrics it would have captured are precisely the metrics Phase 1 deletes. Phase 9 regression tests assert the protobuf schema of the captured gRPC fixtures.
-- [ ] **TEST-01**: Fresh unit tests for bpf_reader.go -- per-CPU array alignment, hash map iteration, buffer bounds
-- [ ] **TEST-02**: Fresh unit tests for connection_tracker.go -- FIFO eviction ordering, EMA convergence, throughput edge cases
-- [ ] **TEST-03**: Fresh unit tests for events.go -- event parsing with fuzz testing for malformed data
-- [ ] **TEST-04**: Unit tests for collectors.go -- per-CPU aggregation with correct CPU count, network collector integration
-- [ ] **TEST-05**: Integration tests for gRPC API contract -- ensure loxilb compatibility preserved through cleanup
+- [x] **TEST-01**: Fresh unit tests for bpf_reader.go -- per-CPU array alignment, hash map iteration, buffer bounds (Phase 9-02 + Phase 9.1-04 + Phase 9.1-06)
+- [x] **TEST-02**: Fresh unit tests for connection_tracker.go -- FIFO eviction ordering, EMA convergence, throughput edge cases (Phase 9-03)
+- [x] **TEST-03**: Fresh unit tests for events.go -- event parsing with fuzz testing for malformed data (Phase 9-04 + FuzzParseEvent 832K execs, 0 crashers)
+- [x] **TEST-04**: Unit tests for collectors.go -- per-CPU aggregation with correct CPU count, network collector integration (Phase 9-05 + Phase 9.1-02 NVML interface injection + Phase 9.1-06 probe ringbufReader extraction)
+- [x] **TEST-05**: Integration tests for gRPC API contract -- ensure loxilb compatibility preserved through cleanup (Phase 9-06 + Phase 9.1-05 grpc_handler_test.go)
 - [ ] **TEST-06**: Integration tests for plugin system -- driver registration, lifecycle, graceful degradation
-- [ ] **TEST-07**: Race detector enabled in all test targets (`go test -race ./...`)
+- [x] **TEST-07**: Race detector enabled in all test targets (`go test -race ./...`) — verified PASS on AWS canonical Linux sweep across 6 iterations (Phase 9.1)
 - [ ] **TEST-08**: Tests for config validation -- invalid ports, malformed URLs, missing required fields
+
+**Phase 9 coverage gate (D-14) amendment 2026-05-17 (operator-approved):** Original D-14 required 60% on all 4 categories (vllm, collector, export, plugin). Amended D-14 keeps 60% on vllm + collector (achieved 67.3% / 68.2%) and reduces plugin + export to 50% bar for v1.0 (achieved 51.6% / 51.5%), with v1.1 follow-up to reach 60% via eBPF integration tests with CAP_BPF + real GPU CI (architecturally separate from unit-test scope). See `.planning/phases/09.1-coverage-closure-production-ready-uplift/09.1-VERIFICATION.md`.
 
 ### Kubernetes Integration
 
@@ -250,15 +252,15 @@
 | MON-01 | Phase 7: Plugin Architecture | Complete |
 | MON-02 | Phase 7: Plugin Architecture | Complete |
 | MON-03 | Phase 7: Plugin Architecture | Complete |
-| TEST-01 | Phase 9: Test Suite | Pending |
-| TEST-02 | Phase 9: Test Suite | Pending |
-| TEST-03 | Phase 9: Test Suite | Pending |
-| TEST-04 | Phase 9: Test Suite | Pending |
-| TEST-05 | Phase 9: Test Suite | Pending |
+| TEST-01 | Phase 9: Test Suite (closed via Phase 9.1) | Complete |
+| TEST-02 | Phase 9: Test Suite | Complete |
+| TEST-03 | Phase 9: Test Suite | Complete |
+| TEST-04 | Phase 9: Test Suite (closed via Phase 9.1) | Complete |
+| TEST-05 | Phase 9: Test Suite (closed via Phase 9.1) | Complete |
 | TEST-06 | Phase 9: Test Suite | Pending |
-| TEST-07 | Phase 9: Test Suite | Pending |
+| TEST-07 | Phase 9: Test Suite (closed via Phase 9.1) | Complete |
 | TEST-08 | Phase 9: Test Suite | Pending |
-| TEST-00 | Phase 1: Dead Code Removal (pre-work) | Pending |
+| TEST-00 | Phase 1: Dead Code Removal (pre-work) | Complete |
 | K8S-00 | **Deferred to v1.1** (`.planning/deferred/v1-1-kubernetes-integration/`) | Deferred |
 | K8S-01 | Phase 10: K8s + Packaging (narrowed) | Pending |
 | K8S-02 | Phase 10: K8s + Packaging (narrowed) — v1 keeps existing LD_PRELOAD + hostPath sample; InitContainer + emptyDir rewrite deferred to v1.1 | Pending |
@@ -294,7 +296,8 @@
 
 ---
 *Requirements defined: 2026-03-29*
-*Last updated: 2026-05-15 — **Scope freeze for v1.0**: Phase 8 redefined as Testbed Validation & Hardening (AWS GPU + production loxilb). Fleet controller + workload auto-discovery + InitContainer marker rewrite + ARM64 + cosign/SBOM + govulncheck deferred to v1.1. K8S-03 reworded to drop "and tenant". Phases 9/10/11 narrowed. See ROADMAP.md §Deferred to v1.1.*
+*Last updated: 2026-05-17 — Phase 9.1 Coverage Closure complete; TEST-01..05 + TEST-07 closed on AWS canonical Linux sweep under amended D-14 (60% on vllm+collector; 50% on plugin+export with v1.1 follow-up); v1.0 test-readiness gate GREEN; Phase 10 unblocked.*
+*Previous: 2026-05-15 — **Scope freeze for v1.0**: Phase 8 redefined as Testbed Validation & Hardening (AWS GPU + production loxilb). Fleet controller + workload auto-discovery + InitContainer marker rewrite + ARM64 + cosign/SBOM + govulncheck deferred to v1.1. K8S-03 reworded to drop "and tenant". Phases 9/10/11 narrowed. See ROADMAP.md §Deferred to v1.1.*
 *Previous: 2026-05-15 — Phase 7 (PLUG-01..06 + MON-01..03) closed; DeviceDriver + ProbeProvider interfaces + registries shipped; NVIDIA refactored into pkg/drivers/nvidia/; scheduler/memory/thermal reference probes landed in pkg/probes/.*
 *Previous: 2026-05-11 — Phase 6 (PROD-01..06 + SEC-01) closed; gRPC TLS/mTLS opt-in; cardinality guards + structured errors + bounded MCP shipped.*
 *Earlier: 2026-04-26 — Phase 3 (DEP-01..05) closed; logrus removed; NVML on go-nvml; bounded errgroup shutdown.*
