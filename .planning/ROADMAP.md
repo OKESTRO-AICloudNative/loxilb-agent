@@ -323,7 +323,7 @@ Plans:
 **Plans**: 10 plans
 Plans:
 - [x] 09.5-01-PLAN.md — Wave 1 scaffolding: vault folders + CONVENTIONS.md + README.md + llms.txt + 7 MOC stubs + 7 templates (WAVE-2-INSERT markers seeded)
-- [ ] 09.5-02-PLAN.md — Wave 2 cluster Architecture: 25 atomic notes A01-A25 (3-source data fusion + plugin interfaces + lifecycle + health + options + test seams)
+- [x] 09.5-02-PLAN.md — Wave 2 cluster Architecture: 25 atomic notes A01-A25 (3-source data fusion + plugin interfaces + lifecycle + health + options + test seams)
 - [ ] 09.5-03-PLAN.md — Wave 2 cluster Probes: 18 atomic notes P01-P18 (scheduler/memory/thermal/network/CUDA/vLLM marker/vLLM hello + symbolizer/top-K)
 - [ ] 09.5-04-PLAN.md — Wave 2 cluster Plugin + Hardware: 10 hardware notes H01-H10 (NVIDIA driver internals + AMD/Intel placeholders) + 2 howto recipes (add-driver, add-probe)
 - [ ] 09.5-05-PLAN.md — Wave 2 cluster APIs + Metrics + Reference: 20 API notes + 14 metric-family notes (per researcher Open Q2: ~14 + REF01 lookup) + 5 lookup tables
@@ -379,7 +379,7 @@ Phases execute in numeric order: 1 -> 2 -> 2.0.5 -> 2.1 -> 3 -> 4 -> 5 -> 6 -> 7
 | 8.5. Cross-layer correlation simplification | 1/1 | Complete   | 2026-05-16 |
 | 9. Test Suite (narrowed) | 7/7 | Complete (via Phase 9.1) | 2026-05-17 |
 | 9.1. Coverage Closure (production-ready uplift) | 7/7 | Complete (7/7 SC under amended D-14: 60% vllm+collector / 50% plugin+export with v1.1 follow-up) | 2026-05-17 |
-| 9.5. Wiki Documentation (Phase 1-9.1 wrap-up) | 1/10 | In Progress|  |
+| 9.5. Wiki Documentation (Phase 1-9.1 wrap-up) | 2/10 | In Progress|  |
 | 10. K8s + Packaging (narrowed) | 0/TBD | Not started — unblocked by Phase 9.1; K8S-01/03/07 + PKG-01/02/04/06/07 + SUPPORT-01 | - |
 | 11. CI (narrowed) | 0/TBD | Not started — CICD-01/02/03/05/07 | - |
 
