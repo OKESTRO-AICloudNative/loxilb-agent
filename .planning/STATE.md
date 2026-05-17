@@ -2,15 +2,15 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: Scope-frozen v1.0 (testbed validation + narrowed test/pkg/CI)
-status: executing
-stopped_at: "Phase 9.1 closed verified under amended D-14 (v1.0 test-readiness gate GREEN); ready for /gsd:plan-phase 10"
-last_updated: "2026-05-17T09:40:43.049Z"
+status: ready_to_plan
+stopped_at: Phase 09.5 complete (10/10) — ready to discuss Phase 10
+last_updated: 2026-05-17T12:49:50.069Z
 last_activity: 2026-05-17 -- Phase 09.5 execution started
 progress:
   total_phases: 16
   completed_phases: 9
   total_plans: 97
-  completed_plans: 72
+  completed_plans: 82
   percent: 56
 ---
 
@@ -21,14 +21,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-29)
 
 **Core value:** Reliably collect GPU metrics, correlate with inference stages, and expose actionable health data to loxilb -- with clean architecture extensible to NPU/IPU hardware.
-**Current focus:** Phase 09.5 — wiki-documentation
+**Current focus:** Phase 10 — k8s + packaging (narrowed)
 
 ## Current Position
 
-Phase: 09.5 (wiki-documentation) — EXECUTING
-Plan: 1 of 10
-Status: Executing Phase 09.5
-Last activity: 2026-05-17 -- Phase 09.5 execution started
+Phase: 10
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-05-17
 
 ### Phase 9.1 close notes
 
@@ -84,7 +84,7 @@ Progress: [████████░░] 83%
 
 **Velocity:**
 
-- Total plans completed: 18
+- Total plans completed: 28
 - Average duration: -
 - Total execution time: 0 hours
 
@@ -97,6 +97,7 @@ Progress: [████████░░] 83%
 | 02.0.5 | 2 | - | - |
 | 5 | 7 | - | - |
 | 08.5 | 1 | - | - |
+| 09.5 | 10 | - | - |
 
 **Recent Trend:**
 
