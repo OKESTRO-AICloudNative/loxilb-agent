@@ -1,0 +1,317 @@
+=== SAMPLED NOTE: troubleshoot-double-prometheus-registration ===
+Title: Duplicate Prometheus collector registration in tests
+Source: docs/wiki/troubleshooting/troubleshoot-double-prometheus-registration.md
+Type: troubleshooting | Audience: ['developer']
+
+## Symptom
+
+`go test ./...` for the gpumon package panics with:
+```
+panic: duplicate metrics collector registration attempted
+goroutine ... [running]:
+github.com/prometheus/client_golang/prometheus.(*Registry).MustRegister(...)
+        .../prometheus.go
+```
+The panic fires the second time a test calls a constructor that internally
+invokes `prometheus.MustRegister(...)` against the *default* registry
+(`prometheus.DefaultRegisterer`).
+
+## Likely cause
+
+The exporter registers its metric set via a single `MustRegister` call site
+(`pkg/gpumon/prometheus.go:627`). When tests call the exporter constructor
+multiple times within a single `go test` process, each call hits the same
+process-global default registry — the first call succeeds, every subsequent
+call panics. Phase 9 plan 09-01 established the canonical fix: tests
+*always* construct the exporter against a *fresh* `prometheus.NewRegistry()`
+in a helper (e.g. `ensureExporter(t)`). This is one of the four canonical
+test-seam patterns (see [[test-seam-discipline]] and
+[[decision-test-seam-discipline]]). When a new test is added that bypasses
+the helper — for example, calling the production constructor directly — the
+panic returns.
+
+## Diagnostic steps
+
+1. **Confirm which test caused the panic.**
+   ```
+   go test -run TestSomething -v ./pkg/gpumon/...
+   ```
+   The panic backtrace pins the offending test file and line.
+
+2. **Search for direct registry use in tests.**
+   ```
+   grep -rn 'prometheus.MustRegister\|DefaultRegisterer\|NewExporter(' pkg/gpumon/*_test.go
+   ```
+   Any test that doesn't go through the isolated-registry helper is a
+   candidate offender. The legitimate path constructs a fresh registry per
+   test:
+   ```go
+   reg := prometheus.NewRegistry()
+   exp := newExporterFor(reg, ...) // accepts injectable Registerer
+   ```
+
+3. **Confirm the helper exists in the test file.**
+   The canonical `ensureExporter(t)` (or `newTestExporter(t)`) helper should
+   live in a `*_test.go` file. If it doesn't exist, the test author bypassed
+   the test seam.
+
+## Fix
+
+Refactor the offending test to construct the exporter against
+`prometheus.NewRegistry()` rather than the default registerer. If the
+production code path doesn't accept a `prometheus.Registerer` parameter,
+add a constructor variant that does (the Phase 9 plan 09-01 pattern). The
+seam is small: change the registration site to take an injectable
+`Registerer`, defaulting to `prometheus.DefaultRegisterer` in production
+code, and pass a fresh `NewRegistry()` from tests. See
+[[test-seam-discipline]] for all four canonical seam patterns and
+[[decision-test-seam-discipline]] for the Phase 9.1 rationale.
+
+## See also
+
+- [[test-seam-discipline]] — Phase 9.1 canonical seams for hermetic tests
+- [[prometheus-exporter]] — `:9090/metrics` single-registration site
+- [[decision-test-seam-discipline]] — Phase 9.1 design decision
+
+
+=== RELATED NOTES (one-level expansion) ===
+
+--- test-seam-discipline ---
+Source: docs/wiki/architecture/test-seam-discipline.md
+
+## What it is
+
+Test-seam discipline is the Phase 9.1 set of four canonical patterns
+that make every otherwise un-testable code path testable under `go
+test ./...` on darwin and Linux without root privileges:
+
+1. **`nvml.Interface` injection on `nvmlMonitorImpl`** (Phase 9.1-02)
+   — the NVML calls go through an interface field set at construction;
+   tests inject a `fake_nvml_test.go` implementation.
+2. **`ebpfLoad` / `linkOpenExe` / `ringbufNewReader` package-level
+   vars** (Phase 9.1-03) — the cilium/ebpf loader, the linker, and the
+   ringbuf-reader constructor are exposed as overridable variables so
+   tests can substitute lightweight fakes.
+3. **`ringbufReader` interface in `pkg/probes/{memory,scheduler,thermal}`**
+   (Phase 9.1-06) — the ringbuf consumer goroutine reads through a
+   narrow interface so tests can feed canned events without standing
+   up a real ringbuf.
+4. **`runtime.Caller(0)`-derived `repoRoot` / `bpfAssetPath` helpers**
+   (Phase 9.1-04) — tests find BPF .o assets by walking up from the
+   test file's own location rather than relying on a CWD.
+
+## Why it matters
+
+Without test seams, the only way to exercise a probe is to load a real
+BPF object, attach to a real kernel hook, and produce a real event —
+which requires Linux, root, and at least a one-line kernel
+contribution. Coverage on darwin would be zero and unit tests on
+Linux would be flaky. The seams collectively unlock `pkg/drivers/nvidia/`,
+`pkg/probes/{scheduler,memory,thermal}`, and the kernel-uprobe code
+for hermetic unit tests that run in CI without a GPU, without root,
+and without a Linux runner.
+
+## How it works
+
+**(1) NVML interface injection.** `nvmlMonitorImpl`
+(`pkg/drivers/nvidia/nvml_linux.go`) holds an `nvml` field of type
+`nvml.Interface` (an interface alias around the NVIDIA/go-nvml
+surface). Construction takes the interface as a parameter; tests
+inject a `*fake_nvml_test.go` implementation that returns canned
+`DeviceInfo` / `DeviceStats` / `ECCStats` values. The Phase 7 NVIDIA
+driver wrapper passes the production NVML implementation at runtime.
+
+**(2) Package-level vars for ebpf primitives.** Files that load BPF
+collections, open uprobe target executables, and construct ringbuf
+readers expose package-level function variables:
+```go
+var (
+    ebpfLoad         = bpf2go_generated.Load
+    linkOpenExe      = link.OpenExecutable
+    ringbufNewReader = ringbuf.NewReader
+)
+```
+Tests swap these out via `t.Cleanup(func(){ ebpfLoad = realFn })`
+to inject test doubles. The cilium/ebpf real implementations are the
+defaults.
+
+**(3) `ringbufReader` interface.** In each
+`pkg/probes/{memory,scheduler,thermal}/` package, the ringbuf
+consumer goroutine reads through a narrow interface:
+```go
+type ringbufReader interface {
+    Read() (ringbuf.Record, error)
+    Close() error
+}
+```
+The real `*ringbuf.Reader` satisfies it directly. Tests construct a
+struct-based fake that feeds canned records and returns `io.EOF`
+when the test event stream is exhausted.
+
+**(4) `runtime.Caller(0)` helpers.** A test helper like:
+```go
+func repoRoot(tb testing.TB) string {
+    _, file, _, _ := runtime.Caller(0)
+    return filepath.Join(filepath.Dir(file), "..", "..", "..")
+}
+```
+returns the repo root regardless of where `go test` is invoked from.
+A sibling `bpfAssetPath(name)` locates compiled BPF artifacts under
+`gpu-ebpf/programs/`. Tests use these to locate the correct .o files
+without depending on `os.Getwd()` or environment variables.
+
+The discipline list is documented in `.planning/PROJECT.md` under
+§Constraints (Phase 9.1 test-seam discipline). Every new probe or
+driver that lands MUST surface at least the equivalent seams (interface
+field for hardware, package-level vars for ebpf primitives,
+ringbufReader-style interface for the consumer goroutine) so unit-test
+coverage scales linearly with code surface.
+
+## See also
+
+- [[linux-stub-pattern]] — the Phase 4 darwin-build sibling pattern
+- [[decisions/decision-test-seam-discipline]] — Phase 9.1 ADR (cross-cluster)
+
+--- prometheus-exporter ---
+Source: docs/wiki/apis/prometheus-exporter.md
+
+## What it is
+
+The agent's Prometheus exporter exposes the `:9090/metrics` endpoint
+that Prometheus scrapes. `prometheusExporterImpl`
+(`pkg/gpumon/prometheus.go:82-174`) owns every metric handle the agent
+emits — GPU device metrics, CUDA aggregate metrics, kernel uprobe
+metrics, agent self-metrics, plugin-health gauge, plus the BUG-02 API
+decode-error counter. Registration happens at construction
+(`initMetrics` at `pkg/gpumon/prometheus.go:251-669`); the single
+`prometheus.MustRegister` site at `pkg/gpumon/prometheus.go:627`
+guards the lifecycle invariant.
+
+## Why it matters
+
+Prometheus is the agent's primary observability surface. Every metric
+defined elsewhere in the codebase — `pkg/aimon/common/metrics_registry.go`
+(vLLM), `pkg/commonmon/metrics.go` (commonmon), per-probe collectors
+in `pkg/probes/*/collector.go` — ultimately wires through this
+exporter's registry. The exporter also hosts the `/healthz` and
+`/readyz` endpoints (see [[healthz-endpoint]] and
+[[readyz-endpoint]]). Co-located on `:9090` because operators expect
+"one port, one HTTP surface".
+
+## How it works
+
+Construction (`pkg/gpumon/prometheus.go:177-238`):
+
+1. `NewPrometheusExporter` accepts either `*options.Options` (real
+   path) or `*PrometheusConfig` (direct) and forwards to
+   `NewPrometheusExporterReal`.
+2. `initMetrics()` (`pkg/gpumon/prometheus.go:251-669`) constructs
+   every metric handle (GaugeVec, CounterVec, HistogramVec) with its
+   final namespace + labels and registers the lot via
+   `prometheus.MustRegister(...)` at
+   `pkg/gpumon/prometheus.go:627-668`. This is the single-install
+   discipline — see
+   [[troubleshooting/troubleshoot-double-prometheus-registration]] for
+   why double-registration panics.
+3. `installSelfMetrics()` (Phase 6 PROD-03; see
+   [[agent-self-metrics]]) registers `agent_build_info`,
+   `agent_uptime_seconds`, `agent_errors_total{component}`, and the
+   stdlib `collectors.NewBuildInfoCollector()` against
+   `prometheus.DefaultRegisterer`.
+4. Phase 6 PROD-04 cardinality guards (see [[cardinality-guards]]) are
+   constructed at `pkg/gpumon/prometheus.go:230-235` — bounding the
+   per-(pid, kernel_name) and per-(pid, pod_name) metric families.
+5. Phase 2.1 (D-04) singleton wiring at
+   `pkg/gpumon/prometheus.go:213` — `packagePrometheusExporter = e` so
+   the relocated kernel-uprobe TTL-drop path can call
+   `RecordCollectionError("cuda_exec_time")` without dependency
+   injection.
+
+The HTTP mux registration (not shown in `initMetrics`) wires
+`promhttp.Handler()` on `/metrics` plus the healthz/readyz handlers.
+`UseErrgroup` (Phase 6 PROD-01 D-14) is the parent-errgroup join point
+so the Serve and ctx-watcher goroutines propagate errors through
+`eg.Wait()`.
+
+Naming convention is `loxilb_agent_` + snake_case family name (see
+[[metrics-naming-convention]]). Family tables for each subsystem:
+[[gpu-device-metrics]], [[cuda-aggregate-metrics]],
+[[kernel-uprobe-metrics]], [[agent-self-metrics]],
+[[plugin-health-gauge]], plus the vLLM families
+([[vllm-lifecycle-metrics]], [[vllm-phase-metrics]],
+[[vllm-ingest-metrics]]) and the commonmon families
+([[commonmon-network-metrics]],
+[[commonmon-inference-latency-metrics]],
+[[commonmon-scheduler-metrics]],
+[[commonmon-memory-thermal-metrics]]).
+
+## See also
+
+- [[architecture/metrics-registry]] — vLLM metrics registry counterpart
+- [[cardinality-guards]] — Phase 6 PROD-04 bounded-label discipline
+- [[metrics-naming-convention]] — naming and label discipline
+- [[troubleshooting/troubleshoot-double-prometheus-registration]] —
+  diagnosing MustRegister panics
+
+--- decision-test-seam-discipline ---
+Source: docs/wiki/decisions/decision-test-seam-discipline.md
+
+## What was decided
+
+Phase 9.1 codified four canonical test-seam patterns that any agent code
+hooking into kernel or driver state MUST follow to remain hermetically
+testable: (1) **`nvml.Interface` injection** — production code holds an
+`nvml.Interface`, tests pass a fake; the real go-nvml binding is one
+implementation; (2) **`ebpfLoad` var indirection** — production code calls
+through a package-level `var ebpfLoad = realLoad`, tests reassign to a
+stub returning a synthetic collection; (3) **`ringbufReader` interface** —
+the ringbuf consumer takes an interface, not the concrete
+`ringbuf.Reader`, so tests can drive synthetic events; (4) **`runtime.Caller(0)`
++ `bpfAssetPath` indirection** — the asset path resolves through a helper
+that tests override to point at a test-fixture binary. Together they
+form the agent's hermetic-test contract.
+
+## Why
+
+The agent's most interesting code is in the kernel-attached and
+driver-attached paths — those are where the bugs live and those are
+where the operator-facing behavior is decided. Without seams, the only
+way to test those paths is end-to-end with a real GPU and a real kernel,
+which moves test execution from a developer's laptop (seconds) to a CI
+GPU tier (minutes, expensive, capacity-constrained). The four patterns
+each isolate exactly one "external" dependency — NVML, BPF load,
+ringbuf reads, asset paths — so unit tests can drive the production
+code path against synthetic inputs with no real driver or kernel
+involvement. The discipline emerged from Phase 9 (coverage closure) where
+the un-seam-able sections of the codebase were obvious by their coverage
+gaps; Phase 9.1 froze the patterns and rewrote the holdouts to use them.
+
+## Consequences
+
+Future code adding kernel-attached or driver-attached logic MUST use one
+of the four patterns. New constructors take an interface or accept a
+package-level var as their dependency; the production wire-up sets the
+real implementation, tests set a fake. Code-review enforces the rule —
+adding a direct `nvml.Init()` call, a direct `bpfLoad()` call, or a
+direct `prometheus.MustRegister(...)` against the default registry is a
+review block. The seams enabled the Phase 9.1 D-14 amendment (see
+[[decision-coverage-amended-d14]]) — without them, 60% on `vllm` and
+`collector` would have been unreachable. Concrete realizations: NVML at
+[[hardware/nvml-interface-injection]], ringbuf at [[vllm-marker-reconnect]],
+isolated Prometheus registry at
+[[troubleshoot-double-prometheus-registration]].
+
+## See also
+
+- [[test-seam-discipline]] — concept-level summary
+- [[hardware/nvml-interface-injection]] — pattern 1 in implementation
+- [[vllm-marker-reconnect]] — pattern 3 in implementation
+- [[troubleshoot-double-prometheus-registration]] — registry-seam diagnostic
+
+
+=== QUESTIONS ===
+Q1 ("what"): What is Duplicate Prometheus collector registration in tests?
+Q2 ("how"): How does Duplicate Prometheus collector registration in tests work?
+Q3 ("when"): When would I use Duplicate Prometheus collector registration in tests versus alternatives?
+
+INSTRUCTIONS: Paste this entire blob into a FRESH Claude or GPT session (no prior context, no other notes loaded). Have the LLM answer Q1/Q2/Q3 strictly from the text above. Judge each answer PASS if it is correct AND fully derivable from the loaded text. Record outcomes in .planning/phases/09.5-wiki-documentation/09.5-VERIFICATION.md.

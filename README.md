@@ -202,6 +202,23 @@ kubectl apply -f manifests/
 kubectl logs -l app=loxilb-ebpf-agent -f
 ```
 
+## Documentation
+
+Full project knowledge wiki at [`docs/wiki/`](docs/wiki/README.md).
+
+Audience-tagged entry points:
+- [Developer wiki](docs/wiki/MOC-developer.md) — contributors building the agent
+- [User wiki](docs/wiki/MOC-user.md) — operators deploying the agent
+- [Architecture wiki](docs/wiki/MOC-architecture.md) — system-level designs
+- [Probes wiki](docs/wiki/MOC-probes.md) — every probe with cross-links
+- [APIs wiki](docs/wiki/MOC-apis.md) — gRPC + REST + MCP + metrics
+- [Integrations wiki](docs/wiki/MOC-integrations.md) — loxilb, vLLM, K8s, Prometheus, Grafana
+- [Troubleshooting wiki](docs/wiki/MOC-troubleshooting.md) — diagnostic flow + every troubleshooting note
+
+The wiki is an Obsidian-compatible vault — clone the repo and open `docs/wiki/` in Obsidian for graph view + backlinks. Renders as plain Markdown on GitHub for quick browsing.
+
+LLM ingestion: [`docs/wiki/llms.txt`](docs/wiki/llms.txt) is the root manifest.
+
 ## 📚 Documentation
 
 ### For Users

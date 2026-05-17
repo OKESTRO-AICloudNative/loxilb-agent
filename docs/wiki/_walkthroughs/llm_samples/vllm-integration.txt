@@ -1,0 +1,688 @@
+=== SAMPLED NOTE: vllm-integration ===
+Title: vLLM inference engine integration
+Source: docs/wiki/integrations/vllm-integration.md
+Type: concept | Audience: ['integrator', 'developer']
+
+## What it is
+
+vLLM is the primary AI workload the agent is built to observe. The
+integration is uprobe-based: the agent attaches eBPF uprobes against
+21 no-op marker functions exported from `libvllm_markers.so`, a
+small C library that vLLM workers `LD_PRELOAD` into their address
+space. The agent observes the vLLM request lifecycle (arrival,
+schedule, prefill, decode, sample, completion) plus model-forward
+internals (attention, KV cache) without modifying a single line of
+vLLM source. The 21 marker symbols are listed in
+`[[integrations/vllm-marker-library]]` and enumerated as uprobe
+attach targets in `[[probes/vllm-marker-attach-set]]`.
+
+The integration boundary is asymmetric: vLLM has no awareness of the
+agent. vLLM workers call into the marker library as if it were
+ordinary instrumentation (the markers are no-ops absent a uprobe);
+the agent attaches independently and silently observes. If the
+agent crashes or the uprobes detach, vLLM continues uninterrupted.
+
+## Why it matters
+
+The agent's vLLM signal feeds three downstream consumers:
+
+1. The `vllm_lifecycle_*` and `vllm_phase_*` Prometheus metric
+   families (Grafana dashboards depend on these for the
+   `vllm-inference` and `vllm-markers` panels).
+2. The Phase 8.5 slim event correlator, which builds per-request
+   lifecycle counters fed by marker events.
+3. The composite health score consumed by loxilb — vLLM in-flight
+   request counts and per-phase latencies inform the routing-time
+   spare-capacity estimate.
+
+Without this integration, the agent sees only device-level metrics
+(GPU utilization, memory) and cannot answer "is this endpoint slow
+because of model-forward time, schedule contention, or KV-cache
+churn?" The vLLM integration is what makes the agent
+*inference-aware* rather than device-aware.
+
+## How it works
+
+The agent-side consumer is `pkg/aimon/vllm/vllm_marker_monitor.go`,
+which implements the `FrameworkMonitor` interface (see
+`[[probes/vllm-marker-monitor]]` for the probe deep-dive).
+Lifecycle:
+
+1. `Initialize` loads the BPF object that defines the 21 SEC
+   handlers.
+2. `AttachProbes(pid)` at
+   `pkg/aimon/vllm/vllm_marker_monitor.go:341-414` resolves the
+   in-process `libvllm_markers.so` (via `/proc/<pid>/maps`) and
+   attaches uprobes to each of the 21 marker symbols. Attachment
+   is per-PID — the agent discovers new vLLM workers via periodic
+   process scans.
+3. `Start(ctx)` at
+   `pkg/aimon/vllm/vllm_marker_monitor.go:610-659` opens the BPF
+   ring buffer and forks `readEvents` + `processEvents` goroutines.
+4. Events flow: BPF uprobe → ringbuf → parse → AIFrameworkEvent →
+   per-phase Prometheus collectors + correlator.
+
+Operator-side wiring is documented in
+`[[integrations/vllm-marker-injection-ld-preload]]`:
+
+- The DaemonSet ships an `initContainer` that copies
+  `libvllm_markers.so` to a hostPath (`manifests/daemonset.yaml:41-52`).
+- vLLM pods mount that hostPath and set `LD_PRELOAD=…/libvllm_markers.so`
+  (`manifests/sample-vllm-deployment.yaml:83-84`).
+
+The marker library itself is small and well-typed; the public
+header is `ai-framework-markers/vllm/vllm_markers.h` and the C
+implementation is `ai-framework-markers/vllm/vllm_markers.c`. Each
+function is `noinline` + `used` + memory-barriered so the compiler
+cannot inline or eliminate them, guaranteeing stable attach
+targets. Historical design context is at
+`docs/VLLM_PROBE/VLLM_INTEGRATION_REVIEW.md`.
+
+Distributed context (multi-GPU, multi-node, tensor/pipeline
+parallel) is propagated via the `vllm_distributed_ctx_t` struct —
+see `[[integrations/vllm-distributed-context]]`.
+
+## See also
+
+- [[probes/vllm-marker-monitor]] — the agent-side uprobe consumer
+- [[probes/vllm-marker-attach-set]] — the 21 attached symbols
+- [[integrations/vllm-marker-injection-ld-preload]] — operator-side LD_PRELOAD wiring
+- [[integrations/vllm-marker-library]] — the C marker library source
+- [[integrations/vllm-distributed-context]] — multi-GPU/multi-node context propagation
+
+
+=== RELATED NOTES (one-level expansion) ===
+
+--- vllm-marker-monitor ---
+Source: docs/wiki/probes/vllm-marker-monitor.md
+
+## What it is
+
+The vLLM marker monitor is a per-PID uprobe monitor that attaches to
+21 SEC handlers in the `libvllm_markers.so` library injected into
+each vLLM worker via `LD_PRELOAD`. The Go side lives at
+`pkg/aimon/vllm/vllm_marker_monitor.go` (1329 LoC); the kernel side
+at `gpu-ebpf/programs/vllm_marker_uprobe.bpf.c` (21 SEC
+declarations); the marker library source at
+`ai-framework-markers/vllm/vllm_markers.c` provides the attach
+targets the uprobes hook.
+
+Phase 1 shipped the monitor; Phase 7 refined the metrics surface to
+emit through the shared `pkg/aimon/common` metrics registry; Phase
+9.1 redesigned the reconnect logic for hermetic testability
+([[vllm-marker-reconnect]]).
+
+## Why it matters
+
+The monitor is the only path the agent has into vLLM's request-
+lifecycle and scheduler internals. It produces all of the
+`vllm_*_phase_seconds` histograms (prefill, decode, attention,
+forward, sample, draft) and the request-lifecycle counters
+(arrive, complete, preempt). The cross-layer correlator
+([[architecture/event-correlator-slim]]) joins these events with
+network-probe TCP events to attribute per-request latency back to
+specific GPU phases.
+
+Without the marker monitor the agent can still report device-level
+health from NVML and per-process memory from the CUDA uprobe — but
+it loses all visibility into _what_ vLLM is doing inside each
+worker. That makes load-balancing decisions (which endpoint gets
+the next request) far less informed.
+
+## How it works
+
+Lifecycle (`pkg/aimon/vllm/vllm_marker_monitor.go:610-653`):
+
+1. `Initialize` constructs the BPF collection and the shared
+   `pkg/aimon/common` metrics registry.
+2. `Start` discovers existing Python processes that have loaded
+   `libvllm_markers.so` by scanning `/proc/<pid>/maps`
+   (`pkg/aimon/vllm/vllm_marker_monitor.go:471-510`). For each
+   match it resolves the library's on-disk path via
+   `extractLibraryPath` (`pkg/aimon/vllm/vllm_marker_monitor.go:519-535`),
+   then attaches a uprobe per SEC handler keyed by PID.
+3. `Start` launches four goroutines under a WaitGroup
+   (`pkg/aimon/vllm/vllm_marker_monitor.go:644-649`): `readEvents`
+   for the ringbuf consumer, `processEvents` for the type dispatch,
+   `periodicProcessDiscovery` for new-PID attachment, and
+   `periodicCleanup` for correlator eviction.
+
+Ringbuf reader (`pkg/aimon/vllm/vllm_marker_monitor.go:660-770`):
+
+- `Read()` returns a `ringbuf.Record`; the record's `RawSample` is
+  decoded by type-dispatched parsers.
+- Heartbeat logging every 10K reads emits an `events_received` /
+  `parse_errors` / `events_dropped` / `reconnects` snapshot.
+- Errors are classified as transient (`io.EOF`, or repeated within
+  1 second) versus persistent; transient errors enter a backoff
+  cycle of `[50 ms, 500 ms, 5 s]` capped at
+  `maxReconnectAttempts` (default 3) before
+  `reconnectRingBuffer` is invoked — see [[vllm-marker-reconnect]].
+
+Type dispatch (`pkg/aimon/vllm/vllm_marker_monitor.go:1019`):
+
+- `processEvents` consumes from the `eventCh` channel populated by
+  the ringbuf reader.
+- A type switch on the decoded event delivers each lifecycle phase
+  to its matching metrics handler, updating
+  `common.VLLMMetrics` collectors. The cross-layer correlator gets
+  a parallel copy via `pkg/aimon/common`'s `EventCorrelator`.
+
+PID attachment state lives in `attachedPIDs`
+(`pkg/aimon/vllm/vllm_marker_monitor.go:156`); reattach on PID
+churn happens in `periodicProcessDiscovery`. The `links` map
+(`pkg/aimon/vllm/vllm_marker_monitor.go:120`) holds per-PID
+`link.Link` slices so detachment on PID exit is clean.
+
+## See also
+
+- [[vllm-marker-attach-set]] — the 21 SEC handlers grouped by lifecycle phase
+- [[vllm-marker-reconnect]] — the Phase 9.1 reconnect-logic redesign
+- [[vllm-hello-monitor]] — the 1-handler verification probe used before turning on the 21 markers
+- [[architecture/event-correlator-slim]] — the cross-layer correlator that consumes these events (cross-cluster)
+- [[architecture/metrics-registry]] — the shared Prometheus registry the monitor writes through
+- [[integrations/vllm-integration]] — the deployment surface integrators must wire (cross-cluster)
+- [[integrations/vllm-marker-injection-ld-preload]] — the LD_PRELOAD mechanism the marker library uses
+
+--- vllm-marker-attach-set ---
+Source: docs/wiki/probes/vllm-marker-attach-set.md
+
+## What it lists
+
+The 21 `SEC("uprobe/...")` handlers in
+`gpu-ebpf/programs/vllm_marker_uprobe.bpf.c`. Each handler attaches
+to a corresponding `vllm_mark_*` function in
+`ai-framework-markers/vllm/vllm_markers.c`. The marker library is
+injected into vLLM workers via `LD_PRELOAD`; the Python side calls
+these no-op-by-default functions at well-defined points in the
+request lifecycle so the uprobes can fire.
+
+## Why it matters
+
+The attach set is the agent's complete picture of vLLM's internal
+phases. Each marker is an attachable signal: the kernel-side
+handler captures `(pid, tid, request_id, timestamp)` and emits a
+typed event into the ringbuf. The vast majority of the
+`vllm_*_phase_seconds` histograms and the `vllm_requests_*`
+counters trace back to one of these 21 entries.
+
+## How it works
+
+Handlers are grouped by lifecycle phase. Each row is the `SEC`
+declaration in `gpu-ebpf/programs/vllm_marker_uprobe.bpf.c` and
+the matching attach symbol in
+`ai-framework-markers/vllm/vllm_markers.c`.
+
+### Request lifecycle (3 handlers)
+
+- `vllm_mark_request_arrive` —
+  `SEC("uprobe/vllm_mark_request_arrive")`
+  (`gpu-ebpf/programs/vllm_marker_uprobe.bpf.c:588`). Fires when
+  a request enters the vLLM scheduler queue.
+- `vllm_mark_request_complete` —
+  `SEC("uprobe/vllm_mark_request_complete")`
+  (`gpu-ebpf/programs/vllm_marker_uprobe.bpf.c:611`). Fires on
+  successful response emission.
+- `vllm_mark_request_preempt` —
+  `SEC("uprobe/vllm_mark_request_preempt")`
+  (`gpu-ebpf/programs/vllm_marker_uprobe.bpf.c:636`). Fires when
+  the scheduler preempts a running request.
+
+### Schedule (2 handlers)
+
+- `vllm_mark_schedule_start` —
+  `SEC("uprobe/vllm_mark_schedule_start")`
+  (`gpu-ebpf/programs/vllm_marker_uprobe.bpf.c:168`).
+- `vllm_mark_schedule_end` —
+  `SEC("uprobe/vllm_mark_schedule_end")`
+  (`gpu-ebpf/programs/vllm_marker_uprobe.bpf.c:205`).
+
+### Prefill (2 handlers)
+
+- `vllm_mark_prefill_start` —
+  `SEC("uprobe/vllm_mark_prefill_start")`
+  (`gpu-ebpf/programs/vllm_marker_uprobe.bpf.c:283`).
+- `vllm_mark_prefill_end` —
+  `SEC("uprobe/vllm_mark_prefill_end")`
+  (`gpu-ebpf/programs/vllm_marker_uprobe.bpf.c:315`).
+
+### Decode (2 handlers)
+
+- `vllm_mark_decode_start` —
+  `SEC("uprobe/vllm_mark_decode_start")`
+  (`gpu-ebpf/programs/vllm_marker_uprobe.bpf.c:363`).
+- `vllm_mark_decode_end` —
+  `SEC("uprobe/vllm_mark_decode_end")`
+  (`gpu-ebpf/programs/vllm_marker_uprobe.bpf.c:394`).
+
+### Forward (2 handlers)
+
+- `vllm_mark_forward_start` —
+  `SEC("uprobe/vllm_mark_forward_start")`
+  (`gpu-ebpf/programs/vllm_marker_uprobe.bpf.c:439`).
+- `vllm_mark_forward_end` —
+  `SEC("uprobe/vllm_mark_forward_end")`
+  (`gpu-ebpf/programs/vllm_marker_uprobe.bpf.c:469`).
+
+### Sample (2 handlers)
+
+- `vllm_mark_sample_start` —
+  `SEC("uprobe/vllm_mark_sample_start")`
+  (`gpu-ebpf/programs/vllm_marker_uprobe.bpf.c:514`).
+- `vllm_mark_sample_end` —
+  `SEC("uprobe/vllm_mark_sample_end")`
+  (`gpu-ebpf/programs/vllm_marker_uprobe.bpf.c:542`).
+
+### Attention (2 handlers)
+
+- `vllm_mark_attention_start` —
+  `SEC("uprobe/vllm_mark_attention_start")`
+  (`gpu-ebpf/programs/vllm_marker_uprobe.bpf.c:745`).
+- `vllm_mark_attention_end` —
+  `SEC("uprobe/vllm_mark_attention_end")`
+  (`gpu-ebpf/programs/vllm_marker_uprobe.bpf.c:766`).
+
+### Speculative-decode draft (2 handlers)
+
+- `vllm_mark_draft_start` —
+  `SEC("uprobe/vllm_mark_draft_start")`
+  (`gpu-ebpf/programs/vllm_marker_uprobe.bpf.c:796`).
+- `vllm_mark_draft_end` —
+  `SEC("uprobe/vllm_mark_draft_end")`
+  (`gpu-ebpf/programs/vllm_marker_uprobe.bpf.c:817`).
+
+### KV-cache (3 handlers)
+
+- `vllm_mark_kv_cache_alloc` —
+  `SEC("uprobe/vllm_mark_kv_cache_alloc")`
+  (`gpu-ebpf/programs/vllm_marker_uprobe.bpf.c:665`).
+- `vllm_mark_kv_cache_free` —
+  `SEC("uprobe/vllm_mark_kv_cache_free")`
+  (`gpu-ebpf/programs/vllm_marker_uprobe.bpf.c:690`).
+- `vllm_mark_kv_cache_hit` —
+  `SEC("uprobe/vllm_mark_kv_cache_hit")`
+  (`gpu-ebpf/programs/vllm_marker_uprobe.bpf.c:715`).
+
+### Verification (1 handler)
+
+- `vllm_mark_hello` —
+  `SEC("uprobe/vllm_mark_hello")`
+  (`gpu-ebpf/programs/vllm_marker_uprobe.bpf.c:844`). Smoke-test
+  marker — see [[vllm-hello-monitor]] for the separate single-
+  handler verification probe that exercises the same symbol from
+  a different BPF object.
+
+## See also
+
+- [[vllm-marker-monitor]] — the Go-side orchestrator that attaches all 21 handlers
+- [[vllm-hello-monitor]] — the 1-handler verification probe that sanity-checks attach-ability
+- [[integrations/vllm-marker-library]] — the `ai-framework-markers/vllm/` library source (cross-cluster)
+
+--- vllm-marker-injection-ld-preload ---
+Source: docs/wiki/integrations/vllm-marker-injection-ld-preload.md
+
+## What it is
+
+LD_PRELOAD injection is the operator-side wiring pattern that
+brings the marker library into vLLM's address space without
+modifying the vLLM container image. The pattern has three moving
+parts:
+
+1. The agent DaemonSet ships an `initContainer` that copies
+   `libvllm_markers.so` from the agent image to a hostPath on every
+   GPU node (`/opt/loxilb-markers/`).
+2. The vLLM Deployment mounts that hostPath into the vLLM container
+   read-only.
+3. The vLLM container sets `LD_PRELOAD=…/libvllm_markers.so` so
+   the dynamic loader loads the marker library before vLLM's own
+   entry point runs.
+
+Because the marker library is exported through normal symbol-table
+mechanics, uprobes can attach to its symbols by name as soon as the
+vLLM process exists.
+
+## Why it matters
+
+LD_PRELOAD is the *only* wiring step that requires operator action
+on the vLLM side. Without it, vLLM does not load the marker library,
+the agent has no uprobe attach targets, and the entire vLLM
+integration is dark. With it, vLLM picks up marker functions as
+weakly-bound symbols and continues running unchanged — instrumenting
+zero lines of vLLM source code.
+
+The pattern also means the marker library version is *agent-pinned*,
+not *vLLM-pinned*. The DaemonSet rolls a new marker library on agent
+upgrade; vLLM picks it up on its next pod restart. This decouples
+the agent's instrumentation evolution from vLLM's release cadence.
+
+## How it works
+
+The agent DaemonSet defines an `initContainer` at
+`manifests/daemonset.yaml:41-52`:
+
+```yaml
+initContainers:
+  - name: install-markers
+    image: loxilb/ebpf-agent:latest
+    command:
+      - /bin/sh
+      - -c
+      - |
+        cp /opt/loxilb/markers/libvllm_markers.so /opt/loxilb-markers/ 2>/dev/null || true
+        echo "Marker libraries installed to /opt/loxilb-markers/"
+    volumeMounts:
+      - name: loxilb-markers
+        mountPath: /opt/loxilb-markers
+```
+
+The `loxilb-markers` volume is a hostPath at `/opt/loxilb-markers`
+(`manifests/daemonset.yaml:203-207`). Because it is a hostPath, the
+DaemonSet writes once per node and any vLLM pod on that node can
+mount it.
+
+The vLLM Deployment side is at `manifests/sample-vllm-deployment.yaml`:
+
+- `LD_PRELOAD` env var at lines 79-98 sets
+  `/opt/loxilb-markers/libvllm_markers.so`.
+- The volume mount at lines 95-98 maps the hostPath into the vLLM
+  container as `/opt/loxilb-markers`, read-only.
+- The volume declaration at lines 123-129 binds to the hostPath
+  with `type: DirectoryOrCreate` so pod creation does not race the
+  agent DaemonSet's first init.
+
+Sequencing rules:
+
+- Agent DaemonSet must be running on the node before the vLLM pod
+  schedules (or the LD_PRELOAD target file is absent and the loader
+  prints a warning but vLLM still starts — the markers are simply
+  unattached).
+- vLLM pods that schedule on nodes *without* a GPU should not mount
+  the hostPath; the sample Deployment uses `nvidia.com/gpu: "1"`
+  resource requests (`manifests/sample-vllm-deployment.yaml:106`)
+  so the scheduler co-locates with the agent.
+
+Once vLLM is running with LD_PRELOAD wired, the agent's vLLM marker
+monitor (see `[[probes/vllm-marker-monitor]]`) discovers the PID via
+periodic process scans, locates `libvllm_markers.so` in
+`/proc/<pid>/maps`, and attaches uprobes to the 21 marker symbols.
+
+## See also
+
+- [[integrations/vllm-integration]] — vLLM as primary AI workload
+- [[integrations/vllm-marker-library]] — the C marker library that LD_PRELOAD loads
+- [[integrations/kubernetes-daemonset]] — DaemonSet that ships the marker library
+- [[probes/vllm-marker-monitor]] — the agent-side uprobe consumer
+
+--- vllm-marker-library ---
+Source: docs/wiki/integrations/vllm-marker-library.md
+
+## What it is
+
+`libvllm_markers.so` is the small C shared library that vLLM workers
+`LD_PRELOAD` to expose stable uprobe attach targets to the agent.
+The library defines 21 no-op marker functions plus 3 initialization/
+metadata helpers. Each marker function is annotated `noinline` +
+`used` and contains a single inline-assembly memory barrier so the
+compiler cannot inline, dead-strip, or reorder the call. The
+overhead is ~5 nanoseconds per call when no uprobe is attached
+(`ai-framework-markers/vllm/vllm_markers.c:10-17`).
+
+The library is built from `ai-framework-markers/vllm/` and shipped
+in the agent container image at `/opt/loxilb/markers/`. From there
+the agent DaemonSet's `install-markers` initContainer copies it to
+the per-node hostPath at `/opt/loxilb-markers/` so vLLM pods can
+LD_PRELOAD it (see
+`[[integrations/vllm-marker-injection-ld-preload]]`).
+
+## Why it matters
+
+The marker library is the integration contract. It is the only
+artifact that needs to remain ABI-stable across agent upgrades:
+each marker symbol's name + arity + parameter types are the
+attachment surface for `[[probes/vllm-marker-attach-set]]`. If a
+marker is renamed or its arity changes, the agent uprobe attach
+fails and the vLLM integration falls silent — but the vLLM process
+keeps running, because the markers are no-ops.
+
+The library is also where instrumentation cost is bounded. Because
+the bodies are empty (a memory barrier and parameter `(void)` casts
+to silence unused-arg warnings), vLLM pays approximately the cost
+of a function call per marker — ~5 ns. The agent does the heavy
+lifting in the uprobe handler, not in the marked code path.
+
+## How it works
+
+The library has three sections:
+
+### 1. The macro framework (`vllm_markers.c:39-72`)
+
+`DEFINE_MARKER_N` macros generate functions with N parameters. Each
+expanded function:
+
+- Is `__attribute__((noinline, used))` — prevents inlining and
+  link-time dead code elimination.
+- Casts each parameter to `(void)` to silence unused warnings.
+- Emits `__asm__ __volatile__("" ::: "memory")` — a compiler memory
+  barrier that prevents reordering or hoisting the call.
+
+### 2. Initialization and metadata (`vllm_markers.c:78-97`)
+
+Three non-marker helpers:
+
+- `vllm_markers_init(const vllm_distributed_ctx_t* ctx)` — copies the
+  passed distributed context into thread-local storage (see
+  `[[integrations/vllm-distributed-context]]`).
+- `vllm_markers_version()` — returns the library version string
+  (currently `1.1.0`).
+- `vllm_markers_available()` — returns `1`; vLLM uses this as a
+  weak-symbol presence check.
+
+### 3. The 21 marker symbols
+
+Defined throughout `ai-framework-markers/vllm/vllm_markers.c`:
+
+- `vllm_mark_hello` — verification probe (line 103)
+- `vllm_mark_request_arrive` — request lifecycle (line 115)
+- `vllm_mark_request_complete` (line 126)
+- `vllm_mark_request_preempt` (line 139)
+- `vllm_mark_schedule_start` — scheduling phase (line 152)
+- `vllm_mark_schedule_end` (line 161)
+- `vllm_mark_prefill_start` — execution phase (line 180)
+- `vllm_mark_prefill_end` (line 191)
+- `vllm_mark_decode_start` (line 204)
+- `vllm_mark_decode_end` (line 212)
+- `vllm_mark_forward_start` — model forward (line 227)
+- `vllm_mark_forward_end` (line 235)
+- `vllm_mark_attention_start` (line 246)
+- `vllm_mark_attention_end` (line 254)
+- `vllm_mark_kv_cache_alloc` — KV cache (line 269)
+- `vllm_mark_kv_cache_free` (line 282)
+- `vllm_mark_kv_cache_hit` (line 295)
+- `vllm_mark_sample_start` — sampling (line 310)
+- `vllm_mark_sample_end` (line 317)
+- `vllm_mark_draft_start` — speculative decoding (line 332)
+- `vllm_mark_draft_end` (line 340)
+
+Each symbol is exported through the standard dynamic symbol table;
+the agent attaches uprobes by symbol name via the `cilium/ebpf`
+`link.OpenExecutable(...).Uprobe(symbol, ...)` pattern (the agent
+side of this contract is documented in
+`[[probes/vllm-marker-monitor]]`).
+
+The build is driven by `ai-framework-markers/vllm/Makefile` — a
+short `clang -shared -fPIC -O2` invocation with no external
+dependencies beyond libc.
+
+## See also
+
+- [[probes/vllm-marker-attach-set]] — the 21 marker symbols enumerated as uprobe attach targets
+- [[integrations/vllm-integration]] — vLLM as primary AI workload
+- [[integrations/vllm-marker-injection-ld-preload]] — operator-side LD_PRELOAD wiring
+- [[integrations/vllm-distributed-context]] — the `vllm_distributed_ctx_t` propagated via `vllm_markers_init`
+
+--- vllm-distributed-context ---
+Source: docs/wiki/integrations/vllm-distributed-context.md
+
+## What it is
+
+The vLLM distributed context is a small struct vLLM passes to the
+marker library once at worker startup. The struct captures the
+worker's position in the tensor-/data-/pipeline-parallel layout —
+which device it owns, which NUMA node it lives on, and which cluster/
+node it belongs to. The agent reads this context through the marker
+ring buffer so per-event Prometheus labels can attribute work to the
+right worker without requiring a separate Kubernetes lookup.
+
+The struct is defined at `ai-framework-markers/vllm/vllm_markers.h:44-53`:
+
+```c
+typedef struct {
+    uint32_t tp_rank;       /* Tensor parallel rank (0 to tp_size-1) */
+    uint32_t dp_rank;       /* Data parallel rank (0 to dp_size-1) */
+    uint32_t pp_rank;       /* Pipeline parallel rank (0 to pp_size-1) */
+    uint32_t world_size;    /* Total world size (tp * dp * pp) */
+    uint32_t device_id;     /* CUDA device ordinal */
+    uint32_t numa_node;     /* NUMA node (optional, 0 if unknown) */
+    char cluster_id[64];    /* Cluster identifier string */
+    char node_id[64];       /* Node/hostname identifier */
+} vllm_distributed_ctx_t;
+```
+
+## Why it matters
+
+vLLM's actual processing topology — which worker is responsible for
+which slice of an inference batch — is invisible from outside the
+process unless vLLM tells you. The agent has access to the PID, the
+GPU device, and (via Kubernetes informer) the pod, but the
+*intra-deployment* worker role (which tensor-parallel slot? which
+pipeline stage?) is not derivable from any of those. The
+`vllm_distributed_ctx_t` is the canonical place this metadata lives.
+
+For multi-GPU deployments this matters because:
+
+- Phase-latency outliers in `vllm_phase_metrics` are meaningful only
+  when bucketed by `tp_rank` / `pp_rank` — otherwise a single slow
+  tensor-parallel worker looks like generalized slowness.
+- KV-cache hit-rate metrics scoped by `dp_rank` reveal whether
+  load balancing is honoring affinity hints.
+- Cross-node latency in pipeline-parallel deployments is only
+  attributable when `node_id` flows with each event.
+
+For single-GPU deployments the context is effectively empty
+(all-zero plus default cluster/node strings), and the integration
+behaves exactly like the simple case — no consumer code special-
+cases the distributed fields.
+
+## How it works
+
+Storage is thread-local. The marker library defines
+`__thread vllm_distributed_ctx_t g_ctx` at
+`ai-framework-markers/vllm/vllm_markers.c:28-29`. Thread-local
+storage is necessary because vLLM worker pools are multi-threaded;
+each worker thread initializes its own context once during process
+startup.
+
+Initialization is via `vllm_markers_init(const vllm_distributed_ctx_t* ctx)`
+at `ai-framework-markers/vllm/vllm_markers.c:78-87`. The vLLM
+worker calls this once *after* the parallel groups are initialized
+(so `tp_rank` and friends are settled) and *before* any marker
+function fires. If `ctx == NULL`, the library zero-initializes;
+otherwise it `memcpy`s the caller's struct into thread-local
+storage.
+
+The header documentation at
+`ai-framework-markers/vllm/vllm_markers.h:55-66` codifies the
+contract: thread-safe to call from any thread, expected once per
+process at startup.
+
+The agent side reads the distributed-context fields out of the
+ring-buffer events emitted by individual marker uprobe handlers
+(the BPF-side handlers copy the thread-local context into each
+event record). Per-event distributed context flows into the
+`AIFrameworkEvent` parsed by
+`pkg/aimon/vllm/vllm_marker_monitor.go` and into Prometheus
+collectors keyed by `tp_rank` / `pp_rank` / `dp_rank` where
+appropriate.
+
+## See also
+
+- [[integrations/vllm-marker-library]] — the library that exposes `vllm_markers_init`
+- [[integrations/vllm-integration]] — vLLM as primary AI workload
+- [[probes/vllm-marker-monitor]] — the agent-side consumer that surfaces the context in events
+
+--- triton-integration-planned ---
+Source: docs/wiki/integrations/triton-integration-planned.md
+
+## What it is
+
+The Triton integration is a *planned* surface. v1 of the agent
+ships NVIDIA + vLLM only; Triton support is forward-looking and
+exists today as design documentation, not as code. There is no
+`pkg/aimon/triton/` package yet, no Triton marker library, and no
+uprobe attach set targeting Triton's Python or C++ runtime.
+
+The design intent is to mirror the vLLM integration pattern: a
+small C marker library exposed to Triton via Python ctypes or a
+side-car, hooked by eBPF uprobes from the agent. The marker symbols
+would cover request lifecycle (queued → executing → completed),
+backend dispatch (TensorRT, ONNX, PyTorch), and per-instance
+batching.
+
+## Why it matters
+
+This note exists for two reasons:
+
+1. **Scope clarity.** Operators evaluating the agent need to know
+   that *v1 ships NVIDIA + vLLM, not Triton.* Without an explicit
+   placeholder note, the absence of Triton in the documentation is
+   ambiguous between "not yet" and "out of scope forever." This note
+   resolves that ambiguity to "not yet, planned."
+
+2. **Discovery anchor.** When the Triton integration ships in a
+   future phase, downstream notes will already link to
+   `[[integrations/triton-integration-planned]]` — that link will
+   then point at a real implementation note (with `status` flipped
+   from `experimental` to `stable`) instead of having to update
+   every back-reference.
+
+The placeholder convention here mirrors
+`[[hardware/amd-driver-placeholder]]` and
+`[[hardware/intel-driver-placeholder]]` from the hardware cluster.
+
+## How it works
+
+Today the integration is documentation-only. Two source artifacts
+back this note:
+
+- `docs/TRITON_PROBE/TRITON_PRODUCTION_INSTRUMENTATION_PLAN.md` —
+  the design plan for the uprobe-attached marker library. It
+  enumerates the proposed marker symbols, the LD_PRELOAD / ctypes
+  injection strategy, and the operator-side wiring (an `initContainer`
+  pattern analogous to the agent DaemonSet's marker installer).
+
+- `docs/TRITON_WORKLOAD_E2E_ANALYSIS.md` — the end-to-end analysis
+  of a Triton request path, identifying the instrumentation
+  insertion points that would map cleanly to uprobes.
+
+Neither artifact contains shipped code. A reader who wants to
+contribute the Triton integration should treat those documents as
+the design spec and the vLLM integration as the implementation
+reference (`pkg/aimon/vllm/`, `ai-framework-markers/vllm/`,
+`gpu-ebpf/programs/vllm_marker_uprobe.bpf.c`). Open questions
+recorded in the planner's research notes: marker library packaging
+format (C `.so` vs Python wheel), thread-locality of Triton worker
+context, and whether Triton's existing perf-tool tracing surface
+overlaps with the eBPF uprobe approach.
+
+## See also
+
+- [[integrations/vllm-integration]] — the implemented analog of the planned Triton integration
+- [[hardware/amd-driver-placeholder]] — a sibling scope-deferral placeholder
+
+
+=== QUESTIONS ===
+Q1 ("what"): What is vLLM inference engine integration?
+Q2 ("how"): How does vLLM inference engine integration work?
+Q3 ("when"): When would I use vLLM inference engine integration versus alternatives?
+
+INSTRUCTIONS: Paste this entire blob into a FRESH Claude or GPT session (no prior context, no other notes loaded). Have the LLM answer Q1/Q2/Q3 strictly from the text above. Judge each answer PASS if it is correct AND fully derivable from the loaded text. Record outcomes in .planning/phases/09.5-wiki-documentation/09.5-VERIFICATION.md.
