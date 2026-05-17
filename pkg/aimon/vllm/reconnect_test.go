@@ -119,7 +119,13 @@ func makeMinimalRecord(eventType uint8) ringbuf.Record {
 //     ringbufReconnects atomic counter (vllm_marker_monitor.go:737) and
 //     factoryCalled (per-test atomic) cross-checks ringBufFactory invocation.
 func TestReadEvents_Reconnects(t *testing.T) {
-	defer goleak.VerifyNone(t)
+	// Register goleak FIRST so it runs LAST (t.Cleanup is LIFO).
+	// Reader-close + mon.Stop cleanup is registered later → fires FIRST,
+	// unblocking the readEvents goroutine BEFORE goleak inspects.
+	// Surfaced by 9.1-07 AWS sweep iter #1 (sequential failure on Linux):
+	// `defer goleak.VerifyNone(t)` runs BEFORE any t.Cleanup, so the
+	// fake reader's blocking Read() was still parked when goleak checked.
+	t.Cleanup(func() { goleak.VerifyNone(t) })
 
 	mon := NewVLLMMarkerMonitor(nil)
 	mon.metrics = common.NewVLLMMetrics()
@@ -219,7 +225,12 @@ func TestReadEvents_Reconnects(t *testing.T) {
 //     giving up). ringbufReconnects MUST stay 0 (no successful reconnect).
 //   - Pitfall 3 cleanup: reader.Close() FIRST, then mon.Stop().
 func TestReadEvents_ReconnectFails(t *testing.T) {
-	defer goleak.VerifyNone(t)
+	// Symmetric with TestReadEvents_Reconnects: goleak in t.Cleanup so it
+	// fires LAST after reader-close. This test happened to pass under the
+	// `defer goleak.VerifyNone(t)` form because its body explicitly waits
+	// for mon.wg via a done channel before returning, but the t.Cleanup
+	// form is the correct pattern.
+	t.Cleanup(func() { goleak.VerifyNone(t) })
 
 	mon := NewVLLMMarkerMonitor(nil)
 	mon.metrics = common.NewVLLMMetrics()
@@ -308,7 +319,10 @@ func TestReadEvents_ReconnectFails(t *testing.T) {
 //     was never taken).
 //   - ringbufReconnects MUST be 0.
 func TestReadEvents_NonTransientErrorNoReconnect(t *testing.T) {
-	defer goleak.VerifyNone(t)
+	// Goleak in t.Cleanup (LIFO LAST) — same ordering fix as
+	// TestReadEvents_Reconnects; without it the nonTransientErrReader's
+	// blocking Read leaked the readEvents goroutine past goleak.
+	t.Cleanup(func() { goleak.VerifyNone(t) })
 
 	mon := NewVLLMMarkerMonitor(nil)
 	mon.metrics = common.NewVLLMMetrics()
