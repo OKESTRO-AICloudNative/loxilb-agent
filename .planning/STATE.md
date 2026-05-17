@@ -4,8 +4,8 @@ milestone: v1.0
 milestone_name: Scope-frozen v1.0 (testbed validation + narrowed test/pkg/CI)
 status: executing
 stopped_at: "Phase 9.1 closed verified under amended D-14 (v1.0 test-readiness gate GREEN); ready for /gsd:plan-phase 10"
-last_updated: "2026-05-17T09:36:41.386Z"
-last_activity: 2026-05-17 -- Phase 09.5 planning complete
+last_updated: "2026-05-17T09:40:43.049Z"
+last_activity: 2026-05-17 -- Phase 09.5 execution started
 progress:
   total_phases: 16
   completed_phases: 9
@@ -21,14 +21,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-29)
 
 **Core value:** Reliably collect GPU metrics, correlate with inference stages, and expose actionable health data to loxilb -- with clean architecture extensible to NPU/IPU hardware.
-**Current focus:** Phase 9.5 — Wiki Documentation (Phase 1-9.1 wrap-up)
+**Current focus:** Phase 09.5 — wiki-documentation
 
 ## Current Position
 
-Phase: 9.5 (Wiki Documentation (Phase 1-9.1 wrap-up)) — EXECUTING
+Phase: 09.5 (wiki-documentation) — EXECUTING
 Plan: 1 of 10
-Status: Ready to execute
-Last activity: 2026-05-17 -- Phase 09.5 planning complete
+Status: Executing Phase 09.5
+Last activity: 2026-05-17 -- Phase 09.5 execution started
 
 ### Phase 9.1 close notes
 
