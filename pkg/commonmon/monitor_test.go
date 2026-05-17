@@ -20,6 +20,8 @@ package commonmon
 
 import (
 	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/loxilb-io/loxilb-ebpf-agent/options"
@@ -27,19 +29,35 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// skipIfBPFAssetsMissing skips a test when the network kprobe BPF object cannot
-// be resolved from the current working directory. The CommonMonitor.Start()
-// path uses a repo-root-relative path ("gpu-ebpf/programs/network_kprobe.o"),
-// so `go test ./...` invocations launched from outside the repo root cannot
-// load it. The tests below are integration-style and need a BPF-capable host
-// AND the asset reachable from cwd — skip cleanly when not satisfied so the
-// race-detector sweep produces a clean signal.
-func skipIfBPFAssetsMissing(t *testing.T) {
+// repoRoot returns the absolute path to the repository root, derived from
+// the location of THIS test file (pkg/commonmon/monitor_test.go is 2 levels
+// deep relative to the repo root). Resolves correctly under any cwd.
+//
+// Per RESEARCH §Security V12, the returned path is wrapped in filepath.Clean
+// to prevent any '..' traversal from escaping the repo subtree even when the
+// repo is reached via a symlink chain.
+func repoRoot(t *testing.T) string {
 	t.Helper()
-	const defaultPath = "gpu-ebpf/programs/network_kprobe.o"
-	if _, err := os.Stat(defaultPath); err != nil {
-		t.Skipf("skip: BPF asset %q not reachable from cwd (run from repo root with CAP_BPF for full coverage): %v", defaultPath, err)
+	_, file, _, ok := runtime.Caller(0)
+	require.True(t, ok, "runtime.Caller(0) must succeed")
+	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
+}
+
+// bpfAssetPath returns the absolute path to a BPF object under
+// <repo-root>/gpu-ebpf/programs/. Skips ONLY when the asset has not been
+// built yet (Darwin without `make ebpf` — legitimate skip, distinguishable
+// from the cwd-resolution failure that Phase 9 hit).
+//
+// The skip wording "BPF asset not built yet" is the canonical Phase 9.1
+// marker — distinct from the Phase 9 "skip: BPF asset ... not reachable
+// from cwd" rot wording, so the 9.1-07 audit can grep-distinguish the two.
+func bpfAssetPath(t *testing.T, name string) string {
+	t.Helper()
+	p := filepath.Join(repoRoot(t), "gpu-ebpf", "programs", name)
+	if _, err := os.Stat(p); err != nil {
+		t.Skipf("BPF asset not built yet (run `make ebpf` first): %s — %v", p, err)
 	}
+	return p
 }
 
 // TestDefaultCommonMonitorConfig tests default configuration
@@ -91,8 +109,8 @@ func TestNewCommonMonitorWithNilOptions(t *testing.T) {
 
 // TestMonitorLifecycle tests start and stop
 func TestMonitorLifecycle(t *testing.T) {
-	skipIfBPFAssetsMissing(t)
 	config := DefaultCommonMonitorConfig()
+	config.NetworkKprobePath = bpfAssetPath(t, "network_kprobe.o")
 	opts := &options.Options{
 		LogLevel: "debug",
 	}
@@ -144,8 +162,8 @@ func TestGetStats(t *testing.T) {
 
 // TestUpdatePIDFilter tests PID filter updates
 func TestUpdatePIDFilter(t *testing.T) {
-	skipIfBPFAssetsMissing(t)
 	config := DefaultCommonMonitorConfig()
+	config.NetworkKprobePath = bpfAssetPath(t, "network_kprobe.o")
 	opts := &options.Options{
 		LogLevel: "debug",
 	}
@@ -176,8 +194,8 @@ func TestUpdatePIDFilter(t *testing.T) {
 
 // TestEnableDisableProbeCategory tests dynamic probe control
 func TestEnableDisableProbeCategory(t *testing.T) {
-	skipIfBPFAssetsMissing(t)
 	config := DefaultCommonMonitorConfig()
+	config.NetworkKprobePath = bpfAssetPath(t, "network_kprobe.o")
 	opts := &options.Options{
 		LogLevel: "debug",
 	}
