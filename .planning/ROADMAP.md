@@ -291,7 +291,15 @@ Plans:
   5. `pkg/drivers/nvidia/cuda_uprobe.go` (1,423 LoC) and `pkg/drivers/nvidia/nvml_linux.go` (416 LoC) are exercised by injected-interface mocks covering attach/detach orchestration, library discovery, error paths, and ECC / throttle decode
   6. `pkg/gpumon/prometheus.go` (1,139 LoC), `pkg/gpumon/grpc.go` (459 LoC), and `pkg/gpumon/health_score.go` (401 LoC) have explicit handler / RPC / algorithm tests covering >=60% of each file
   7. AWS sweep is repeated until success criteria 1+2 are met simultaneously (operator budget cleared via Phase 9 sweep confirms ~$1.50/sweep on-demand)
-**Plans**: TBD (target 7 plans per the 9.1 outline in 09-VERIFICATION.md §Decision)
+**Plans**: 7 plans
+Plans:
+- [ ] 09.1-01-PLAN.md — vLLM marker monitor uplift: redesign 3 skipped reconnect tests (no t.Skip, drop processEvents, t.Cleanup reader-close, explicit ringbufReconnects + factoryCalled assertions)
+- [ ] 09.1-02-PLAN.md — NVML driver coverage: introduce nvml.Interface injection on nvmlMonitorImpl + hand-rolled fake_nvml_test.go + ≥10 fake-driven lifecycle/decode tests (the load-bearing plugin-category refactor)
+- [ ] 09.1-03-PLAN.md — CUDA uprobe coverage: var-indirection seams (ebpfLoad/linkOpenExe/ringbufNewReader) + ≥9 uprobe injection + findProgramByName + decodeEvent tests
+- [ ] 09.1-04-PLAN.md — commonmon monitor uplift: redesign 3 skipped lifecycle tests via runtime.Caller(0) repoRoot/bpfAssetPath helpers (no production diff); explicit Start/Stop/UpdatePIDFilter/EnableDisableProbeCategory assertions
+- [ ] 09.1-05-PLAN.md — gpumon export coverage: prometheus_test.go (httptest + isolated registry) + grpc_handler_test.go (InvalidArgument + MinScore) + extended health_score_renorm_test.go (≥6 algorithm cases)
+- [ ] 09.1-06-PLAN.md — probe _linux.go coverage: extract ringbufReader interface in memory/scheduler/thermal (mirror vLLM seam) + 12 sibling-symmetric readEvents tests (TransientBackoff/HardFailure/ContextCancel/RingbufClosed)
+- [ ] 09.1-07-PLAN.md — AWS sweep re-validation (autonomous=false): provision → race+fuzz+coverage gates (3× per Pitfall 7) → iterate to convergence → teardown → phase-close housekeeping (ROADMAP/REQUIREMENTS/STATE/PROJECT)
 
 ### Phase 10: K8s + Packaging (narrowed)
 **Goal**: The agent is distributable as a static binary, Docker image, and Helm-chart DaemonSet — with v1 K8s pod-context enrichment (cgroup parser + informer) and CAP_BPF least-privilege deployment
