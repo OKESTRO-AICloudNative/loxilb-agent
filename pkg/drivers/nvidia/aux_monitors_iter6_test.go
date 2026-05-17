@@ -62,19 +62,13 @@ func TestNewVLLMCommonMonitors_VLLMProduction_WithDefaultsPath(t *testing.T) {
 	})
 }
 
-// TestNewVLLMCommonMonitors_VLLMHello_WithDefaultsPath — analog for hello.
-func TestNewVLLMCommonMonitors_VLLMHello_WithDefaultsPath(t *testing.T) {
-	opts := &options.Options{
-		InstanceID:             "test-iter6",
-		EnableVLLMHelloTracing: true,
-		EnableVLLMMonitoring:   false,
-		Paths:                  options.DefaultOptions().Paths,
-	}
-	require.NotPanics(t, func() {
-		aux := NewVLLMCommonMonitors(opts)
-		require.NotNil(t, aux)
-	})
-}
+// TestNewVLLMCommonMonitors_VLLMHello_WithDefaultsPath REMOVED in iter#6 —
+// iter#5's TestNewVLLMCommonMonitors_VLLMHelloPath already constructs a
+// hello monitor in the same test binary; VLLMHelloMonitor.initMetrics calls
+// prometheus.MustRegister on DefaultRegisterer (vllm_hello_monitor.go:171),
+// which panics on second registration. The aggregated test order is not
+// controllable so the two-instance pattern is fundamentally unsafe. iter#5
+// owns this branch; iter#6 covers complementary marker/common-probe paths.
 
 // TestNewVLLMCommonMonitors_CommonProbe_AllCategoriesExplicit — every
 // supported category drives a distinct line of the switch (lines 127-140).
