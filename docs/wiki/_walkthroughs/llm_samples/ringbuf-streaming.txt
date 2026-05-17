@@ -1,0 +1,214 @@
+=== SAMPLED NOTE: ringbuf-streaming ===
+Title: Ring buffer event streaming
+Source: docs/wiki/architecture/ringbuf-streaming.md
+Type: concept | Audience: ['developer']
+
+## What it is
+
+Ring buffer event streaming is the kernel-to-userspace push model that
+every event-oriented BPF program in this agent uses to send decoded
+event records to Go. A BPF `BPF_MAP_TYPE_RINGBUF` map sits between the
+kernel-side program (which calls `bpf_ringbuf_reserve` / `bpf_ringbuf_submit`)
+and the userspace consumer (which calls the cilium/ebpf `ringbuf.Reader`).
+
+## Why it matters
+
+This is the load-bearing primitive for any metric that must preserve
+event identity (e.g. "vLLM request X arrived at time T with PID P,
+high/low request ID H/L"). A per-CPU stats map can sum counters, but
+it cannot carry per-event payloads. Without ringbuf streaming the
+vLLM marker monitor could not correlate Arrive / Complete / Preempt
+events to specific request IDs, the kernel-uprobe monitor could not
+emit per-kernel-launch timing records, and the common-probe scheduler
+/ memory / thermal probes could not surface individual context-switch,
+OOM, or thermal-zone-trip events.
+
+## How it works
+
+Event types are declared in `gpu-ebpf/headers/common_probe_events.h`
+(shared across kernel and userspace). The kernel side reserves a slot
+in the ring buffer with `bpf_ringbuf_reserve(&events, sizeof(struct
+common_event), 0)`, populates the fields, and submits with
+`bpf_ringbuf_submit(e, 0)`. The userspace side reads records as raw
+bytes and decodes them with the matching Go struct.
+
+The canonical consumer is `VLLMMarkerMonitor.readEvents`
+(`pkg/aimon/vllm/vllm_marker_monitor.go:655-735`). It loops on
+`m.ringBuf.Read()`, classifies errors (io.EOF is treated as transient,
+other errors trigger backoff), and reconnects via
+`reconnectRingBuffer` after `maxReconnectAttempts` consecutive
+transient failures (see [[probes/vllm-marker-reconnect]]).
+
+Backpressure: when the userspace consumer is slow, the kernel side
+detects ring-buffer full and drops events; the kernel-side drop counter
+is exported by the per-probe collector as `events_dropped_total` (see
+[[apis/probe-events-metrics]]). Push model dropping is preferred over
+pulling-blocking because the kernel write context cannot afford to
+wait.
+
+The probe-side equivalent — for scheduler / memory / thermal common
+probes — lives in `pkg/probes/{scheduler,memory,thermal}/` and follows
+the same idiom: a `ringbufReader` interface for test seam
+([[test-seam-discipline]]), a goroutine spawned by `Start(ctx, sink)`
+that reads records and calls `sink.Emit`, and a clean shutdown that
+drains-and-detaches on `ctx.Done()`. See the [[probe-provider-interface]]
+contract for the full lifecycle.
+
+## See also
+
+- [[ebpf-data-plane]] — the BPF programs that produce ringbuf events
+- [[probe-provider-interface]] — the Start/Sink contract probes use to push events
+- [[event-correlator-slim]] — the slim Phase 8.5 consumer that uses ringbuf events for vLLM lifecycle accounting
+
+
+=== RELATED NOTES (one-level expansion) ===
+
+--- ebpf-data-plane ---
+Source: docs/wiki/architecture/ebpf-data-plane.md
+
+## What it is
+
+The eBPF data plane is the in-kernel half of the agent: a fixed set of
+BPF programs that attach to CUDA library uprobes, vLLM marker uprobes,
+the kernel scheduler, the kernel memory subsystem, the kernel thermal
+subsystem, and the kernel TCP/sockops layer. They write events into per-
+CPU eBPF maps and a ring buffer that the userspace control plane reads.
+
+## Why it matters
+
+This is the only execution context that can observe CUDA call rate,
+kernel-launch rate, and ring-buffer event throughput without paying a
+per-call syscall round-trip or measurement overhead that would itself
+distort the workload. Every metric the agent exposes about per-PID GPU
+usage, vLLM request lifecycle, scheduler context-switch rate, OOM
+events, and thermal transitions originates here. If a probe fails to
+attach, the corresponding metric goes dark; the rest of the agent keeps
+running (degrade-and-continue).
+
+## How it works
+
+Five BPF programs live under `gpu-ebpf/programs/`:
+
+1. **`cuda_runtime_trace.bpf.c`** — the CUDA Runtime API uprobe surface
+   that attaches to 35 cuda* functions (cudaMalloc, cudaFree,
+   cudaLaunchKernel, cudaMemcpy, cudaGraphLaunch, etc.) and pairs entry
+   uprobes with exit uretprobes via a pending-launches map. See
+   [[probes/cuda-uprobe-monitor]] for the userspace consumer.
+2. **`vllm_marker_uprobe.bpf.c`** — 21 SEC handlers that attach to the
+   exported markers in `ai-framework-markers/vllm/` for vLLM lifecycle
+   tracking (request arrive / schedule / prefill / decode / sample /
+   complete / preempt).
+3. **`vllm_hello_trace.bpf.c`** — a minimal verification uprobe for the
+   vLLM hello-world marker; used to confirm the marker-library load and
+   uprobe path before enabling full vLLM monitoring.
+4. **`network_kprobe.bpf.c`** — 8 TCP kprobes (tcp_v4_connect,
+   inet_csk_accept, tcp_close, etc.) for inference-latency correlation.
+5. **`network_sockops.bpf.c`** — a BPF cgroup sockops program for L7
+   connection tracking (sock_create, established).
+
+Shared headers live in `gpu-ebpf/headers/`:
+
+- `common_probe_events.h` — the ring-buffer event types every probe
+  uses to push records to userspace.
+- `common_probe_maps.h` — the per-CPU stats map and ringbuf
+  declarations.
+- `gpu_trace_events.h` — CUDA-specific event types (kernel launch,
+  memcpy, allocation).
+- `ai_framework_common.bpf.h` — vLLM marker event encoding.
+- `tier1_*.bpf.h` — header families per common-probe category
+  (memory, network, scheduler, thermal).
+
+The programs are compiled with clang to BPF bytecode (`gpu-ebpf/programs/Makefile`),
+loaded by `pkg/drivers/nvidia/gpuebpf_linux.go` (CUDA) and per-probe
+packages under `pkg/probes/{scheduler,memory,thermal}/`, and consumed
+either by reading per-CPU maps (see [[per-cpu-map-aggregation]]) or by
+reading the ring buffer (see [[ringbuf-streaming]]).
+
+## See also
+
+- [[cgo-bridge-pattern]] — how Go calls into the loader-side C code
+- [[per-cpu-map-aggregation]] — how userspace reads per-CPU stats maps
+- [[ringbuf-streaming]] — how userspace consumes streamed events
+
+--- probe-provider-interface ---
+Source: docs/wiki/architecture/probe-provider-interface.md
+
+## What it is
+
+`ProbeProvider` is the Phase 7 contract every probe package
+implements. It has 6 methods covering the load → attach → start →
+detach lifecycle plus a `Collectors()` accessor that returns the
+probe's Prometheus collectors. Probes push events through a `Sink`
+(`pkg/probes/probe.go:67-69`); core implements `Sink` to fan out into
+metrics updates.
+
+## Why it matters
+
+`ProbeProvider` is the contract that lets the agent ship self-
+contained probe packages (`pkg/probes/scheduler`, `pkg/probes/memory`,
+`pkg/probes/thermal`) without leaking probe-internal types into the
+orchestrator. The split mirrors `DeviceDriver` for hardware: drivers
+own device state, probes own kernel-event capture. The push model
+(probe.Start → Sink.Emit) avoids the orchestrator polling probes; the
+goroutine returns cleanly on `ctx.Done()` and integrates with the
+Phase 3 errgroup-bounded shutdown.
+
+## How it works
+
+The 6 methods (`pkg/probes/probe.go:80-118`):
+
+```go
+type ProbeProvider interface {
+    Name() string
+    LoadProbes(ctx context.Context) error
+    AttachProbes(ctx context.Context) error
+    DetachProbes(ctx context.Context) error
+    Start(ctx context.Context, sink Sink) error
+    Collectors() []prometheus.Collector
+}
+```
+
+- `Name()` returns a stable identifier used as a Prometheus label value
+  (`agent_plugin_health{name=...}`) and as the `Event.ProbeName` field
+  consumers downcast on.
+- `LoadProbes` parses + loads the BPF object. Idempotent.
+- `AttachProbes` attaches loaded programs to their hook points; safe
+  to call after `DetachProbes`.
+- `DetachProbes` releases attach handles but does not unload — call
+  `LoadProbes` to fully tear down.
+- `Start(ctx, sink)` spawns the ringbuf consumer goroutine. The
+  goroutine reads the probe's ringbuf, decodes events, and calls
+  `sink.Emit` per event. On `ctx.Done` it drains, calls
+  `DetachProbes(ctx)`, and returns. Per Landmine 10 in the package
+  doc, a non-context-cancel error returned from `Start` WILL cancel
+  sibling errgroup workers — the hard-failure path.
+- `Collectors()` returns the probe's Prometheus collectors; the
+  registry calls this at registration time and the exporter wires them
+  into the registry.
+
+`Sink.Emit(ctx, evt)` (`pkg/probes/probe.go:67-69`) is the back-edge.
+Implementations MUST return `ctx.Err()` on cancellation so the calling
+probe goroutine can drain and return within the Phase 6 PROD-01 10s
+shutdown bound. On saturation, Sink implementations MAY drop and
+SHOULD increment a per-probe dropped-events counter; the canonical
+example is `pkg/aimon/vllm/vllm_marker_monitor.go:1171-1177`.
+
+The `Event` struct (`pkg/probes/probe.go:33-52`) carries `ProbeName`,
+`TimestampNs` (CLOCK_MONOTONIC), `PID`, and a typed `Data any` payload
+that consumers downcast keyed on `ProbeName`. Example data types:
+`scheduler.SwitchEvent`, `memory.OOMEvent`, `thermal.TripEvent`.
+
+## See also
+
+- [[plugin-architecture]] — the overall Phase 7 plugin model
+- [[probe-registry]] — registry that holds and drives ProbeProvider instances
+- [[ringbuf-streaming]] — the kernel-to-userspace primitive probes use
+- [[probes/scheduler-probe]] — concrete implementation of this contract (cross-cluster)
+
+
+=== QUESTIONS ===
+Q1 ("what"): What is Ring buffer event streaming?
+Q2 ("how"): How does Ring buffer event streaming work?
+Q3 ("when"): When would I use Ring buffer event streaming versus alternatives?
+
+INSTRUCTIONS: Paste this entire blob into a FRESH Claude or GPT session (no prior context, no other notes loaded). Have the LLM answer Q1/Q2/Q3 strictly from the text above. Judge each answer PASS if it is correct AND fully derivable from the loaded text. Record outcomes in .planning/phases/09.5-wiki-documentation/09.5-VERIFICATION.md.

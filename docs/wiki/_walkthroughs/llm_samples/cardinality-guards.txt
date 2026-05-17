@@ -1,0 +1,404 @@
+=== SAMPLED NOTE: cardinality-guards ===
+Title: Cardinality guards
+Source: docs/wiki/apis/cardinality-guards.md
+Type: concept | Audience: ['developer']
+
+## What it is
+
+`BoundedLabelGuard` is a thread-safe cap-with-counter shim wrapped
+around the four `(pid, kernel_name)` and `(pid, pod_name)` keyed metric
+families exposed by [[prometheus-exporter]]. Once N distinct label
+tuples have been observed (default cap `1024`), the (N+1)-th tuple is
+dropped and accounted via `loxilb_agent_errors_total{component="cardinality"}`
+plus a 1-per-minute rate-limited `slog.Warn`.
+
+## Why it matters
+
+Variable-cardinality labels are the canonical Prometheus failure mode:
+a per-PID metric on a node that hosts a flapping job can grow its
+series count without bound until the scrape blocks. Phase 6 PROD-04
+D-12 fixed this by adding the guard around the four families whose
+label space is workload-driven: `kernel_thread_exit_time_ns`,
+`kernel_thread_execution_count`, `kernel_execution_time_seconds`, and
+`process_*` per-PID families. The bypass list (D-13) keeps
+`gpu_*{device_id, device_name}`, `agent_errors_total{component}`, and
+`api_decode_errors_total{endpoint, error_type}` OUT of the guard
+because their label space is bounded by the physical / typed-enum
+surface — there is no workload-driven label explosion to defend
+against. The [[plugin-health-gauge]] also bypasses the LRU explicitly
+(D-13 carve-out) because the registered plugin set is finite and known
+at startup.
+
+## How it works
+
+Cap-with-counter is NOT a recency-driven LRU (Pitfall 2): an LRU would
+evict an old tuple while the underlying `*MetricVec` continues to
+expose its stale value forever, defeating the bound. Cap-with-counter
+sidesteps that — once the seen-set hits cap, new tuples drop and the
+existing N keep updating.
+
+`BoundedLabelGuard` lives at `pkg/gpumon/cardinality.go:54-116`:
+
+```go
+type BoundedLabelGuard struct {
+    mu         sync.Mutex
+    seen       map[string]struct{}
+    cap        int
+    metricName string
+    onDrop     func(droppedLabels []string)
+    lastWarnAt time.Time
+}
+```
+
+`Allow(labelValues ...string)` (`pkg/gpumon/cardinality.go:88-116`) is
+the choke-point. It:
+
+1. Joins the label values with `\x00` (NUL is rejected by the
+   Prometheus client so it is a safe separator).
+2. Probes the seen-set under the mutex; existing tuples return
+   `true`.
+3. On a new tuple at capacity: invokes `onDrop(labels)` (wired to
+   `recordError(ComponentCardinality, ...)`) and emits the
+   rate-limited slog warning. Returns `false`.
+4. On a new tuple below capacity: marks the tuple seen and returns
+   `true`.
+
+Two guards are constructed at `pkg/gpumon/prometheus.go:230-235`:
+
+```go
+e.kernelGuard  = NewBoundedLabelGuard("loxilb_agent_kernel_*", 1024, ...)
+e.processGuard = NewBoundedLabelGuard("loxilb_agent_process_*", 1024, ...)
+```
+
+The cap value is a planner-chosen sane default; promotion to
+`ThresholdsConfig` is deferred to a 6.x amendment if ops report the
+bound. The dual signal (counter + 1/min slog) is intentional — the
+counter is the high-frequency observable, the log is the
+human-readable surface.
+
+## See also
+
+- [[prometheus-exporter]] — wraps the guarded metric families
+- [[probes/per-pid-topk-lru]] — the upstream per-PID top-K analog
+- [[troubleshooting/troubleshoot-cardinality-explosion]] — symptom guide
+- [[plugin-health-gauge]] — explicit D-13 carve-out from the LRU
+
+
+=== RELATED NOTES (one-level expansion) ===
+
+--- prometheus-exporter ---
+Source: docs/wiki/apis/prometheus-exporter.md
+
+## What it is
+
+The agent's Prometheus exporter exposes the `:9090/metrics` endpoint
+that Prometheus scrapes. `prometheusExporterImpl`
+(`pkg/gpumon/prometheus.go:82-174`) owns every metric handle the agent
+emits — GPU device metrics, CUDA aggregate metrics, kernel uprobe
+metrics, agent self-metrics, plugin-health gauge, plus the BUG-02 API
+decode-error counter. Registration happens at construction
+(`initMetrics` at `pkg/gpumon/prometheus.go:251-669`); the single
+`prometheus.MustRegister` site at `pkg/gpumon/prometheus.go:627`
+guards the lifecycle invariant.
+
+## Why it matters
+
+Prometheus is the agent's primary observability surface. Every metric
+defined elsewhere in the codebase — `pkg/aimon/common/metrics_registry.go`
+(vLLM), `pkg/commonmon/metrics.go` (commonmon), per-probe collectors
+in `pkg/probes/*/collector.go` — ultimately wires through this
+exporter's registry. The exporter also hosts the `/healthz` and
+`/readyz` endpoints (see [[healthz-endpoint]] and
+[[readyz-endpoint]]). Co-located on `:9090` because operators expect
+"one port, one HTTP surface".
+
+## How it works
+
+Construction (`pkg/gpumon/prometheus.go:177-238`):
+
+1. `NewPrometheusExporter` accepts either `*options.Options` (real
+   path) or `*PrometheusConfig` (direct) and forwards to
+   `NewPrometheusExporterReal`.
+2. `initMetrics()` (`pkg/gpumon/prometheus.go:251-669`) constructs
+   every metric handle (GaugeVec, CounterVec, HistogramVec) with its
+   final namespace + labels and registers the lot via
+   `prometheus.MustRegister(...)` at
+   `pkg/gpumon/prometheus.go:627-668`. This is the single-install
+   discipline — see
+   [[troubleshooting/troubleshoot-double-prometheus-registration]] for
+   why double-registration panics.
+3. `installSelfMetrics()` (Phase 6 PROD-03; see
+   [[agent-self-metrics]]) registers `agent_build_info`,
+   `agent_uptime_seconds`, `agent_errors_total{component}`, and the
+   stdlib `collectors.NewBuildInfoCollector()` against
+   `prometheus.DefaultRegisterer`.
+4. Phase 6 PROD-04 cardinality guards (see [[cardinality-guards]]) are
+   constructed at `pkg/gpumon/prometheus.go:230-235` — bounding the
+   per-(pid, kernel_name) and per-(pid, pod_name) metric families.
+5. Phase 2.1 (D-04) singleton wiring at
+   `pkg/gpumon/prometheus.go:213` — `packagePrometheusExporter = e` so
+   the relocated kernel-uprobe TTL-drop path can call
+   `RecordCollectionError("cuda_exec_time")` without dependency
+   injection.
+
+The HTTP mux registration (not shown in `initMetrics`) wires
+`promhttp.Handler()` on `/metrics` plus the healthz/readyz handlers.
+`UseErrgroup` (Phase 6 PROD-01 D-14) is the parent-errgroup join point
+so the Serve and ctx-watcher goroutines propagate errors through
+`eg.Wait()`.
+
+Naming convention is `loxilb_agent_` + snake_case family name (see
+[[metrics-naming-convention]]). Family tables for each subsystem:
+[[gpu-device-metrics]], [[cuda-aggregate-metrics]],
+[[kernel-uprobe-metrics]], [[agent-self-metrics]],
+[[plugin-health-gauge]], plus the vLLM families
+([[vllm-lifecycle-metrics]], [[vllm-phase-metrics]],
+[[vllm-ingest-metrics]]) and the commonmon families
+([[commonmon-network-metrics]],
+[[commonmon-inference-latency-metrics]],
+[[commonmon-scheduler-metrics]],
+[[commonmon-memory-thermal-metrics]]).
+
+## See also
+
+- [[architecture/metrics-registry]] — vLLM metrics registry counterpart
+- [[cardinality-guards]] — Phase 6 PROD-04 bounded-label discipline
+- [[metrics-naming-convention]] — naming and label discipline
+- [[troubleshooting/troubleshoot-double-prometheus-registration]] —
+  diagnosing MustRegister panics
+
+--- per-pid-topk-lru ---
+Source: docs/wiki/probes/per-pid-topk-lru.md
+
+## What it is
+
+The per-PID top-K LRU is the cardinality bound that protects the
+agent's Prometheus `kernel_name` label from runaway growth. It
+lives at `pkg/drivers/nvidia/kernel_topk_lru.go` (116 LoC) and is
+implemented on top of `hashicorp/golang-lru/v2`.
+
+For each tracked PID, the helper keeps a K-slot LRU (default
+K=128, Phase 2.1 D-12) of kernel names. The (K+1)-th distinct
+kernel name a PID emits is relabeled `other` rather than evicting
+an existing slot — the "full AND new → other" rule that prevents
+churn from flipping label values back and forth.
+
+## Why it matters
+
+CUDA kernel names are unbounded. A long-running vLLM worker can
+launch tens of thousands of distinct fused / Inductor-generated /
+JIT-compiled kernels over the course of a day. Without an
+explicit bound, every distinct name becomes a new Prometheus time
+series, and the agent's metrics surface grows linearly with the
+worker's history.
+
+The "full AND new → other" semantics also matter operationally:
+plain LRU eviction would let label values _flip_ between real
+names and `other` based on access recency, which makes graphs
+discontinuous and Alert rules unstable. By keeping existing names
+sticky and routing newcomers into `other`, the helper makes the
+top-K stable once a PID's hot set is established.
+
+## How it works
+
+`newKernelTopK(k)`
+(`pkg/drivers/nvidia/kernel_topk_lru.go:52-60`) constructs the
+helper. A non-positive `k` is replaced with the default 128 per
+Phase 2.1 D-12.
+
+The outer map `perPID map[uint32]*lru.Cache[string, time.Time]`
+(`pkg/drivers/nvidia/kernel_topk_lru.go:43`) is keyed by PID; each
+inner `*lru.Cache` is the K-slot LRU for that PID. The map is
+guarded by a single `sync.Mutex`. Isolation: PID A exhausting its
+K slots does not affect PID B's LRU — each PID has its own
+independent LRU instance.
+
+`ShouldEmit(pid, kernelName, now)`
+(`pkg/drivers/nvidia/kernel_topk_lru.go:68-96`) is the decision
+function. The decision tree:
+
+1. Look up the PID's LRU. If absent, lazily construct it via
+   `lru.NewWithEvict` so eviction logs go through `slog.Debug`.
+2. `Peek` for `kernelName` (so checking presence does not bump
+   recency by itself).
+3. **Present** → bump recency via `Add(kernelName, now)`, return
+   the real name. The bump matters for the K-th most recent kernel
+   tracking.
+4. **Not present, LRU has capacity (Len < K)** → add the new
+   kernel and return its real name.
+5. **Not present, LRU full (Len ≥ K)** → return `OtherLabel`
+   ("other") without modifying the LRU. This is the
+   "full AND new → other" rule
+   (`pkg/drivers/nvidia/kernel_topk_lru.go:91-93`).
+
+`ForgetPID(pid)`
+(`pkg/drivers/nvidia/kernel_topk_lru.go:100-104`) drops the entire
+inner LRU when a PID exits. The CUDA uprobe wires this from the
+`CUDAEventProcessExit` handler (Plan 2.1-04 §Pitfall 5: PID-reuse
+hygiene).
+
+`Len(pid)`
+(`pkg/drivers/nvidia/kernel_topk_lru.go:108-116`) exposes the
+distinct-kernel-count for tests that want to assert the K bound
+is being enforced without reaching into the inner LRU.
+
+The companion symbolizer ([[kernel-symbolizer-lru]]) provides the
+demangled name input the top-K helper decides on. The two
+together turn raw `funcPtr` events from the BPF program into
+bounded, label-stable Prometheus observations.
+
+## See also
+
+- [[kernel-symbolizer-lru]] — sibling helper that produces the demangled names this LRU bounds
+- [[cuda-uprobe-monitor]] — the monitor that drives both helpers
+- [[apis/cardinality-guards]] — cross-cluster summary of the agent's metric cardinality controls (cross-cluster)
+
+--- troubleshoot-cardinality-explosion ---
+Source: docs/wiki/troubleshooting/troubleshoot-cardinality-explosion.md
+
+## Symptom
+
+Prometheus reports `context deadline exceeded` when scraping the agent.
+`loxilb_agent_metrics_dropped_total{reason="cardinality"}` is non-zero and
+climbing. Agent log emits the line
+`cardinality cap hit — dropping new label set` (from
+`pkg/gpumon/cardinality.go:102`). Optionally, `agent_errors_total{component=
+"cardinality"}` is also incrementing.
+
+## Likely cause
+
+A workload is generating more unique label combinations than the cardinality
+guards allow per metric family. The most common driver is a *short-lived PID
+storm* — e.g. a benchmark harness spawning thousands of test PIDs per minute
+— since `pid` and `kernel_name` are labels on the `cuda_*` and `kernel_*`
+families. The Phase 6 PROD-04 cap-with-counter LRU
+(`pkg/gpumon/cardinality.go`) protects against unbounded memory growth by
+evicting the least-recently-used label set when the cap is hit and
+incrementing the drop counter. Once the cap is hit, *new* label sets are
+dropped (not the existing ones), so the symptom can persist even after the
+storm subsides.
+
+## Diagnostic steps
+
+1. **Confirm the cardinality LRU is dropping.**
+   ```
+   curl -s :9090/metrics | grep loxilb_agent_metrics_dropped_total
+   ```
+   A non-zero `reason="cardinality"` row confirms the diagnostic. Rate the
+   counter to find the active storm window.
+
+2. **Identify the affected family.**
+   The cardinality LRU is per-metric-family. Group dropped-count by the
+   `name` label (the metric-family name) to find the family at the cap:
+   ```
+   curl -s :9090/metrics | grep loxilb_agent_metrics_dropped_total | sort
+   ```
+
+3. **Inspect per-PID top-K state.**
+   The agent enforces a per-PID top-K (see [[per-pid-topk-lru]]) so a single
+   PID cannot dominate the LRU. The Prometheus `topk` series for
+   `cuda_kernel_launches_total{kernel_name=~".+"}` shows which PIDs and
+   kernel names are most active.
+
+4. **Find the storm source.**
+   ```
+   ps -ewLf | awk '{print $2}' | sort | uniq -c | sort -rn | head
+   ```
+   on the host should show the parent process spawning the PID storm.
+
+## Fix
+
+Tune the cardinality top-K configuration:
+- `agent.cardinality.kernel_name_top_k` — reduces unique `kernel_name` labels
+  retained per PID (typical default 64; lower to 16 under storm).
+- `agent.cardinality.per_pid_top_k` — reduces unique PIDs retained per
+  family.
+- `agent.cardinality.lru_size` — overall cap; raising costs memory.
+
+If the storm is caused by a known short-lived workload (CI tests, batch
+benchmarks), the better fix is to label-filter at the Prometheus scrape side
+rather than the agent side: drop high-cardinality series in the relabel
+configs and let the agent keep its full view. See [[cardinality-guards]] for
+the full LRU contract and [[troubleshoot-high-cpu-overhead]] when CPU is the
+downstream symptom.
+
+## See also
+
+- [[cardinality-guards]] — Phase 6 PROD-04 LRU contract
+- [[per-pid-topk-lru]] — per-PID K-slot top-K
+- [[troubleshoot-high-cpu-overhead]] — CPU-side symptoms of the same root cause
+
+--- plugin-health-gauge ---
+Source: docs/wiki/apis/plugin-health-gauge.md
+
+## What it lists
+
+The single Phase 7 PLUG-04 D-07 gauge `loxilb_agent_plugin_health`,
+labelled by `{name, kind, state}` and explicitly bounded by
+construction. The label space is `|plugins| × {driver, probe} ×
+{healthy, degraded, failed}` — no workload-driven explosion, so this
+family is NOT routed through the Phase 6 PROD-04 cardinality LRU
+(D-13 explicit carve-out).
+
+## Why it matters
+
+Phase 7 introduced the plugin architecture (DeviceDriver + ProbeProvider)
+with the degrade-and-continue failure policy. The `plugin_health` gauge
+is the per-plugin lifecycle observability hook: operators see which
+plugins booted healthy, which downgraded to degraded, and which failed
+outright — all without needing log access. The `Pre-create-at-zero`
+discipline (ApplyPluginHealth, see below) means dashboards see the full
+label space from the first scrape, avoiding the "no data" panel
+rendering gap when a plugin has not yet errored.
+
+## How it works
+
+Declaration at `pkg/gpumon/prometheus.go:608-624`:
+
+| Metric                       | Type     | Labels                | Declared at                              |
+|------------------------------|----------|-----------------------|------------------------------------------|
+| `loxilb_agent_plugin_health` | GaugeVec | name, kind, state     | `pkg/gpumon/prometheus.go:614-624`       |
+
+Label semantics:
+
+- `name` — the registered plugin name (e.g., `nvidia`, `scheduler`,
+  `memory`, `thermal`).
+- `kind` — `driver` or `probe`.
+- `state` — `healthy`, `degraded`, or `failed`. States are mutually
+  exclusive per plugin.
+
+Two helpers on `prometheusExporterImpl` manage the surface:
+
+`ApplyPluginHealth(driverNames, probeNames)` at
+`pkg/gpumon/prometheus.go:679-691` pre-creates every (name, kind,
+state) tuple at zero. Called from the orchestrator AFTER the registries
+are populated and BEFORE the first scrape so the first scrape sees a
+complete label space (avoids Phase 7 Landmine 8: gauge label
+observability gap).
+
+`SetPluginState(name, kind, newState)` at
+`pkg/gpumon/prometheus.go:693-720` updates the gauge for one plugin —
+setting the named state to `1` and the other two states to `0`. This
+preserves the mutual-exclusion invariant. The driver and probe
+registries call this through the orchestrator's `PluginHealthSink`
+interface (narrow interface, no gpumon import).
+
+Cardinality budget: `|plugins|` is finite and known at startup
+(currently 1 driver + 3 probe types); `kind` is enum of 2; `state` is
+enum of 3. Total ≤ `4 × 2 × 3 = 24` series. Bypasses
+[[cardinality-guards]] explicitly per D-13.
+
+## See also
+
+- [[architecture/plugin-lifecycle]] — when `SetPluginState` is invoked
+- [[architecture/degrade-and-continue]] — failure policy this surfaces
+- [[decisions/decision-degrade-and-continue]] — Phase 7 D-06 rationale
+- [[cardinality-guards]] — the LRU this family is explicitly OUT of
+
+
+=== QUESTIONS ===
+Q1 ("what"): What is Cardinality guards?
+Q2 ("how"): How does Cardinality guards work?
+Q3 ("when"): When would I use Cardinality guards versus alternatives?
+
+INSTRUCTIONS: Paste this entire blob into a FRESH Claude or GPT session (no prior context, no other notes loaded). Have the LLM answer Q1/Q2/Q3 strictly from the text above. Judge each answer PASS if it is correct AND fully derivable from the loaded text. Record outcomes in .planning/phases/09.5-wiki-documentation/09.5-VERIFICATION.md.

@@ -1,0 +1,721 @@
+=== SAMPLED NOTE: cuda-uprobe-monitor ===
+Title: CUDA uprobe monitor
+Source: docs/wiki/probes/cuda-uprobe-monitor.md
+Type: concept | Audience: ['developer', 'integrator']
+
+## What it is
+
+The CUDA uprobe monitor is the agent's primary CUDA Runtime API
+observability surface. It lives in
+`pkg/drivers/nvidia/cuda_uprobe.go` (1446 LoC) and ships
+`gpu-ebpf/programs/cuda_runtime_trace.bpf.c` as its kernel-side
+counterpart. The monitor attaches uprobes to 35 functions in
+`libcudart.so` (memory, copy, sync, kernel-launch, graph-launch,
+device-management) and consumes a single ringbuf carrying
+`cuda_trace_event` records.
+
+Originally shipped in Phase 1 with the GPU process tracker, the
+monitor was refined in Phase 2.1 (METRICS-01a/b) to add the
+launch-sync pairing model that produces the
+`kernel_execution_time_seconds` histogram, plus the per-PID
+kernel-name symbolizer and top-K LRU helpers that bound the metric
+cardinality.
+
+## Why it matters
+
+Every GPU-side metric the wiki documents traces back to one of
+this probe's handlers. Memory allocation events feed
+`gpu_process_memory_*` gauges via `mem_alloc_map`; copy events
+contribute to per-process traffic counters; kernel-launch + sync
+events pair to produce the per-kernel execution-time histogram;
+graph-launch events keep vLLM warmed-graph replay visible. The
+monitor is the single most important probe on a GPU node — losing
+it blinds the agent to everything happening inside vLLM workers
+between the network probe (request-in) and NVML (device-level
+metrics).
+
+The monitor is also the source of truth for the `tracked_pids` map
+that other CUDA-side handlers filter against, so PID-set churn
+(pod restarts, vLLM worker exits) must be reflected here for the
+rest of the GPU probe surface to stay accurate.
+
+## How it works
+
+The Go-side orchestrator (`pkg/drivers/nvidia/cuda_uprobe.go`) loads
+the bpf2go-generated `cudaTraceObjects` via `ebpfLoadObjects`
+(`pkg/drivers/nvidia/cuda_uprobe.go:86-91` declares the test-seam
+factory vars), discovers the active `libcudart.so` path via
+`/proc/<pid>/maps` scanning, and attaches uprobes / uretprobes to
+each function listed in the `cudaFunctions` table
+(`pkg/drivers/nvidia/cuda_uprobe.go:283-327`). The 35-function set
+covers seven categories — memory alloc/free, host-pinned alloc,
+copy/memset, sync, launch, graph launch, and device management —
+documented row-by-row in [[cuda-uprobe-attach-set]].
+
+In the kernel, `gpu-ebpf/programs/cuda_runtime_trace.bpf.c` declares
+11 BPF maps backing the probe's state machine:
+
+- `events` — the main ringbuf delivered to userspace
+  (`gpu-ebpf/programs/cuda_runtime_trace.bpf.c:35-37`).
+- `mem_alloc_map`, `malloc_pending`, `memcpy_pending`,
+  `memset_pending`, `sync_pending` — per-handler pending-state
+  hashes for entry/exit pairing.
+- `correlation_map`, `device_context_map` — per-PID/per-stream
+  correlation state.
+- `tracked_pids` — the userspace-managed allowlist; non-tracked
+  PIDs short-circuit out of every handler.
+- `pending_launches` — keyed by `(pid, tid, stream)`; populated
+  by the kernel-launch entry uprobes
+  (`gpu-ebpf/programs/cuda_runtime_trace.bpf.c:171-175`).
+- `kernel_agg` — per-PID kernel-name aggregation buffer fed by
+  the sync-side pairing helper.
+
+Launch-sync pairing (Phase 2.1 METRICS-01a) is the model that
+produces `kernel_execution_time_seconds`. The entry-side uprobe
+for `cudaLaunchKernel` (and its 5 variants) pushes the launch
+timestamp + kernel function pointer into `pending_launches`
+(`gpu-ebpf/programs/cuda_runtime_trace.bpf.c:942-952`). The
+`cuda_pair_sync_to_launch` helper
+(`gpu-ebpf/programs/cuda_runtime_trace.bpf.c:1121-1147`), invoked
+from the three sync-entry uprobes, looks the launch back up,
+computes the elapsed time, and aggregates into `kernel_agg`. See
+[[cuda-launch-sync-pairing]] for the full pairing protocol.
+
+Userspace consumes the ringbuf and dispatches events into
+`processStats` and `allocations` maps under the monitor's mutex
+(`pkg/drivers/nvidia/cuda_uprobe.go:221-223`). Kernel-name
+resolution and cardinality control are owned by the
+`kernelSymbolizer` and `kernelTopK` helpers
+([[kernel-symbolizer-lru]], [[per-pid-topk-lru]]) referenced at
+`pkg/drivers/nvidia/cuda_uprobe.go:237-242`.
+
+## See also
+
+- [[cuda-uprobe-attach-set]] — reference table of the 35 attached CUDA functions
+- [[cuda-launch-sync-pairing]] — the launch/sync pairing protocol that produces kernel-time metrics
+- [[cuda-graph-launch-tracking]] — `cudaGraphLaunch` handler model used by vLLM warmed-graph replay
+- [[kernel-symbolizer-lru]] — per-PID func_ptr → demangled-name LRU
+- [[per-pid-topk-lru]] — per-PID kernel-name top-K cardinality control
+- [[architecture/probe-provider-interface]] — the Phase 7 contract future-relocated CUDA probes will adopt
+- [[troubleshooting/troubleshoot-cuda-lib-not-found]] — diagnostic flow when uprobe attach fails (cross-cluster)
+
+
+=== RELATED NOTES (one-level expansion) ===
+
+--- cuda-uprobe-attach-set ---
+Source: docs/wiki/probes/cuda-uprobe-attach-set.md
+
+## What it lists
+
+The 35 CUDA Runtime API functions the
+[[cuda-uprobe-monitor]] attaches uprobes to. The canonical
+declaration is the `cudaFunctions` table at
+`pkg/drivers/nvidia/cuda_uprobe.go:283-327`. Each entry attaches
+both an entry uprobe and a return uprobe (`hasReturn: true`) so the
+kernel side can pair entry timestamps with return-side payload data
+(allocated pointer, byte count, success/failure).
+
+## Why it matters
+
+The attach set is the cardinality bound on the agent's GPU
+observability — every metric the agent emits for GPU activity
+originates from one of these 35 entry points. PyTorch and vLLM
+predominantly use the `_ptsz` (per-thread default stream) variants
+on CUDA 11.2+; the legacy `cudaLaunchKernel` symbol may be absent
+on stripped builds. Phase 2.1 D-07 made the legacy attach
+unconditional and added per-variant attach counters
+(`pkg/drivers/nvidia/cuda_uprobe.go:196-201`,
+`pkg/drivers/nvidia/cuda_uprobe.go:244-249`) so missing symbols
+don't bring the probe down — they just don't increment the variant
+counter.
+
+## How it works
+
+The `cudaFunctions` slice
+(`pkg/drivers/nvidia/cuda_uprobe.go:283-327`) is iterated at
+`AttachProbes` time. Each row attaches via
+`link.OpenExecutable` + `Uprobe` and (when `hasReturn` is true) a
+matching `Uretprobe`. The 35 functions group into seven categories:
+
+### Memory allocation (7 functions)
+
+- `cudaMalloc` — device memory allocation
+- `cudaFree` — device memory release
+- `cudaMallocAsync` — stream-ordered async device allocation
+- `cudaFreeAsync` — stream-ordered async device release
+- `cudaMallocHost` — pinned host memory allocation
+- `cudaFreeHost` — pinned host memory release
+- `cudaMallocManaged` — unified memory allocation
+
+### Memory operations (5 functions)
+
+- `cudaMemcpy` — synchronous host↔device copy
+- `cudaMemcpyAsync` — stream-ordered async copy
+- `cudaMemset` — synchronous device memset
+- `cudaMemsetAsync` — stream-ordered async memset
+- `cudaMemGetInfo` — query device free/total memory
+
+### Kernel launch — legacy + modern + internal variants (6 functions)
+
+- `cudaLaunchKernel` — legacy public API (Phase 2.1 D-07: re-enabled unconditionally)
+- `cudaLaunchKernel_ptsz` — per-thread default stream (PyTorch's primary launch)
+- `cudaLaunchKernelExC` — extended-config launch (CUDA 11.2+)
+- `cudaLaunchKernelExC_ptsz` — extended-config + per-thread stream
+- `__cudaLaunchKernel` — internal launch variant
+- `__cudaLaunchKernel_ptsz` — internal + per-thread stream
+
+### CUDA Graph launch (2 functions)
+
+- `cudaGraphLaunch` — replay a captured graph (vLLM warmup pattern)
+- `cudaGraphLaunch_ptsz` — graph launch with per-thread stream
+
+See [[cuda-graph-launch-tracking]] for the graph-handler model.
+
+### Synchronization (3 functions)
+
+- `cudaDeviceSynchronize` — device-wide barrier
+- `cudaStreamSynchronize` — per-stream barrier
+- `cudaEventSynchronize` — wait on event
+
+The three sync-entry uprobes invoke
+`cuda_pair_sync_to_launch`
+(`gpu-ebpf/programs/cuda_runtime_trace.bpf.c:1121-1147`) to look
+up the matching launch in `pending_launches`. See
+[[cuda-launch-sync-pairing]] for the pairing protocol.
+
+### Device management (2 functions)
+
+- `cudaSetDevice` — bind calling thread to a device
+- `cudaGetDevice` — query the bound device
+
+## See also
+
+- [[cuda-uprobe-monitor]] — the monitor that owns this attach set
+- [[cuda-launch-sync-pairing]] — how the launch + sync entries pair to produce kernel-time metrics
+- [[cuda-graph-launch-tracking]] — how `cudaGraphLaunch` handlers map to vLLM warmed-graph replay
+
+--- cuda-launch-sync-pairing ---
+Source: docs/wiki/probes/cuda-launch-sync-pairing.md
+
+## What it is
+
+Launch-sync pairing is the kernel-side protocol that converts paired
+`cudaLaunchKernel*` + `cuda*Synchronize` uprobe events into the
+`kernel_execution_time_seconds` histogram. Phase 2.1 METRICS-01a
+introduced the `pending_launches` map and the
+`cuda_pair_sync_to_launch` helper; METRICS-01b added the per-PID
+top-K + symbolizer that bound the `kernel_name` label cardinality.
+
+The pairing happens entirely in BPF — userspace receives already-
+paired aggregates via the `kernel_agg` map rather than reconstructing
+launches from raw event streams. This bounds the userspace event
+rate to the kernel-side aggregation tick instead of the raw
+launch-and-sync rate, which can exceed 100K ops/sec on a busy node.
+
+## Why it matters
+
+GPU kernel-execution time is the load-bearing signal for diagnosing
+inference slowdowns. Without pairing, the agent would see launch
+events (a kernel function pointer + timestamp) and sync events
+(a stream id + timestamp) as independent streams and would have to
+reconstruct the pairing in userspace — at the price of holding all
+pending launches in Go-side state, plus the cardinality of doing so
+across thousands of pending kernels.
+
+The kernel-side approach also lets the probe emit aggregated
+samples (count + sum of elapsed times) per `(pid, kernel_name)`
+key rather than one event per pairing, which is the cardinality
+break that makes the metric tractable.
+
+## How it works
+
+The pairing protocol has three phases:
+
+**1. Launch entry — push to `pending_launches`**
+
+The entry-side uprobe for `cudaLaunchKernel` (and its 5 variants in
+[[cuda-uprobe-attach-set]]) captures `(pid, tid, stream, function
+pointer, launch_ts)` and stores the launch under a 3-tuple key:
+
+- Key: `struct pending_launch_key { u32 pid; u32 tid; u64 stream; }`
+- Value: `struct pending_launch_val { u64 ts; u64 func_ptr; }`
+
+The map is declared at
+`gpu-ebpf/programs/cuda_runtime_trace.bpf.c:171-175`. The launch
+entry uprobe pushes at
+`gpu-ebpf/programs/cuda_runtime_trace.bpf.c:942-952`.
+
+**2. Sync entry — pop and pair**
+
+`cuda_pair_sync_to_launch`
+(`gpu-ebpf/programs/cuda_runtime_trace.bpf.c:1121-1147`) is invoked
+from each of the three sync-entry uprobes:
+
+- `cudaDeviceSynchronize` (entry at
+  `gpu-ebpf/programs/cuda_runtime_trace.bpf.c:1153`) calls with
+  `stream=0` because device-wide sync drains all streams.
+- `cudaStreamSynchronize` (entry at
+  `gpu-ebpf/programs/cuda_runtime_trace.bpf.c:1218`) calls with
+  the explicit stream argument from `PT_REGS_PARM1(ctx)`.
+- `cudaEventSynchronize` (entry at
+  `gpu-ebpf/programs/cuda_runtime_trace.bpf.c:1275`) calls with
+  `stream=0` for the simpler event-wait case.
+
+The helper looks up `pending_launches` with the matching key,
+computes `elapsed = now - plv->ts`, aggregates into `kernel_agg`
+keyed by `(pid, kernel_name_hash)`, and deletes the
+`pending_launches` entry.
+
+**3. Userspace aggregation**
+
+The Go side drains `kernel_agg` periodically (the userspace tick),
+resolves `func_ptr → demangled name` via [[kernel-symbolizer-lru]],
+applies [[per-pid-topk-lru]] to bound the label cardinality, and
+emits the `kernel_execution_time_seconds` histogram observation.
+The per-variant attach counters
+(`pkg/drivers/nvidia/cuda_uprobe.go:200-201`) determine whether the
+monitor reports healthy state: any launch variant + at least one
+sync variant must be attached for the pairing path to produce
+metrics.
+
+The pairing is also the Phase 2.1 D-12 decision boundary: the
+`tracked_pids` map filters non-traced PIDs out before they hit any
+of these handlers
+(`gpu-ebpf/programs/cuda_runtime_trace.bpf.c:149-153`), keeping
+both the BPF map memory and the `kernel_agg` cardinality bounded
+to the actively-tracked PID set.
+
+## See also
+
+- [[cuda-uprobe-monitor]] — the monitor that drives this pairing
+- [[cuda-uprobe-attach-set]] — the 35 functions, including the launch + sync attach points
+- [[per-pid-topk-lru]] — the userspace cardinality control applied on top of the pairing output
+- [[kernel-symbolizer-lru]] — the func_ptr → demangled-name resolver used during userspace aggregation
+- [[decisions/decision-kernel-metrics-cpu-side-approximation]] — Phase 2.1 decision motivating the CPU-side pairing approach (cross-cluster)
+
+--- cuda-graph-launch-tracking ---
+Source: docs/wiki/probes/cuda-graph-launch-tracking.md
+
+## What it is
+
+CUDA Graph launch tracking covers the two `cudaGraphLaunch*` entry
+points the monitor attaches uprobes to:
+
+- `cudaGraphLaunch` — replay a previously-captured graph against
+  a stream.
+- `cudaGraphLaunch_ptsz` — same, but with the per-thread default
+  stream variant used on CUDA 11.2+.
+
+Both are declared in the `cudaFunctions` table at
+`pkg/drivers/nvidia/cuda_uprobe.go:317-318` and attached together
+with the regular launch / sync set.
+
+## Why it matters
+
+vLLM uses CUDA Graphs aggressively. During the model-warmup phase,
+vLLM captures the entire forward pass (attention + MLP + sampling
+fused into a single graph) and replays it via `cudaGraphLaunch` for
+every subsequent inference step. Without graph-launch handlers, the
+agent would miss the bulk of vLLM's per-token GPU activity: legacy
+`cudaLaunchKernel` events would stop appearing once warmup
+completes, and the agent would falsely conclude the GPU is idle.
+
+Distinguishing graph-launch from legacy-launch in metrics also
+helps operators identify whether a deployment is taking advantage of
+graph capture (the modern, faster path) or falling back to per-kernel
+launches (a regression signal).
+
+## How it works
+
+Both `cudaGraphLaunch` and `cudaGraphLaunch_ptsz` are attached as
+entry-and-return uprobe pairs (`hasReturn: true` in the
+`cudaFunctions` table at
+`pkg/drivers/nvidia/cuda_uprobe.go:317-318`). The kernel-side BPF
+program flow lives in
+`gpu-ebpf/programs/cuda_runtime_trace.bpf.c` and follows the same
+pattern as the regular launch handlers: capture the launch
+timestamp on entry, populate the launch event payload on return.
+
+Unlike per-kernel launches, a graph replay does not have a single
+kernel function pointer — it represents an opaque, captured DAG of
+work. The handlers therefore record the graph handle (the
+`PT_REGS_PARM1(ctx)` argument to `cudaGraphLaunch`) rather than a
+kernel name, and the userspace side reports the activity under a
+synthetic kernel-name placeholder so the metric stays consistent
+with the launch / sync pairing model.
+
+Phase 2.1 D-07 enabled both graph handlers unconditionally and
+folded their attach success into the per-variant
+`launchVariants` counter
+(`pkg/drivers/nvidia/cuda_uprobe.go:200-201`): a deployment that
+attaches `cudaGraphLaunch_ptsz` but not `cudaLaunchKernel` still
+reports healthy state, because at least one launch variant
+attached.
+
+## See also
+
+- [[cuda-uprobe-attach-set]] — the full 35-function attach set including these two graph handlers
+- [[cuda-launch-sync-pairing]] — the pairing protocol the graph handlers participate in via `pending_launches`
+- [[cuda-uprobe-monitor]] — the monitor that owns the attach + ringbuf consumer loop
+
+--- kernel-symbolizer-lru ---
+Source: docs/wiki/probes/kernel-symbolizer-lru.md
+
+## What it is
+
+The kernel-name symbolizer is a per-PID, intrusive-LRU-bounded cache
+that resolves CUDA kernel function pointers to demangled C++ kernel
+names. It lives at `pkg/drivers/nvidia/kernel_symbolizer.go` and is
+the userspace half of the Phase 2.1 METRICS-01 surface that produces
+the `kernel_name` label on `kernel_execution_time_seconds`.
+
+The cache is keyed by `(pid, funcPtr)` to defend against ASLR-induced
+aliasing across processes — two different vLLM workers could have
+the same kernel mapped at different addresses, and the same address
+could refer to entirely different kernels in two workers.
+
+## Why it matters
+
+A CUDA kernel function pointer in BPF is just a `u64`. Producing a
+human-meaningful Prometheus label requires resolving that pointer
+back to a symbol — which means looking up the address in the
+process's mapped ELF objects (`/proc/<pid>/maps` + ELF symbol table
+parse) and running the symbol through C++ name demangling.
+
+This is expensive. Running it on the metrics-scrape path would
+make every scrape O(K resolutions) where K is the number of
+distinct kernels seen. The LRU cache turns repeated lookups into
+O(1) and keeps the long tail of one-shot kernel names bounded so
+the agent's memory footprint stays predictable on long-running
+hosts.
+
+## How it works
+
+The cache is a two-level map
+(`pkg/drivers/nvidia/kernel_symbolizer.go:49-60`):
+
+- `cache map[uint32]*pidSymCache` — outer map keyed by PID.
+- `pidSymCache.entries map[uint64]*list.Element` — inner map keyed
+  by `funcPtr`, value is a `container/list` element carrying the
+  `(funcPtr, demangled name)` pair.
+- `pidSymCache.lru *list.List` — intrusive LRU; front is most
+  recent, back is oldest.
+
+`Resolve(pid, funcPtr)`
+(`pkg/drivers/nvidia/kernel_symbolizer.go:83-95`) is the fast
+read-side called on every scrape: takes an RLock, returns
+`(name, true)` on hit, `("", false)` on miss. Callers use the
+placeholder `kernel_0x<hex>`
+(`pkg/drivers/nvidia/kernel_symbolizer.go:192`) and call
+`Populate` asynchronously to backfill.
+
+`Populate(pid, funcPtr)`
+(`pkg/drivers/nvidia/kernel_symbolizer.go:118`) is the slow
+write-side:
+
+1. `findModuleForAddr` (`pkg/drivers/nvidia/kernel_symbolizer.go:205`)
+   walks `/proc/<pid>/maps`, finds the segment containing
+   `funcPtr`, and returns `(module_path, file_offset)`. If the
+   match is an anonymous executable mapping (JIT-compiled kernel —
+   PyTorch Inductor, vLLM graph capture, `torch.compile`), the
+   helper returns `errJITMapping` and the placeholder name is
+   used permanently.
+2. `lookupSymbol(modulePath, fileOffset)`
+   (`pkg/drivers/nvidia/kernel_symbolizer.go:267`) opens the ELF
+   and finds the symbol covering `fileOffset`.
+3. The raw symbol is run through `ianlancetaylor/demangle.Filter`
+   to produce a human-readable C++ name.
+4. `cacheName(pid, funcPtr, name)`
+   (`pkg/drivers/nvidia/kernel_symbolizer.go:150`) inserts under
+   the LRU, evicting the oldest entry if the per-PID size exceeds
+   `maxPerPID`.
+
+`maxPerPID` defaults to 512 — 4 × the default `kernelTopK` value
+of 128 — per Phase 2.1 RESEARCH Pitfall 7. The 4× headroom keeps
+the symbolizer cache from thrashing when the top-K eviction
+boundary moves.
+
+`Forget(pid)` (`pkg/drivers/nvidia/kernel_symbolizer.go:183`) drops
+the entire subtable when a tracked PID exits (Pitfall 5
+mitigation). The CUDA uprobe invokes Forget from the
+`CUDAEventProcessExit` handler so PID churn does not leak cache
+state.
+
+## See also
+
+- [[cuda-uprobe-monitor]] — the monitor that owns this cache
+- [[per-pid-topk-lru]] — sibling helper that bounds the top-K kernel-name set per PID
+- [[cuda-launch-sync-pairing]] — produces the `func_ptr` values this cache resolves
+
+--- per-pid-topk-lru ---
+Source: docs/wiki/probes/per-pid-topk-lru.md
+
+## What it is
+
+The per-PID top-K LRU is the cardinality bound that protects the
+agent's Prometheus `kernel_name` label from runaway growth. It
+lives at `pkg/drivers/nvidia/kernel_topk_lru.go` (116 LoC) and is
+implemented on top of `hashicorp/golang-lru/v2`.
+
+For each tracked PID, the helper keeps a K-slot LRU (default
+K=128, Phase 2.1 D-12) of kernel names. The (K+1)-th distinct
+kernel name a PID emits is relabeled `other` rather than evicting
+an existing slot — the "full AND new → other" rule that prevents
+churn from flipping label values back and forth.
+
+## Why it matters
+
+CUDA kernel names are unbounded. A long-running vLLM worker can
+launch tens of thousands of distinct fused / Inductor-generated /
+JIT-compiled kernels over the course of a day. Without an
+explicit bound, every distinct name becomes a new Prometheus time
+series, and the agent's metrics surface grows linearly with the
+worker's history.
+
+The "full AND new → other" semantics also matter operationally:
+plain LRU eviction would let label values _flip_ between real
+names and `other` based on access recency, which makes graphs
+discontinuous and Alert rules unstable. By keeping existing names
+sticky and routing newcomers into `other`, the helper makes the
+top-K stable once a PID's hot set is established.
+
+## How it works
+
+`newKernelTopK(k)`
+(`pkg/drivers/nvidia/kernel_topk_lru.go:52-60`) constructs the
+helper. A non-positive `k` is replaced with the default 128 per
+Phase 2.1 D-12.
+
+The outer map `perPID map[uint32]*lru.Cache[string, time.Time]`
+(`pkg/drivers/nvidia/kernel_topk_lru.go:43`) is keyed by PID; each
+inner `*lru.Cache` is the K-slot LRU for that PID. The map is
+guarded by a single `sync.Mutex`. Isolation: PID A exhausting its
+K slots does not affect PID B's LRU — each PID has its own
+independent LRU instance.
+
+`ShouldEmit(pid, kernelName, now)`
+(`pkg/drivers/nvidia/kernel_topk_lru.go:68-96`) is the decision
+function. The decision tree:
+
+1. Look up the PID's LRU. If absent, lazily construct it via
+   `lru.NewWithEvict` so eviction logs go through `slog.Debug`.
+2. `Peek` for `kernelName` (so checking presence does not bump
+   recency by itself).
+3. **Present** → bump recency via `Add(kernelName, now)`, return
+   the real name. The bump matters for the K-th most recent kernel
+   tracking.
+4. **Not present, LRU has capacity (Len < K)** → add the new
+   kernel and return its real name.
+5. **Not present, LRU full (Len ≥ K)** → return `OtherLabel`
+   ("other") without modifying the LRU. This is the
+   "full AND new → other" rule
+   (`pkg/drivers/nvidia/kernel_topk_lru.go:91-93`).
+
+`ForgetPID(pid)`
+(`pkg/drivers/nvidia/kernel_topk_lru.go:100-104`) drops the entire
+inner LRU when a PID exits. The CUDA uprobe wires this from the
+`CUDAEventProcessExit` handler (Plan 2.1-04 §Pitfall 5: PID-reuse
+hygiene).
+
+`Len(pid)`
+(`pkg/drivers/nvidia/kernel_topk_lru.go:108-116`) exposes the
+distinct-kernel-count for tests that want to assert the K bound
+is being enforced without reaching into the inner LRU.
+
+The companion symbolizer ([[kernel-symbolizer-lru]]) provides the
+demangled name input the top-K helper decides on. The two
+together turn raw `funcPtr` events from the BPF program into
+bounded, label-stable Prometheus observations.
+
+## See also
+
+- [[kernel-symbolizer-lru]] — sibling helper that produces the demangled names this LRU bounds
+- [[cuda-uprobe-monitor]] — the monitor that drives both helpers
+- [[apis/cardinality-guards]] — cross-cluster summary of the agent's metric cardinality controls (cross-cluster)
+
+--- probe-provider-interface ---
+Source: docs/wiki/architecture/probe-provider-interface.md
+
+## What it is
+
+`ProbeProvider` is the Phase 7 contract every probe package
+implements. It has 6 methods covering the load → attach → start →
+detach lifecycle plus a `Collectors()` accessor that returns the
+probe's Prometheus collectors. Probes push events through a `Sink`
+(`pkg/probes/probe.go:67-69`); core implements `Sink` to fan out into
+metrics updates.
+
+## Why it matters
+
+`ProbeProvider` is the contract that lets the agent ship self-
+contained probe packages (`pkg/probes/scheduler`, `pkg/probes/memory`,
+`pkg/probes/thermal`) without leaking probe-internal types into the
+orchestrator. The split mirrors `DeviceDriver` for hardware: drivers
+own device state, probes own kernel-event capture. The push model
+(probe.Start → Sink.Emit) avoids the orchestrator polling probes; the
+goroutine returns cleanly on `ctx.Done()` and integrates with the
+Phase 3 errgroup-bounded shutdown.
+
+## How it works
+
+The 6 methods (`pkg/probes/probe.go:80-118`):
+
+```go
+type ProbeProvider interface {
+    Name() string
+    LoadProbes(ctx context.Context) error
+    AttachProbes(ctx context.Context) error
+    DetachProbes(ctx context.Context) error
+    Start(ctx context.Context, sink Sink) error
+    Collectors() []prometheus.Collector
+}
+```
+
+- `Name()` returns a stable identifier used as a Prometheus label value
+  (`agent_plugin_health{name=...}`) and as the `Event.ProbeName` field
+  consumers downcast on.
+- `LoadProbes` parses + loads the BPF object. Idempotent.
+- `AttachProbes` attaches loaded programs to their hook points; safe
+  to call after `DetachProbes`.
+- `DetachProbes` releases attach handles but does not unload — call
+  `LoadProbes` to fully tear down.
+- `Start(ctx, sink)` spawns the ringbuf consumer goroutine. The
+  goroutine reads the probe's ringbuf, decodes events, and calls
+  `sink.Emit` per event. On `ctx.Done` it drains, calls
+  `DetachProbes(ctx)`, and returns. Per Landmine 10 in the package
+  doc, a non-context-cancel error returned from `Start` WILL cancel
+  sibling errgroup workers — the hard-failure path.
+- `Collectors()` returns the probe's Prometheus collectors; the
+  registry calls this at registration time and the exporter wires them
+  into the registry.
+
+`Sink.Emit(ctx, evt)` (`pkg/probes/probe.go:67-69`) is the back-edge.
+Implementations MUST return `ctx.Err()` on cancellation so the calling
+probe goroutine can drain and return within the Phase 6 PROD-01 10s
+shutdown bound. On saturation, Sink implementations MAY drop and
+SHOULD increment a per-probe dropped-events counter; the canonical
+example is `pkg/aimon/vllm/vllm_marker_monitor.go:1171-1177`.
+
+The `Event` struct (`pkg/probes/probe.go:33-52`) carries `ProbeName`,
+`TimestampNs` (CLOCK_MONOTONIC), `PID`, and a typed `Data any` payload
+that consumers downcast keyed on `ProbeName`. Example data types:
+`scheduler.SwitchEvent`, `memory.OOMEvent`, `thermal.TripEvent`.
+
+## See also
+
+- [[plugin-architecture]] — the overall Phase 7 plugin model
+- [[probe-registry]] — registry that holds and drives ProbeProvider instances
+- [[ringbuf-streaming]] — the kernel-to-userspace primitive probes use
+- [[probes/scheduler-probe]] — concrete implementation of this contract (cross-cluster)
+
+--- cuda-runtime-integration ---
+Source: docs/wiki/integrations/cuda-runtime-integration.md
+
+## What it is
+
+The CUDA runtime integration attaches eBPF uprobes to `libcudart.so`
+so the agent can observe every CUDA runtime API call without
+modifying the GPU application. This is the surface for kernel-
+launch / sync pairing (the backing for the
+`kernel_execution_time_seconds` histogram), CUDA memory allocation
+tracking (the `cuda_*` per-PID metric family), and `cudaGraphLaunch`
+observation for vLLM's warmed-graph replay path.
+
+The integration is framework-agnostic: any process linked against
+`libcudart.so` is observable. This is what lets the agent observe
+inference engines that don't expose markers (or pre-vLLM workloads
+that pre-date the marker library).
+
+## Why it matters
+
+`libcudart.so` is the universal shim every CUDA workload calls
+through. By attaching uprobes there instead of inside a specific
+framework, the agent gets:
+
+- **Coverage** — vLLM, Triton, PyTorch, TensorRT, any homegrown
+  CUDA C++ — they all flow through `libcudart.so`.
+- **Stability** — the CUDA runtime ABI changes slowly compared to
+  framework internals. A uprobe attached to `cudaMalloc` keeps
+  working across PyTorch upgrades.
+- **Pairing primitives** — `cudaLaunchKernel` / `cudaDeviceSynchronize`
+  pairs collapse into per-kernel execution times (see
+  `[[probes/cuda-launch-sync-pairing]]`).
+
+This integration is also what makes the eBPF data plane *useful*
+rather than purely observability-of-eBPF-itself. The kprobe-based
+GPU memory tracking from earlier designs (`gpu_mon.c`) was
+deprecated in favor of this uprobe-based approach because
+`libcudart.so` is the right abstraction layer: it sees user-space
+intent (kernel launches, allocations) rather than just driver-side
+side effects.
+
+## How it works
+
+The integration has three layers:
+
+### 1. The BPF program
+
+`gpu-ebpf/programs/cuda_runtime_trace.bpf.c` defines 35 SEC handlers
+— see `[[probes/cuda-uprobe-attach-set]]` for the enumerated set.
+Each handler records the call (function name, args, PID, timestamp)
+into a per-PID hash map; the userspace side periodically aggregates
+and drains. The set covers four categories:
+
+- Memory allocation: `cudaMalloc`, `cudaFree`, `cudaMallocAsync`,
+  `cudaFreeAsync`, `cudaMallocManaged`, `cudaMallocHost`.
+- Memory copy: `cudaMemcpy`, `cudaMemcpyAsync`, `cudaMemset`.
+- Kernel launch + sync: `cudaLaunchKernel`, `cudaLaunchKernelExC`,
+  `cudaDeviceSynchronize`, `cudaStreamSynchronize`.
+- CUDA Graph: `cudaGraphLaunch`, `cudaGraphInstantiate`,
+  `cudaGraphExecDestroy` (Phase 2.1 refinement for vLLM's warmed-
+  graph replay path).
+
+### 2. The userspace orchestrator
+
+`pkg/drivers/nvidia/cuda_uprobe.go` is the Go side of the
+integration. The `CUDAUprobeMonitor` struct (declared near
+`pkg/drivers/nvidia/cuda_uprobe.go:200-270`) tracks:
+
+- `allCudartPaths` (`cuda_uprobe.go:209`) — every discovered
+  `libcudart.so` path on the host.
+- BPF program references and per-symbol link handles.
+
+The attach lifecycle is at
+`pkg/drivers/nvidia/cuda_uprobe.go:495-620` in `attachUprobes`. It
+walks `allCudartPaths` and calls
+`link.OpenExecutable(path).Uprobe(symbol, prog, nil)` for each of
+the 35 symbols.
+
+### 3. CUDA library discovery
+
+The integration only works if the agent knows where `libcudart.so`
+lives — which is non-trivial because CUDA libraries can come from
+the host driver, the host CUDA toolkit, or pip-bundled PyTorch/vLLM
+wheels (each at a different path). Discovery logic lives in
+`discoverAllCUDARuntimeLibraries` at
+`pkg/drivers/nvidia/cuda_uprobe.go:1275-1346`, with the search-path
+configuration at `pkg/drivers/nvidia/cuda_uprobe.go:1107-1120` and
+the per-PID `/proc/<pid>/maps` fallback. See
+`[[hardware/cuda-lib-discovery]]` for the 3-tier search +
+`/proc/<pid>/maps` fallback in detail.
+
+Phase 2.1 refined this integration with the launch/sync pairing
+protocol (see `[[probes/cuda-launch-sync-pairing]]`), which turns
+the raw stream of `cudaLaunchKernel` events into per-kernel
+execution-time histograms via launch-side timestamp recording and
+sync-side delta computation.
+
+## See also
+
+- [[probes/cuda-uprobe-monitor]] — the userspace orchestrator deep-dive
+- [[probes/cuda-uprobe-attach-set]] — the 35 attached CUDA functions
+- [[probes/cuda-launch-sync-pairing]] — Phase 2.1 pairing protocol producing `kernel_execution_time_seconds`
+- [[hardware/cuda-lib-discovery]] — 3-tier `libcudart.so` search path
+
+
+=== QUESTIONS ===
+Q1 ("what"): What is CUDA uprobe monitor?
+Q2 ("how"): How does CUDA uprobe monitor work?
+Q3 ("when"): When would I use CUDA uprobe monitor versus alternatives?
+
+INSTRUCTIONS: Paste this entire blob into a FRESH Claude or GPT session (no prior context, no other notes loaded). Have the LLM answer Q1/Q2/Q3 strictly from the text above. Judge each answer PASS if it is correct AND fully derivable from the loaded text. Record outcomes in .planning/phases/09.5-wiki-documentation/09.5-VERIFICATION.md.
