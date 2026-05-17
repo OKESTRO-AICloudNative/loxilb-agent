@@ -21,8 +21,15 @@ package scheduler
 import (
 	"context"
 	"encoding/binary"
+	"io"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/cilium/ebpf/ringbuf"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/goleak"
 
 	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/probes"
 )
@@ -199,4 +206,184 @@ func TestDecodeEvent_TruncatedBuffer(t *testing.T) {
 			t.Errorf("Data is %T, want SwitchEvent", evt.Data)
 		}
 	})
+}
+
+// fakeRingbufReader is a programmable in-memory ringbuf.Reader stand-in
+// satisfying the package-private ringbufReader interface in
+// scheduler_linux.go. Pattern adapted from
+// pkg/aimon/vllm/reconnect_test.go:24-91. Per the sibling-symmetry rule
+// (09.1-PATTERNS.md S4), this fake is intentionally duplicated here
+// rather than shared with memory_test.go / thermal_test.go.
+type fakeRingbufReader struct {
+	mu        sync.Mutex
+	readFn    func() (ringbuf.Record, error)
+	closeCh   chan struct{}
+	closeOnce sync.Once
+}
+
+func (r *fakeRingbufReader) Read() (ringbuf.Record, error) {
+	r.mu.Lock()
+	fn := r.readFn
+	r.mu.Unlock()
+	return fn()
+}
+
+func (r *fakeRingbufReader) Close() error {
+	r.closeOnce.Do(func() { close(r.closeCh) })
+	return nil
+}
+
+// captureSink records every Event it receives in-memory. Non-blocking
+// Emit so it never trips the probe's 50ms emit budget.
+type captureSink struct {
+	mu     sync.Mutex
+	events []probes.Event
+}
+
+func (s *captureSink) Emit(_ context.Context, e probes.Event) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.events = append(s.events, e)
+	return nil
+}
+
+func (s *captureSink) len() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.events)
+}
+
+// TestSchedulerProbe_ReadEvents_TransientBackoff drives the readEvents
+// loop (scheduler_linux.go:182-275) through the transient-error backoff
+// branch. Sibling-symmetric with TestMemoryProbe_ReadEvents_TransientBackoff.
+func TestSchedulerProbe_ReadEvents_TransientBackoff(t *testing.T) {
+	defer goleak.VerifyNone(t)
+
+	p := &schedulerProbe{metrics: newSchedulerMetrics()}
+	var calls int32
+	fake := &fakeRingbufReader{
+		closeCh: make(chan struct{}),
+	}
+	fake.readFn = func() (ringbuf.Record, error) {
+		n := atomic.AddInt32(&calls, 1)
+		if n <= 5 {
+			return ringbuf.Record{}, io.EOF
+		}
+		if n == 6 {
+			return ringbuf.Record{RawSample: makeSwitchEvent(1234, 5678, 9999)}, nil
+		}
+		<-fake.closeCh
+		return ringbuf.Record{}, ringbuf.ErrClosed
+	}
+	p.ringBuf = fake
+
+	sink := &captureSink{}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	t.Cleanup(func() {
+		_ = fake.Close()
+		cancel()
+	})
+
+	err := p.readEvents(ctx, sink)
+	require.NoError(t, err, "transient backoff must not return error within 10-err threshold")
+	require.GreaterOrEqual(t, sink.len(), 1, "at least 1 event must reach sink after backoff")
+}
+
+// TestSchedulerProbe_ReadEvents_HardFailure drives readEvents past the
+// >10 consecutive-error threshold. Sibling-symmetric with
+// TestMemoryProbe_ReadEvents_HardFailure.
+func TestSchedulerProbe_ReadEvents_HardFailure(t *testing.T) {
+	defer goleak.VerifyNone(t)
+
+	p := &schedulerProbe{metrics: newSchedulerMetrics()}
+	fake := &fakeRingbufReader{
+		closeCh: make(chan struct{}),
+	}
+	fake.readFn = func() (ringbuf.Record, error) {
+		return ringbuf.Record{}, io.EOF
+	}
+	p.ringBuf = fake
+
+	sink := &captureSink{}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	t.Cleanup(func() {
+		_ = fake.Close()
+		cancel()
+	})
+
+	err := p.readEvents(ctx, sink)
+	require.Error(t, err, "hard failure (>10 errors) must return an error")
+	require.Contains(t, err.Error(), "scheduler ringbuf reader", "error must be wrapped with probe identity")
+}
+
+// TestSchedulerProbe_ReadEvents_ContextCancel verifies the
+// ctx-cancellation exit path. Sibling-symmetric with
+// TestMemoryProbe_ReadEvents_ContextCancel.
+func TestSchedulerProbe_ReadEvents_ContextCancel(t *testing.T) {
+	defer goleak.VerifyNone(t)
+
+	p := &schedulerProbe{metrics: newSchedulerMetrics()}
+	fake := &fakeRingbufReader{
+		closeCh: make(chan struct{}),
+	}
+	fake.readFn = func() (ringbuf.Record, error) {
+		<-fake.closeCh
+		return ringbuf.Record{}, ringbuf.ErrClosed
+	}
+	p.ringBuf = fake
+
+	sink := &captureSink{}
+	ctx, cancel := context.WithCancel(context.Background())
+
+	t.Cleanup(func() {
+		_ = fake.Close()
+		cancel()
+	})
+
+	done := make(chan error, 1)
+	go func() {
+		done <- p.readEvents(ctx, sink)
+	}()
+
+	time.Sleep(50 * time.Millisecond)
+	cancel()
+
+	select {
+	case err := <-done:
+		require.NoError(t, err, "ctx cancel must produce a clean exit (nil error)")
+	case <-time.After(2 * time.Second):
+		t.Fatal("readEvents did not return within 2s after ctx cancel")
+	}
+}
+
+// TestSchedulerProbe_ReadEvents_RingbufClosed verifies the
+// ringbuf.ErrClosed exit path. Sibling-symmetric with
+// TestMemoryProbe_ReadEvents_RingbufClosed.
+func TestSchedulerProbe_ReadEvents_RingbufClosed(t *testing.T) {
+	defer goleak.VerifyNone(t)
+
+	p := &schedulerProbe{metrics: newSchedulerMetrics()}
+	fake := &fakeRingbufReader{
+		closeCh: make(chan struct{}),
+	}
+	fake.readFn = func() (ringbuf.Record, error) {
+		return ringbuf.Record{}, ringbuf.ErrClosed
+	}
+	p.ringBuf = fake
+
+	sink := &captureSink{}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	t.Cleanup(func() {
+		_ = fake.Close()
+		cancel()
+	})
+
+	err := p.readEvents(ctx, sink)
+	require.NoError(t, err, "ringbuf.ErrClosed without ctx error must produce clean exit")
 }
