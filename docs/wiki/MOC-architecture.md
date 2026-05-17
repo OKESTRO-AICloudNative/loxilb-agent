@@ -54,6 +54,17 @@ These 25 notes form the architecture cluster; start with [[architecture-overview
 - [[linux-stub-pattern]] — //go:build linux paired with //go:build !linux stub
 - [[test-seam-discipline]] — Phase 9.1 canonical seams for hermetic unit tests
 
+### Plugin contract in practice
+
+<!-- WAVE-2-INSERT cluster-4 -->
+- [[hardware/nvidia-driver]] — first DeviceDriver reference impl proving the Phase 7 contract works end-to-end
+- [[hardware/nvml-interface-injection]] — Phase 9.1-02 test seam that makes the reference impl hermetically testable
+- [[hardware/nvidia-aux-monitors]] — vLLM + common-probe aggregate carried alongside the cross-vendor contract
+- [[hardware/amd-driver-placeholder]] — Phase 7 D-02 import-path anchor for a future ROCm driver
+- [[hardware/intel-driver-placeholder]] — Phase 7 D-02 import-path anchor for a future Level-Zero driver
+- [[howto-add-new-driver]] — operational recipe turning the DeviceDriver contract into actionable steps
+- [[howto-add-new-probe]] — operational recipe turning the ProbeProvider contract into actionable steps
+
 ### Architecture decisions
 
 <!-- WAVE-2-INSERT cluster-7 -->
