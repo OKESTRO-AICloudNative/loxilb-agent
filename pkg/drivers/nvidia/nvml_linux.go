@@ -70,6 +70,13 @@ func DefaultNVMLConfig() *NVMLConfig {
 // the pkg/gpumon NVMLMonitor interface — the NVIDIADriver adapter in driver.go
 // wraps *nvmlMonitorImpl to satisfy pkg/drivers.DeviceDriver + sub-interfaces.
 type nvmlMonitorImpl struct {
+	// lib is the nvml library handle; injected for testing, defaults to
+	// nvml.New() in NewNVMLMonitorReal. Phase 9.1 TEST-04 plan 9.1-02
+	// introduces this seam so fake_nvml_test.go can drive Start/Stop/decode
+	// lifecycles without real libnvidia-ml.so. Production callers never
+	// construct nvmlMonitorImpl directly (the field is unexported and the
+	// type is unexported), so the seam cannot leak fakes into production.
+	lib         nvml.Interface
 	config      *NVMLConfig
 	initialized bool
 	running     bool
@@ -100,6 +107,7 @@ func NewNVMLMonitorReal(config *NVMLConfig) (*nvmlMonitorImpl, error) {
 	}
 
 	return &nvmlMonitorImpl{
+		lib:          nvml.New(), // Phase 9.1 plan 9.1-02 TEST-04: production default; tests inject a fake.
 		config:       config,
 		deviceStats:  make(map[int]*gpumon.GPUMetrics),
 		processStats: make(map[uint32]*gpumon.ProcessMetrics),
@@ -122,42 +130,42 @@ func (n *nvmlMonitorImpl) Start(ctx context.Context) error {
 		return fmt.Errorf("NVML monitor already running")
 	}
 
-	rc := nvml.Init()
+	rc := n.lib.Init()
 	if rc != nvml.SUCCESS {
 		if rc == nvml.ERROR_LIBRARY_NOT_FOUND {
 			slog.Warn("nvml unavailable — GPU device metrics will be empty",
-				"error", nvml.ErrorString(rc))
+				"error", n.lib.ErrorString(rc))
 			n.deviceCount = 0
 			n.deviceStats = make(map[int]*gpumon.GPUMetrics)
 			n.running = true
 			// No pollLoop spawned — short-circuit per D-02 step 4.
 			return nil
 		}
-		return fmt.Errorf("failed to initialize NVML: %s", nvml.ErrorString(rc))
+		return fmt.Errorf("failed to initialize NVML: %s", n.lib.ErrorString(rc))
 	}
 	n.initialized = true
 
-	count, rc := nvml.DeviceGetCount()
+	count, rc := n.lib.DeviceGetCount()
 	if rc != nvml.SUCCESS {
-		nvml.Shutdown()
+		n.lib.Shutdown()
 		n.initialized = false
-		return fmt.Errorf("failed to get device count: %s", nvml.ErrorString(rc))
+		return fmt.Errorf("failed to get device count: %s", n.lib.ErrorString(rc))
 	}
 	n.deviceCount = count
 
 	if n.deviceCount == 0 {
-		nvml.Shutdown()
+		n.lib.Shutdown()
 		n.initialized = false
 		return fmt.Errorf("no NVIDIA GPUs found")
 	}
 
 	n.devices = make([]nvml.Device, n.deviceCount)
 	for i := 0; i < n.deviceCount; i++ {
-		dev, drc := nvml.DeviceGetHandleByIndex(i)
+		dev, drc := n.lib.DeviceGetHandleByIndex(i)
 		if drc != nvml.SUCCESS {
-			nvml.Shutdown()
+			n.lib.Shutdown()
 			n.initialized = false
-			return fmt.Errorf("failed to get device handle for GPU %d: %s", i, nvml.ErrorString(drc))
+			return fmt.Errorf("failed to get device handle for GPU %d: %s", i, n.lib.ErrorString(drc))
 		}
 		n.devices[i] = dev
 	}
@@ -186,8 +194,8 @@ func (n *nvmlMonitorImpl) Stop() error {
 	}
 	n.wg.Wait() // no-op when graceful path skipped pollLoop
 	if n.initialized {
-		if rc := nvml.Shutdown(); rc != nvml.SUCCESS {
-			slog.Warn("nvml shutdown returned error", "error", nvml.ErrorString(rc))
+		if rc := n.lib.Shutdown(); rc != nvml.SUCCESS {
+			slog.Warn("nvml shutdown returned error", "error", n.lib.ErrorString(rc))
 		}
 		n.initialized = false
 	}
@@ -341,7 +349,7 @@ func (n *nvmlMonitorImpl) collectProcessStats() {
 		device := n.devices[i]
 		procs, rc := device.GetComputeRunningProcesses()
 		if rc != nvml.SUCCESS {
-			slog.Debug("nvml failed to get process info", "device_id", i, "error", nvml.ErrorString(rc))
+			slog.Debug("nvml failed to get process info", "device_id", i, "error", n.lib.ErrorString(rc))
 			continue
 		}
 		if len(procs) == 0 {
