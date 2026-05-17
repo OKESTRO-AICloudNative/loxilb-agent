@@ -159,3 +159,160 @@ func TestCUDAUprobeMonitor_OpenExecutable_Failure(t *testing.T) {
 	require.Contains(t, err.Error(), "failed to attach uprobes",
 		"Start must wrap with 'failed to attach uprobes' prefix")
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// findProgramByName reflection-based lookup tests (Plan 9.1-03 Task 3).
+//
+// IMPORTANT (RESEARCH §Pitfall 2): these tests construct the REAL bpf2go-
+// generated `cudaTracePrograms` struct, NOT a hand-rolled lookalike.
+// findProgramByName iterates ALL fields of the supplied struct via
+// reflection — a substitute struct with different fields would walk over
+// the wrong shape and produce false negatives (or false positives). The
+// only fields we populate are the ones under test; remaining fields stay
+// at the nil zero-value (their interface() asserts to *ebpf.Program but
+// the value-is-nil check in production is implicit through callers).
+// ─────────────────────────────────────────────────────────────────────────────
+
+// TestFindProgramByName_TracepointConversion exercises the tp/ prefix
+// branch at cuda_uprobe.go:89-113. SEC("tp/sched/sched_process_exit")
+// must resolve to the TraceSchedProcessExit struct field.
+func TestFindProgramByName_TracepointConversion(t *testing.T) {
+	progs := &cudaTracePrograms{
+		TraceSchedProcessExit: &ebpf.Program{}, // zero-value pointer is sufficient
+	}
+	found := findProgramByName(progs, "tp/sched/sched_process_exit")
+	require.NotNil(t, found,
+		"tp/sched/sched_process_exit must resolve to TraceSchedProcessExit")
+	require.Same(t, progs.TraceSchedProcessExit, found,
+		"resolved program must be the exact pointer from the struct field")
+}
+
+// TestFindProgramByName_UprobeEntry exercises the uprobe/ prefix branch
+// at cuda_uprobe.go:117-122 + 127 (suffix "Entry"). SEC("uprobe/cudaMalloc")
+// must resolve to the TraceCudaMallocEntry field per the comment at
+// cuda_uprobe.go:81.
+func TestFindProgramByName_UprobeEntry(t *testing.T) {
+	progs := &cudaTracePrograms{
+		TraceCudaMallocEntry: &ebpf.Program{},
+	}
+	found := findProgramByName(progs, "uprobe/cudaMalloc")
+	require.NotNil(t, found,
+		"uprobe/cudaMalloc must resolve to TraceCudaMallocEntry (per cuda_uprobe.go:81)")
+	require.Same(t, progs.TraceCudaMallocEntry, found,
+		"resolved program must be the exact pointer from the struct field")
+}
+
+// TestFindProgramByName_UretprobeExit exercises the uretprobe/ prefix
+// branch at cuda_uprobe.go:114-116 + 127 (suffix "Exit").
+// SEC("uretprobe/cudaMalloc") must resolve to TraceCudaMallocExit per
+// cuda_uprobe.go:82.
+func TestFindProgramByName_UretprobeExit(t *testing.T) {
+	progs := &cudaTracePrograms{
+		TraceCudaMallocExit: &ebpf.Program{},
+	}
+	found := findProgramByName(progs, "uretprobe/cudaMalloc")
+	require.NotNil(t, found,
+		"uretprobe/cudaMalloc must resolve to TraceCudaMallocExit (per cuda_uprobe.go:82)")
+	require.Same(t, progs.TraceCudaMallocExit, found,
+		"resolved program must be the exact pointer from the struct field")
+}
+
+// TestFindProgramByName_UnknownPrefix exercises the "neither tp/ nor
+// uprobe/ nor uretprobe/" branch at cuda_uprobe.go:120-122. Names not
+// matching any known prefix must return nil without panicking.
+func TestFindProgramByName_UnknownPrefix(t *testing.T) {
+	progs := &cudaTracePrograms{}
+	found := findProgramByName(progs, "kprobe/somethingElse")
+	require.Nil(t, found,
+		"unrecognized prefix must return nil")
+}
+
+// TestFindProgramByName_MissingField exercises the "field exists but value
+// is nil" path. The reflection finds the matching field name but the
+// interface assertion to *ebpf.Program succeeds with a nil pointer —
+// production callers check `if prog := findProgramByName(...); prog != nil`
+// so the contract is "return whatever the struct holds". This test pins
+// that contract: a zero-value cudaTracePrograms returns nil from
+// findProgramByName for any valid prefix.
+func TestFindProgramByName_MissingField(t *testing.T) {
+	progs := &cudaTracePrograms{} // all fields nil
+	found := findProgramByName(progs, "tp/sched/sched_process_exit")
+	require.Nil(t, found,
+		"valid prefix against zero-value cudaTracePrograms must return nil")
+}
+
+// TestFindProgramByName_MalformedTpName exercises the tp/ early-return at
+// cuda_uprobe.go:91-93. A tp/ name with the wrong number of slash-separated
+// parts (not exactly 2 after the tp/ prefix) is silently funneled into the
+// reflection loop with an empty funcName — the function must still return
+// nil rather than panic.
+func TestFindProgramByName_MalformedTpName(t *testing.T) {
+	progs := &cudaTracePrograms{}
+	require.NotPanics(t, func() {
+		_ = findProgramByName(progs, "tp/only_one_part")
+	}, "malformed tp/ name must not panic")
+	found := findProgramByName(progs, "tp/only_one_part")
+	require.Nil(t, found, "malformed tp/ name must return nil")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// parseEventFromBytes tests (Plan 9.1-03 Task 3). Note: the plan-level
+// `done` criterion refers to "decodeEvent"; the actual production function
+// name is `parseEventFromBytes` (cuda_uprobe.go:1182). The plan name is a
+// generic synonym for the same SUT.
+//
+// Pattern S6 (RESEARCH §Pattern S6): malformed inputs must NEVER panic.
+// require.NotPanics wraps each call to pin that invariant separately from
+// the (event, err) tuple assertion.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// TestParseEventFromBytes_TruncatedBuffer exercises the bounds-check at
+// cuda_uprobe.go:1183. Any buffer < 40 bytes must return a non-nil error
+// without reading past the slice end.
+func TestParseEventFromBytes_TruncatedBuffer(t *testing.T) {
+	cases := []struct {
+		name string
+		buf  []byte
+	}{
+		{name: "zero_length", buf: []byte{}},
+		{name: "single_byte", buf: []byte{0x42}},
+		{name: "header_minus_one", buf: make([]byte, 39)},
+		{name: "two_bytes", buf: []byte{0x01, 0x02}},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			require.NotPanics(t, func() {
+				_, _ = parseEventFromBytes(tc.buf)
+			}, "parseEventFromBytes must not panic on truncated input")
+
+			event, err := parseEventFromBytes(tc.buf)
+			require.Nil(t, event,
+				"event must be nil when input is shorter than header (%d < 40)", len(tc.buf))
+			require.Error(t, err,
+				"error must be non-nil for truncated buffer (got %d bytes)", len(tc.buf))
+			require.Contains(t, err.Error(), "too short",
+				"error must mention 'too short' (per cuda_uprobe.go:1184)")
+		})
+	}
+}
+
+// TestParseEventFromBytes_MinimumHeader exercises the success path for the
+// minimum-length input. A 40-byte zero-filled buffer satisfies the header
+// bounds check; EventType is zero (no known case matches in the switch at
+// cuda_uprobe.go:1217-1247), so parseEventFromBytes returns (event, nil)
+// with the header fields decoded as zeros. The load-bearing assertion is
+// the non-panic invariant and the non-error outcome.
+func TestParseEventFromBytes_MinimumHeader(t *testing.T) {
+	buf := make([]byte, 40) // exactly header size, all zeros
+
+	require.NotPanics(t, func() {
+		_, _ = parseEventFromBytes(buf)
+	}, "parseEventFromBytes must not panic on minimum-length input")
+
+	event, err := parseEventFromBytes(buf)
+	require.NoError(t, err,
+		"40-byte buffer must decode successfully (header complete, EventType=0 hits default switch case)")
+	require.NotNil(t, event, "event must be non-nil on success")
+}
