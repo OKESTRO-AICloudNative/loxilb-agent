@@ -66,7 +66,16 @@ _(empty — populated by plan 9.5-06)_
 ## Hardware
 
 <!-- WAVE-2-INSERT cluster-4 -->
-_(empty — populated by plan 9.5-04)_
+- [NVIDIA driver](hardware/nvidia-driver.md): first DeviceDriver reference impl (NVIDIA) covering core 5 methods + 3 sub-interfaces
+- [NVML interface injection](hardware/nvml-interface-injection.md): Phase 9.1-02 test seam on nvmlMonitorImpl
+- [NVML graceful boot](hardware/nvml-graceful-boot.md): Phase 3 DEP-01 D-02 libnvidia-ml.so-absent path
+- [NVML throttle decode](hardware/nvml-throttle-decode.md): 5-row reference table for ClocksThrottleReason* constants
+- [NVML ECC decode](hardware/nvml-ecc-decode.md): ECCStats field semantics + single VOLATILE_ECC counter backing
+- [NVIDIA auxiliary monitors](hardware/nvidia-aux-monitors.md): VLLMCommonMonitors aggregate (vLLM marker/hello + common-probe)
+- [go-nvml runtime dlopen](hardware/go-nvml-runtime-dlopen.md): Phase 3 DEP-01 runtime dlopen + libnvidia-ml-dev build-dep removal
+- [CUDA runtime library discovery](hardware/cuda-lib-discovery.md): 3-tier libcudart.so search path + /proc/<pid>/maps fallback
+- [AMD driver placeholder](hardware/amd-driver-placeholder.md): Phase 7 D-02 doc-only anchor for the v2 ROCm DeviceDriver
+- [Intel driver placeholder](hardware/intel-driver-placeholder.md): Phase 7 D-02 doc-only anchor for the v2 Level-Zero DeviceDriver
 
 ## How-tos
 

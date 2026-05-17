@@ -77,7 +77,18 @@ metrics. Notes are grouped by cluster; within each cluster, follow the
 ### Hardware and drivers
 
 <!-- WAVE-2-INSERT cluster-4 -->
-_(empty — populated by plan 9.5-04)_
+- [[hardware/nvidia-driver]] — first DeviceDriver reference impl (NVIDIA) + 3 sub-interfaces
+- [[hardware/nvml-interface-injection]] — Phase 9.1-02 test seam on nvmlMonitorImpl
+- [[hardware/nvml-graceful-boot]] — Phase 3 DEP-01 D-02 libnvidia-ml.so-absent path
+- [[hardware/nvml-throttle-decode]] — 5-row reference table for ClocksThrottleReason* constants
+- [[hardware/nvml-ecc-decode]] — ECCStats field semantics + single-NVML-call backing
+- [[hardware/nvidia-aux-monitors]] — VLLMCommonMonitors aggregate (vLLM marker/hello + common-probe)
+- [[hardware/go-nvml-runtime-dlopen]] — Phase 3 DEP-01 runtime dlopen + build-dep removal
+- [[hardware/cuda-lib-discovery]] — 3-tier libcudart.so search path + 7-element CUDALibSearchPaths
+- [[hardware/amd-driver-placeholder]] — Phase 7 D-02 doc-only anchor for v2 ROCm DeviceDriver
+- [[hardware/intel-driver-placeholder]] — Phase 7 D-02 doc-only anchor for v2 Level-Zero DeviceDriver
+- [[howto-add-new-driver]] — 9-step recipe for adding a DeviceDriver plugin
+- [[howto-add-new-probe]] — 10-step recipe for adding a ProbeProvider plugin
 
 ### APIs and metrics
 
