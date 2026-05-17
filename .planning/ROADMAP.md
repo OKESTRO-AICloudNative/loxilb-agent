@@ -27,6 +27,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 8.5: Cross-layer correlation simplification** - Execute the unchecked PROJECT.md §Active "Simplified cross-layer correlation" item; delete dead `CrossLayerCorrelator`, slim `EventCorrelator` to lifecycle-only, retract the "exists" claim in PROJECT.md §Validated. Inserted because Phase 9 cannot honestly test or 60%-gate a "correlator" surface that has zero production callers. (completed 2026-05-16)
 - [x] **Phase 9: Test Suite (narrowed)** - Complete via Phase 9.1 closure (2026-05-17). Fresh unit tests for packages the testbed exercises; race detector PASS; gRPC golden fixture preserved. See `.planning/phases/09.1-coverage-closure-production-ready-uplift/09.1-VERIFICATION.md`.
 - [x] **Phase 9.1: Coverage Closure (production-ready uplift)** - Complete 2026-05-17. 7/7 SC verified under amended D-14 (60% on vllm+collector; 50% on plugin+export with v1.1 follow-up). v1.0 test-readiness gate GREEN.
+- [ ] **Phase 9.5: Wiki Documentation (Phase 1-9.1 wrap-up)** - Build Obsidian-vault + Karpathy-style llm-wiki at `docs/wiki/` covering everything shipped through Phase 9.1. Atomic notes + MOCs + `llms.txt` + frontmatter schema. Two audience tracks (developer + user) via tag filter. ~120 atomic notes across 10 plans.
 - [ ] **Phase 10: K8s + Packaging (narrowed)** - K8s pod-context enrichment (K8S-01/03/07) + static binary + Docker image + DaemonSet Helm chart + install script + supported-platform matrix
 - [ ] **Phase 11: CI (narrowed)** - `make ci` orchestration + GitHub Actions workflow; integration target may invoke the AWS testbed if budget allows
 
@@ -305,6 +306,21 @@ Plans:
 - [x] 09.1-07-PLAN.md — AWS sweep re-validation: 6 sweep iterations to convergence + AWS teardown + 09.1-VERIFICATION.md + phase-close housekeeping (ROADMAP/REQUIREMENTS/STATE/PROJECT)
 
 **Complete 2026-05-17.** All 7 success criteria verified on AWS canonical Linux sweep under amended D-14. v1.0 test-readiness gate GREEN; Phase 10 cleared to start. v1.1 follow-up: plugin + export coverage 50% → 60% via eBPF integration tests with CAP_BPF + GPU CI (architecturally separate from unit-test scope). See `09.1-VERIFICATION.md`.
+
+### Phase 9.5: Wiki Documentation (Phase 1-9.1 wrap-up)
+**Goal**: Build a professional-quality knowledge wiki at `docs/wiki/` covering everything shipped through Phase 9.1. Combines Karpathy's llm-wiki conventions (atomic self-contained pages, dense cross-references, `llms.txt` manifest, source links with `path:line`) with Obsidian vault conventions (YAML frontmatter, `[[wikilinks]]`, MOCs, `#tags`, graph view as primary navigation). Single vault, two audience tracks (developer + user) via `audience:` frontmatter field. Set the iterative pattern for future doc phases (10.5 after Phase 10, 11.5 after Phase 11, etc.).
+**Depends on**: Phase 9.1 (closed verified — establishes the codebase state being documented)
+**Requirements**: DOC-01 (Obsidian-vault-compatible wiki), DOC-02 (llms.txt manifest at vault root), DOC-03 (≥100 atomic notes covering Phases 1-9.1 scope), DOC-04 (7 MOC hubs with audience-filtered link lists), DOC-05 (frontmatter conformance lint), DOC-06 (source-citation discipline — every code claim cites `path:line`), DOC-07 (LLM-standalone test passes on sampled notes), DOC-08 (two human walkthroughs verify navigation).
+**Success Criteria** (what must be TRUE):
+  1. `docs/wiki/` opens cleanly as Obsidian vault; graph view shows ≥3 inbound links per atomic note (no orphans)
+  2. `llms.txt` at vault root follows Karpathy convention and lists every MOC plus a representative selection of atomic notes
+  3. ≥100 atomic notes exist covering every concept, probe, API, integration, and decision shipped through Phase 9.1
+  4. All 7 MOCs exist (developer / user / architecture / probes / APIs / integrations / troubleshooting) with audience-filtered link lists
+  5. Frontmatter schema is uniform across all notes (lint script in plan 9.5-09 passes)
+  6. Every code reference in every note cites `path:line` (Karpathy-style "show your work" discipline)
+  7. LLM standalone test: load 5 sampled atomic notes individually into fresh LLM context, ask 3 domain questions each, all 15 answerable from the note + its directly-linked notes
+  8. Two human walkthroughs (developer + user) successfully navigate to all major sub-topics within 3 hops from their MOC
+**Plans**: TBD (target 10 plans — see 09.5-CONTEXT.md for the proposed cluster layout)
 
 ### Phase 10: K8s + Packaging (narrowed)
 **Goal**: The agent is distributable as a static binary, Docker image, and Helm-chart DaemonSet — with v1 K8s pod-context enrichment (cgroup parser + informer) and CAP_BPF least-privilege deployment
