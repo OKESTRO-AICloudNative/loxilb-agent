@@ -328,7 +328,7 @@ Plans:
 - [x] 09.5-04-PLAN.md — Wave 2 cluster Plugin + Hardware: 10 hardware notes H01-H10 (NVIDIA driver internals + AMD/Intel placeholders) + 2 howto recipes (add-driver, add-probe)
 - [x] 09.5-05-PLAN.md — Wave 2 cluster APIs + Metrics + Reference: 20 API notes + 14 metric-family notes (per researcher Open Q2: ~14 + REF01 lookup) + 5 lookup tables
 - [x] 09.5-06-PLAN.md — Wave 2 cluster Integrations: 14 notes I01-I14 (loxilb/vLLM/Triton placeholder/CUDA/K8s/Prometheus/Grafana/MCP)
-- [ ] 09.5-07-PLAN.md — Wave 2 cluster Troubleshooting + Decisions: 12 troubleshooting T01-T12 + 15 distilled-ADR decision notes D01w-D15w (per Open Q4: paragraph triplet + sources)
+- [x] 09.5-07-PLAN.md — Wave 2 cluster Troubleshooting + Decisions: 12 troubleshooting T01-T12 + 15 distilled-ADR decision notes D01w-D15w (per Open Q4: paragraph triplet + sources)
 - [ ] 09.5-08-PLAN.md — Wave 2 cluster User track: 17 howto notes U01-U17 (install/build/deploy/configure/enable/reload/scrape/verify/attach)
 - [ ] 09.5-09-PLAN.md — Wave 3 knowledge-graph lint: scripts/wiki_lint.py (9-check modes per RESEARCH §Validation Architecture) + make wiki-lint Makefile target
 - [ ] 09.5-10-PLAN.md — Wave 4 README + walkthroughs + verification: top-level README.md update + 2 walkthrough scripts (DOC-08) + scripts/wiki_llm_sample.py (DOC-07 harness) + 09.5-VERIFICATION.md (SC-1..SC-8)
@@ -379,7 +379,7 @@ Phases execute in numeric order: 1 -> 2 -> 2.0.5 -> 2.1 -> 3 -> 4 -> 5 -> 6 -> 7
 | 8.5. Cross-layer correlation simplification | 1/1 | Complete   | 2026-05-16 |
 | 9. Test Suite (narrowed) | 7/7 | Complete (via Phase 9.1) | 2026-05-17 |
 | 9.1. Coverage Closure (production-ready uplift) | 7/7 | Complete (7/7 SC under amended D-14: 60% vllm+collector / 50% plugin+export with v1.1 follow-up) | 2026-05-17 |
-| 9.5. Wiki Documentation (Phase 1-9.1 wrap-up) | 6/10 | In Progress|  |
+| 9.5. Wiki Documentation (Phase 1-9.1 wrap-up) | 7/10 | In Progress|  |
 | 10. K8s + Packaging (narrowed) | 0/TBD | Not started — unblocked by Phase 9.1; K8S-01/03/07 + PKG-01/02/04/06/07 + SUPPORT-01 | - |
 | 11. CI (narrowed) | 0/TBD | Not started — CICD-01/02/03/05/07 | - |
 
