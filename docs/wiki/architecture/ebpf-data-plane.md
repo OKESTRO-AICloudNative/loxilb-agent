@@ -10,6 +10,7 @@ related:
   - "[[cgo-bridge-pattern]]"
   - "[[ringbuf-streaming]]"
   - "[[per-cpu-map-aggregation]]"
+  - "[[decision-remove-bpftime]]"
 tags: [concept, ebpf, linux-kernel]
 sources:
   - gpu-ebpf/programs/cuda_runtime_trace.bpf.c

@@ -11,7 +11,7 @@ related:
   - "[[decision-sighup-allowlist]]"
   - "[[howto-configure-yaml]]"
   - "[[howto-configure-cli-flags]]"
-tags: [howto, phase-5]
+tags: [concept, phase-5]
 sources:
   - options/options.go:690-704
   - main.go:83-86

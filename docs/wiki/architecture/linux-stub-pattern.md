@@ -11,7 +11,7 @@ related:
   - "[[test-seam-discipline]]"
 tags: [concept, phase-4]
 sources:
-  - pkg/drivers/nvidia/nvml_stub.go:1-89
+  - pkg/drivers/nvidia/nvml_stub.go:1-88
   - pkg/drivers/nvidia/types_stub.go
 phase_introduced: 4
 ---
@@ -40,7 +40,7 @@ correctness contract on Linux.
 
 The canonical stub pair example is the NVML monitor
 (`pkg/drivers/nvidia/nvml_linux.go` ↔ `pkg/drivers/nvidia/nvml_stub.go`).
-The `!linux` stub (`pkg/drivers/nvidia/nvml_stub.go:1-89`) carries:
+The `!linux` stub (`pkg/drivers/nvidia/nvml_stub.go:1-88`) carries:
 
 - Build tag at line 1: `//go:build !linux`.
 - Identical exported type and function signatures to the Linux pair:

@@ -13,7 +13,7 @@ related:
   - "[[howto-configure-cli-flags]]"
   - "[[howto-configure-env-vars]]"
   - "[[integrations/kubernetes-configmap]]"
-tags: [howto, phase-5]
+tags: [concept, phase-5]
 sources:
   - manifests/configmap.yaml
   - options/options.go:289-432

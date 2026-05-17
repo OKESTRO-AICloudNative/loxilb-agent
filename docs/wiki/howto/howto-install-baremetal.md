@@ -13,7 +13,8 @@ related:
   - "[[readyz-endpoint]]"
   - "[[reference/supported-platforms-matrix]]"
   - "[[troubleshoot-cap-bpf-missing]]"
-tags: [howto, phase-1]
+  - "[[howto-deploy-with-helm]]"
+tags: [concept, phase-1]
 sources:
   - scripts/install_gpu_agent.sh
   - scripts/install_gpu_agent.sh:458-525

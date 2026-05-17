@@ -12,7 +12,7 @@ related:
   - "[[howto-enable-vllm-monitoring]]"
   - "[[troubleshoot-vllm-markers-not-loading]]"
   - "[[troubleshoot-vllm-zero-events]]"
-tags: [howto, vllm, phase-1]
+tags: [vllm, phase-1]
 sources:
   - manifests/sample-vllm-deployment.yaml
   - manifests/sample-vllm-deployment.yaml:78-129

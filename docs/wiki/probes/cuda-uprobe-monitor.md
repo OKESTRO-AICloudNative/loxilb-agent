@@ -13,6 +13,7 @@ related:
   - "[[kernel-symbolizer-lru]]"
   - "[[per-pid-topk-lru]]"
   - "[[probe-provider-interface]]"
+  - "[[cuda-runtime-integration]]"
 tags: [probe, cuda, ebpf, phase-2.1]
 sources:
   - pkg/drivers/nvidia/cuda_uprobe.go

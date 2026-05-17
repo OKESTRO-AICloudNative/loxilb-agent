@@ -12,7 +12,7 @@ related:
   - "[[mcp-bounds-protection]]"
   - "[[mcp-tool-getcurrentmetrics]]"
   - "[[mcp-tool-querytimeseries]]"
-tags: [howto, phase-6]
+tags: [concept, phase-6]
 sources:
   - main.go:107-110
   - manifests/configmap.yaml:57-61

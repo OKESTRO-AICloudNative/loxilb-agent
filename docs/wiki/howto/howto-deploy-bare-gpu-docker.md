@@ -11,7 +11,7 @@ related:
   - "[[howto-verify-installation]]"
   - "[[reference/supported-platforms-matrix]]"
   - "[[hardware/cuda-lib-discovery]]"
-tags: [howto, phase-1]
+tags: [concept, phase-1]
 sources:
   - manifests/daemonset.yaml:82-151
   - Makefile:130-135

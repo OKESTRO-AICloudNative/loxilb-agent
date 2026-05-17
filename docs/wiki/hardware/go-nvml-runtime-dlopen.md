@@ -10,6 +10,7 @@ related:
   - "[[nvml-graceful-boot]]"
   - "[[nvidia-driver]]"
   - "[[architecture/cgo-bridge-pattern]]"
+  - "[[decision-go-nvml-dlopen]]"
 tags: [hardware, nvml, go-cgo, phase-3]
 sources:
   - pkg/drivers/nvidia/nvml_linux.go:42-51

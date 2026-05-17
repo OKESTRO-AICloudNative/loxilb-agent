@@ -12,6 +12,7 @@ related:
   - "[[integrations/vllm-marker-injection-ld-preload]]"
   - "[[integrations/vllm-marker-library]]"
   - "[[integrations/vllm-distributed-context]]"
+  - "[[triton-integration-planned]]"
 tags: [integration, vllm, phase-1]
 sources:
   - pkg/aimon/vllm/vllm_marker_monitor.go

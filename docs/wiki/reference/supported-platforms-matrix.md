@@ -9,7 +9,7 @@ updated: 2026-05-17
 related:
   - "[[hardware/cuda-lib-discovery]]"
   - "[[hardware/nvidia-driver]]"
-tags: [reference, hardware, phase-1]
+tags: [hardware, phase-1]
 sources:
   - .planning/REQUIREMENTS.md
   - .planning/PROJECT.md:67-75
