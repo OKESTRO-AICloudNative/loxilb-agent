@@ -99,7 +99,20 @@
 ## Integrations
 
 <!-- WAVE-2-INSERT cluster-6 -->
-_(empty — populated by plan 9.5-06)_
+- [loxilb load balancer integration](integrations/loxilb-integration.md): gRPC consumer contract (GetEndpointHealth + QueryCapacity on :50051), the integration the agent exists to serve
+- [vLLM inference engine integration](integrations/vllm-integration.md): vLLM as primary AI workload, uprobe-based observation via libvllm_markers.so
+- [vLLM marker injection via LD_PRELOAD](integrations/vllm-marker-injection-ld-preload.md): operator-side wiring pattern (DaemonSet initContainer + hostPath + vLLM env var)
+- [vLLM marker library (libvllm_markers.so)](integrations/vllm-marker-library.md): the 21 C marker symbols + 3 init helpers in ai-framework-markers/vllm/
+- [vLLM distributed context propagation](integrations/vllm-distributed-context.md): vllm_distributed_ctx_t struct for multi-GPU/multi-node attribution
+- [Triton inference server integration (planned)](integrations/triton-integration-planned.md): placeholder note for forward-looking Triton integration (status: experimental)
+- [CUDA runtime library integration](integrations/cuda-runtime-integration.md): libcudart.so uprobe surface for framework-agnostic CUDA observation
+- [Kubernetes integration overview](integrations/kubernetes-integration.md): overview of K8s deployment surface (DaemonSet, RBAC, ConfigMap, Service)
+- [Kubernetes DaemonSet manifest](integrations/kubernetes-daemonset.md): DaemonSet deep-dive (privileges, hostPID, initContainer, capabilities, mounts)
+- [Kubernetes RBAC](integrations/kubernetes-rbac.md): least-privilege ServiceAccount + ClusterRole + ClusterRoleBinding for pod/node/endpoint reads
+- [Kubernetes ConfigMap](integrations/kubernetes-configmap.md): canonical agent config layout with in-cluster default kubeconfig
+- [Prometheus scrape integration](integrations/prometheus-scrape-integration.md): annotation-based pod discovery + Service-fronted scrape paths
+- [Grafana dashboards bundle](integrations/grafana-dashboards.md): 10 dashboards bundled at monitoring/grafana/dashboards/
+- [MCP (Model Context Protocol) integration](integrations/mcp-integration.md): MCP server on :8888 — 12 tools across 2 transports, Phase 6 D-17/D-20 bounds protection
 
 ## Hardware
 

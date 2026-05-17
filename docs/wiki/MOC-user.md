@@ -47,7 +47,13 @@ into Prometheus or routing decisions to flow into loxilb, start here.
 ### Integrations
 
 <!-- WAVE-2-INSERT cluster-6 -->
-_(empty — populated by plan 9.5-06)_
+- [[integrations/vllm-marker-injection-ld-preload]] — LD_PRELOAD operator wiring for vLLM marker observation
+- [[integrations/kubernetes-integration]] — overview of agent K8s deployment surface
+- [[integrations/kubernetes-daemonset]] — DaemonSet manifest (privileges, hostPID, initContainer, mounts)
+- [[integrations/kubernetes-rbac]] — least-privilege ServiceAccount + ClusterRole for pod/node/endpoint reads
+- [[integrations/kubernetes-configmap]] — canonical agent config layout for `kubectl apply` deployments
+- [[integrations/prometheus-scrape-integration]] — annotation-based Prometheus pod discovery + Service-fronted scrape
+- [[integrations/grafana-dashboards]] — 10 bundled Grafana dashboards (overview, SLO, capacity, vLLM, troubleshooting)
 
 ### Troubleshooting
 
