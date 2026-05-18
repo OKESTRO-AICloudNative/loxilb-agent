@@ -25,9 +25,9 @@ label space is workload-driven: `kernel_thread_exit_time_ns`,
 `api_decode_errors_total{endpoint, error_type}` OUT of the guard
 because their label space is bounded by the physical / typed-enum
 surface — there is no workload-driven label explosion to defend
-against. The [[plugin-health-gauge]] also bypasses the LRU explicitly
-(D-13 carve-out) because the registered plugin set is finite and known
-at startup.
+against. The [[plugin-health-gauge]] also bypasses the cardinality guard
+explicitly (D-13 carve-out) because the registered plugin set is finite
+and known at startup.
 
 ## How it works
 
@@ -76,12 +76,44 @@ bound. The dual signal (counter + 1/min slog) is intentional — the
 counter is the high-frequency observable, the log is the
 human-readable surface.
 
+## When to use
+
+Cap-with-counter is one of three design points an exporter can pick when
+a label space is workload-driven. The three are spelled out side-by-side
+so the trade-off is explicit:
+
+1. **Cap-with-counter (chosen — what this note documents).** Bounded
+   series count. The (N+1)-th tuple is rejected and accounted via
+   `loxilb_agent_errors_total{component="cardinality"}` plus a
+   1-per-minute rate-limited `slog.Warn`. New tuples beyond the cap are
+   dropped; the existing N keep updating. Operators always see
+   saturation in two channels: the counter (high-frequency observable)
+   and the log (human-readable surface). This is the design used by
+   Phase 6 PROD-04.
+2. **Hard cap (rejected — Pitfall in disguise).** Same bound on series
+   count, but drops the (N+1)-th tuple *silently* with no counter and
+   no log. Bounded series, but invisible saturation — operators cannot
+   detect when the agent has hit the cap, so cardinality-driven incident
+   response stays reactive (scrape timeouts) instead of proactive.
+3. **Unbounded `WithLabelValues` (no guard — outright reject).** No
+   bound. Under PID churn (CI test storms, short-lived vLLM workers),
+   unique `(pid, kernel_name)` tuples grow without limit and the
+   Prometheus exposition payload size blows past the scrape timeout —
+   the symptom covered in
+   [[troubleshooting/troubleshoot-cardinality-explosion]]. This is the
+   canonical failure mode the Phase 6 PROD-04 guard was added to
+   prevent.
+
+The chosen design is the only one with a telemetry-visible saturation
+signal; the hard cap and unbounded designs both fail silently under the
+same workload.
+
 ## See also
 
 - [[prometheus-exporter]] — wraps the guarded metric families
 - [[probes/per-pid-topk-lru]] — the upstream per-PID top-K analog
 - [[troubleshooting/troubleshoot-cardinality-explosion]] — symptom guide
-- [[plugin-health-gauge]] — explicit D-13 carve-out from the LRU
+- [[plugin-health-gauge]] — explicit D-13 carve-out from the cardinality guard
 
 
 === RELATED NOTES (one-level expansion) ===
@@ -259,11 +291,10 @@ Source: docs/wiki/troubleshooting/troubleshoot-cardinality-explosion.md
 ## Symptom
 
 Prometheus reports `context deadline exceeded` when scraping the agent.
-`loxilb_agent_metrics_dropped_total{reason="cardinality"}` is non-zero and
+`loxilb_agent_errors_total{component="cardinality"}` is non-zero and
 climbing. Agent log emits the line
 `cardinality cap hit — dropping new label set` (from
-`pkg/gpumon/cardinality.go:102`). Optionally, `agent_errors_total{component=
-"cardinality"}` is also incrementing.
+`pkg/gpumon/cardinality.go:102`).
 
 ## Likely cause
 
@@ -271,32 +302,34 @@ A workload is generating more unique label combinations than the cardinality
 guards allow per metric family. The most common driver is a *short-lived PID
 storm* — e.g. a benchmark harness spawning thousands of test PIDs per minute
 — since `pid` and `kernel_name` are labels on the `cuda_*` and `kernel_*`
-families. The Phase 6 PROD-04 cap-with-counter LRU
+families. The Phase 6 PROD-04 cap-with-counter guard
 (`pkg/gpumon/cardinality.go`) protects against unbounded memory growth by
-evicting the least-recently-used label set when the cap is hit and
-incrementing the drop counter. Once the cap is hit, *new* label sets are
+**rejecting new label sets once the cap is hit** (no eviction, no recency
+tracking — the existing N tuples continue updating, the (N+1)-th tuple is
+dropped and the drop is counted). Once the cap is hit, *new* label sets are
 dropped (not the existing ones), so the symptom can persist even after the
 storm subsides.
 
 ## Diagnostic steps
 
-1. **Confirm the cardinality LRU is dropping.**
+1. **Confirm the cardinality guard is dropping new tuples.**
    ```
-   curl -s :9090/metrics | grep loxilb_agent_metrics_dropped_total
+   curl -s :9090/metrics | grep loxilb_agent_errors_total
    ```
-   A non-zero `reason="cardinality"` row confirms the diagnostic. Rate the
-   counter to find the active storm window.
+   A non-zero `loxilb_agent_errors_total{component="cardinality"}` row
+   confirms the diagnostic. Rate the counter to find the active storm window.
 
 2. **Identify the affected family.**
-   The cardinality LRU is per-metric-family. Group dropped-count by the
-   `name` label (the metric-family name) to find the family at the cap:
+   The cardinality guard is per-metric-family. Group
+   `loxilb_agent_errors_total{component="cardinality"}` by the adjacent
+   labels exposed by `BoundedLabelGuard` to find the family at the cap:
    ```
-   curl -s :9090/metrics | grep loxilb_agent_metrics_dropped_total | sort
+   curl -s :9090/metrics | grep loxilb_agent_errors_total | sort
    ```
 
 3. **Inspect per-PID top-K state.**
    The agent enforces a per-PID top-K (see [[per-pid-topk-lru]]) so a single
-   PID cannot dominate the LRU. The Prometheus `topk` series for
+   PID cannot dominate the seen-set. The Prometheus `topk` series for
    `cuda_kernel_launches_total{kernel_name=~".+"}` shows which PIDs and
    kernel names are most active.
 
@@ -319,12 +352,12 @@ If the storm is caused by a known short-lived workload (CI tests, batch
 benchmarks), the better fix is to label-filter at the Prometheus scrape side
 rather than the agent side: drop high-cardinality series in the relabel
 configs and let the agent keep its full view. See [[cardinality-guards]] for
-the full LRU contract and [[troubleshoot-high-cpu-overhead]] when CPU is the
-downstream symptom.
+the full cap-with-counter contract and [[troubleshoot-high-cpu-overhead]]
+when CPU is the downstream symptom.
 
 ## See also
 
-- [[cardinality-guards]] — Phase 6 PROD-04 LRU contract
+- [[cardinality-guards]] — Phase 6 PROD-04 cap-with-counter contract
 - [[per-pid-topk-lru]] — per-PID K-slot top-K
 - [[troubleshoot-high-cpu-overhead]] — CPU-side symptoms of the same root cause
 
