@@ -13,6 +13,8 @@ related:
 tags: [troubleshooting, prometheus, phase-9]
 sources:
   - pkg/gpumon/prometheus.go:627
+  - pkg/gpumon/self_metrics.go:196
+  - pkg/gpumon/self_metrics.go:218
 phase_introduced: 9
 ---
 
@@ -41,7 +43,46 @@ in a helper (e.g. `ensureExporter(t)`). This is one of the four canonical
 test-seam patterns (see [[test-seam-discipline]] and
 [[decision-test-seam-discipline]]). When a new test is added that bypasses
 the helper — for example, calling the production constructor directly — the
-panic returns.
+panic returns. Note that this Registerer-injection seam is only half of the
+story — the self-metric family uses a `sync.Once` gate instead; see
+[Two coexisting patterns](#two-coexisting-patterns) below.
+
+## Two coexisting patterns
+
+Production code uses TWO complementary patterns to solve
+"register-once-per-process", not one. A new self-metric or exporter metric
+must be routed through exactly one of them — never both, never neither.
+
+Pattern (a) — **Registerer injection seam (Phase 9 plan 09-01).** The main
+exporter metric set at `pkg/gpumon/prometheus.go:627` issues a single
+`MustRegister(...)` call against an injectable `prometheus.Registerer`.
+Production passes `prometheus.DefaultRegisterer`; tests pass a fresh
+`prometheus.NewRegistry()` via the `ensureExporter(t)` / `newTestExporter(t)`
+helper. This is the test-side seam — it makes per-test isolation possible
+without locking, at the cost of every metric having to flow through the
+constructor's `Registerer` argument.
+
+Pattern (b) — **`sync.Once` gate (production-side mirror).** The three
+PROD-03 self-metrics (`loxilb_agent_build_info`,
+`loxilb_agent_uptime_seconds`, `loxilb_agent_errors_total{component}`) are
+registered against the shared `prometheus.DefaultRegisterer` via
+`installSelfMetrics()` at `pkg/gpumon/self_metrics.go:218`, which wraps the
+three `MustRegister` calls in `selfMetricsOnce.Do(func() { ... })`
+(`selfMetricsOnce sync.Once` declared at `pkg/gpumon/self_metrics.go:196`).
+Effect: subsequent `NewPrometheusExporterReal()` calls in the same process
+re-invoke `installSelfMetrics()` but `Do` is a no-op. This is the
+production-side seam — it makes repeat exporter construction idempotent
+without forcing every caller to plumb a custom `Registerer`. Tests that
+want isolated self-metric registration bypass the gate by calling
+`registerBuildInfo` / `registerUptime` / `registerErrorsTotal` directly
+with their own registry argument (see the doc comment at
+`self_metrics.go:191-195`).
+
+The two patterns are complementary — tests rely on (a) to swap the
+registry; production relies on (b) to make repeat exporter construction
+safe against the default registry. When a new self-metric is added, it
+MUST be registered inside `installSelfMetrics`'s `Do` block, OR routed
+through the injectable `Registerer` path; never both.
 
 ## Diagnostic steps
 
