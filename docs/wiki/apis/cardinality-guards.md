@@ -5,7 +5,7 @@ type: concept
 audience: [developer]
 status: stable
 created: 2026-05-17
-updated: 2026-05-17
+updated: 2026-05-18
 related:
   - "[[prometheus-exporter]]"
   - "[[probes/per-pid-topk-lru]]"
@@ -40,9 +40,9 @@ label space is workload-driven: `kernel_thread_exit_time_ns`,
 `api_decode_errors_total{endpoint, error_type}` OUT of the guard
 because their label space is bounded by the physical / typed-enum
 surface — there is no workload-driven label explosion to defend
-against. The [[plugin-health-gauge]] also bypasses the LRU explicitly
-(D-13 carve-out) because the registered plugin set is finite and known
-at startup.
+against. The [[plugin-health-gauge]] also bypasses the cardinality guard
+explicitly (D-13 carve-out) because the registered plugin set is finite
+and known at startup.
 
 ## How it works
 
@@ -91,9 +91,41 @@ bound. The dual signal (counter + 1/min slog) is intentional — the
 counter is the high-frequency observable, the log is the
 human-readable surface.
 
+## When to use
+
+Cap-with-counter is one of three design points an exporter can pick when
+a label space is workload-driven. The three are spelled out side-by-side
+so the trade-off is explicit:
+
+1. **Cap-with-counter (chosen — what this note documents).** Bounded
+   series count. The (N+1)-th tuple is rejected and accounted via
+   `loxilb_agent_errors_total{component="cardinality"}` plus a
+   1-per-minute rate-limited `slog.Warn`. New tuples beyond the cap are
+   dropped; the existing N keep updating. Operators always see
+   saturation in two channels: the counter (high-frequency observable)
+   and the log (human-readable surface). This is the design used by
+   Phase 6 PROD-04.
+2. **Hard cap (rejected — Pitfall in disguise).** Same bound on series
+   count, but drops the (N+1)-th tuple *silently* with no counter and
+   no log. Bounded series, but invisible saturation — operators cannot
+   detect when the agent has hit the cap, so cardinality-driven incident
+   response stays reactive (scrape timeouts) instead of proactive.
+3. **Unbounded `WithLabelValues` (no guard — outright reject).** No
+   bound. Under PID churn (CI test storms, short-lived vLLM workers),
+   unique `(pid, kernel_name)` tuples grow without limit and the
+   Prometheus exposition payload size blows past the scrape timeout —
+   the symptom covered in
+   [[troubleshooting/troubleshoot-cardinality-explosion]]. This is the
+   canonical failure mode the Phase 6 PROD-04 guard was added to
+   prevent.
+
+The chosen design is the only one with a telemetry-visible saturation
+signal; the hard cap and unbounded designs both fail silently under the
+same workload.
+
 ## See also
 
 - [[prometheus-exporter]] — wraps the guarded metric families
 - [[probes/per-pid-topk-lru]] — the upstream per-PID top-K analog
 - [[troubleshooting/troubleshoot-cardinality-explosion]] — symptom guide
-- [[plugin-health-gauge]] — explicit D-13 carve-out from the LRU
+- [[plugin-health-gauge]] — explicit D-13 carve-out from the cardinality guard
