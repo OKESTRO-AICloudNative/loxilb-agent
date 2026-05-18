@@ -163,7 +163,7 @@
 - [BPF program load failed](troubleshooting/troubleshoot-bpf-load-failed.md): kernel rejects BPF program load (BTF, verifier, or capability)
 - [CAP_BPF missing on K8s pod](troubleshooting/troubleshoot-cap-bpf-missing.md): pod logs "operation not permitted" on bpf() syscall — capabilities block missing
 - [gRPC TLS handshake failed](troubleshooting/troubleshoot-grpc-tls-handshake-failed.md): loxilb gRPC client cannot complete TLS handshake with agent server
-- [Prometheus cardinality explosion](troubleshooting/troubleshoot-cardinality-explosion.md): scrape timeouts + loxilb_agent_metrics_dropped_total climbing
+- [Prometheus cardinality explosion](troubleshooting/troubleshoot-cardinality-explosion.md): scrape timeouts + loxilb_agent_errors_total{component="cardinality"} climbing
 - [Shutdown exceeds 10s SLO](troubleshooting/troubleshoot-shutdown-not-clean.md): SIGTERM-to-exit duration exceeds the 10-second graceful-shutdown budget
 - [Duplicate Prometheus collector registration in tests](troubleshooting/troubleshoot-double-prometheus-registration.md): test panic from re-MustRegister against the default registerer
 
