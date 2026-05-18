@@ -5,7 +5,7 @@ type: concept
 audience: [developer, integrator]
 status: stable
 created: 2026-05-17
-updated: 2026-05-17
+updated: 2026-05-18
 related:
   - "[[cuda-uprobe-attach-set]]"
   - "[[cuda-launch-sync-pairing]]"
@@ -14,6 +14,8 @@ related:
   - "[[per-pid-topk-lru]]"
   - "[[probe-provider-interface]]"
   - "[[cuda-runtime-integration]]"
+  - "[[vllm-marker-monitor]]"
+  - "[[gpu-device-metrics]]"
 tags: [probe, cuda, ebpf, phase-2.1]
 sources:
   - pkg/drivers/nvidia/cuda_uprobe.go
@@ -107,6 +109,28 @@ resolution and cardinality control are owned by the
 ([[kernel-symbolizer-lru]], [[per-pid-topk-lru]]) referenced at
 `pkg/drivers/nvidia/cuda_uprobe.go:237-242`.
 
+## When to use
+
+Three observation surfaces sit side-by-side on a GPU node; pick the
+one whose granularity matches the question you are asking:
+
+- **CUDA uprobe monitor (this note)** — framework-agnostic attach to
+  `libcudart.so` with per-PID kernel-launch granularity; observes any
+  CUDA workload, not just vLLM. Prefer this when the workload uses
+  CUDA but does not (or cannot) load `libvllm_markers.so`.
+- **vLLM marker monitor** (see [[vllm-marker-monitor]] —
+  `pkg/aimon/vllm/vllm_marker_monitor.go`) — precise inference-
+  lifecycle phases (prefill, decode, sample); vLLM-specific; requires
+  the marker library injected via `LD_PRELOAD`. Prefer this when the
+  workload is vLLM and request-lifecycle phase resolution matters
+  more than CUDA-call granularity.
+- **NVML device polling** (see [[gpu-device-metrics]]) — device-level
+  health (temperature, power, ECC, throttling) at coarse poll
+  cadence with no per-PID granularity. Prefer this when the question
+  is about the device, not the workload.
+
+These three surfaces compose — most production deployments enable all three.
+
 ## See also
 
 - [[cuda-uprobe-attach-set]] — reference table of the 35 attached CUDA functions
@@ -114,5 +138,7 @@ resolution and cardinality control are owned by the
 - [[cuda-graph-launch-tracking]] — `cudaGraphLaunch` handler model used by vLLM warmed-graph replay
 - [[kernel-symbolizer-lru]] — per-PID func_ptr → demangled-name LRU
 - [[per-pid-topk-lru]] — per-PID kernel-name top-K cardinality control
+- [[vllm-marker-monitor]] — peer observation surface for vLLM request-lifecycle phases
+- [[gpu-device-metrics]] — peer observation surface for device-level health via NVML polling
 - [[architecture/probe-provider-interface]] — the Phase 7 contract future-relocated CUDA probes will adopt
 - [[troubleshooting/troubleshoot-cuda-lib-not-found]] — diagnostic flow when uprobe attach fails (cross-cluster)
