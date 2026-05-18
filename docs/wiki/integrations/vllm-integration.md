@@ -103,6 +103,37 @@ Distributed context (multi-GPU, multi-node, tensor/pipeline
 parallel) is propagated via the `vllm_distributed_ctx_t` struct —
 see `[[integrations/vllm-distributed-context]]`.
 
+## Alternatives
+
+Three observability paths exist for vLLM workloads, and most
+production deployments use them in combination rather than as
+exclusives:
+
+1. **Marker-based uprobes (this integration).** Sub-microsecond cost
+   per event, ABI-stable attach surface (the marker functions in
+   `libvllm_markers.so` are `noinline` + `used` + memory-barriered),
+   typed `ringbuf` events with the `vllm_distributed_ctx_t`
+   distributed-context struct propagated end-to-end. Cost: requires
+   the `LD_PRELOAD` wiring and `CAP_BPF` on the agent node.
+2. **Application logs (vLLM Python logger → stdout/stderr).** No
+   instrumentation footprint inside vLLM; operators already collect
+   container logs for SRE workflows via `kubectl logs` and standard
+   log aggregators. Cost: post-hoc text parsing (orders of magnitude
+   slower than uprobe-event delivery), fidelity depends on vLLM's
+   runtime log level and format-string stability (no ABI contract —
+   minor vLLM version bumps can break the regex), no
+   distributed-context propagation, and the parsing pipeline competes
+   with the data plane for the same log channel under high QPS.
+3. **CUDA-only observation (NVIDIA driver path).** Framework-agnostic,
+   observes any CUDA workload — not just vLLM. Cost: no lifecycle
+   resolution. The agent can see CUDA kernels launching but not
+   whether they're prefill, decode, sample, or scheduler
+   housekeeping — see `[[probes/cuda-uprobe-monitor]]`.
+
+Most production deployments enable marker-based + CUDA-only paths in
+combination; application logs remain a fallback for clusters where
+`LD_PRELOAD` wiring is impractical.
+
 ## See also
 
 - [[probes/vllm-marker-monitor]] — the agent-side uprobe consumer
@@ -110,3 +141,4 @@ see `[[integrations/vllm-distributed-context]]`.
 - [[integrations/vllm-marker-injection-ld-preload]] — operator-side LD_PRELOAD wiring
 - [[integrations/vllm-marker-library]] — the C marker library source
 - [[integrations/vllm-distributed-context]] — multi-GPU/multi-node context propagation
+- [[probes/cuda-uprobe-monitor]] — framework-agnostic CUDA observation path
