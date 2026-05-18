@@ -5,7 +5,7 @@ type: howto
 audience: [user]
 status: stable
 created: 2026-05-17
-updated: 2026-05-17
+updated: 2026-05-18
 related:
   - "[[integrations/prometheus-scrape-integration]]"
   - "[[prometheus-exporter]]"
@@ -110,7 +110,7 @@ Once scraping works, you can layer the Grafana dashboards on top via
   values climbing.
 - If a target is `DOWN`, follow `[[troubleshoot-missing-metrics]]`
   (path-mismatch, port-mismatch, pod-down).
-- If scrape duration grows long and `loxilb_agent_metrics_dropped_total`
+- If scrape duration grows long and `loxilb_agent_errors_total{component="cardinality"}`
   climbs, follow `[[troubleshoot-cardinality-explosion]]`.
 
 ## See also
