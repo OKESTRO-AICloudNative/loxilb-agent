@@ -5,7 +5,7 @@ type: concept
 audience: [developer, integrator]
 status: stable
 created: 2026-05-17
-updated: 2026-05-17
+updated: 2026-05-18
 related:
   - "[[vllm-marker-attach-set]]"
   - "[[vllm-marker-reconnect]]"
@@ -80,6 +80,7 @@ Ringbuf reader (`pkg/aimon/vllm/vllm_marker_monitor.go:660-770`):
   cycle of `[50 ms, 500 ms, 5 s]` capped at
   `maxReconnectAttempts` (default 3) before
   `reconnectRingBuffer` is invoked — see [[vllm-marker-reconnect]].
+- Reader recreation goes through a factory-pattern indirection — the `ringBufFactory` function-typed field (`pkg/aimon/vllm/vllm_marker_monitor.go:136`, default-wired at `:207`, invoked at `:823`) — so reconnect rebuilds the reader without reloading the eBPF ELF and tests can inject a fake reader. See [[vllm-marker-reconnect]].
 
 Type dispatch (`pkg/aimon/vllm/vllm_marker_monitor.go:1019`):
 
