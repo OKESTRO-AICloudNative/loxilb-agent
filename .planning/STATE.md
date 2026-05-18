@@ -3,15 +3,15 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: Scope-frozen v1.0 (testbed validation + narrowed test/pkg/CI)
 status: ready_to_plan
-stopped_at: Phase 09.5 complete (10/10) — ready to discuss Phase 10
-last_updated: 2026-05-17T12:49:50.069Z
-last_activity: 2026-05-17 -- Phase 09.5 execution started
+stopped_at: "Phase 09.5 closed verified (8/8 SC PASS, 7/7 gap-closure invariants verified, methodology asymmetry closed under canonical subagent_proxy); ready for /gsd:discuss-phase 10 or /gsd:plan-phase 10"
+last_updated: "2026-05-18T01:55:00.000Z"
+last_activity: 2026-05-18 -- Phase 09.5 closed verified after gap-closure + proxy-retest cycle
 progress:
   total_phases: 16
-  completed_phases: 9
-  total_plans: 97
-  completed_plans: 82
-  percent: 56
+  completed_phases: 10
+  total_plans: 101
+  completed_plans: 86
+  percent: 63
 ---
 
 # Project State
@@ -21,14 +21,22 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-29)
 
 **Core value:** Reliably collect GPU metrics, correlate with inference stages, and expose actionable health data to loxilb -- with clean architecture extensible to NPU/IPU hardware.
-**Current focus:** Phase 10 — k8s + packaging (narrowed)
+**Current focus:** Phase 10 — K8s + Packaging (narrowed)
 
 ## Current Position
 
 Phase: 10
 Plan: Not started
 Status: Ready to plan
-Last activity: 2026-05-17
+Last activity: 2026-05-18 -- Phase 09.5 closed verified after gap-closure + proxy-retest cycle
+
+### Phase 09.5 close notes
+
+- **14 plans landed (10 original + 4 gap-closure).** Original Wave 1-4 (plans 01-10) shipped 2026-05-17: 152 atomic notes across 10 domain clusters under `docs/wiki/`; 7 audience-filtered MOCs + Karpathy-style `docs/wiki/llms.txt`; `make wiki-lint` (scripts/wiki_lint.py, 9 checks) + `scripts/wiki_llm_sample.py` (DOC-07 sampling harness).
+- **UAT cycle 2026-05-17 surfaced 6 issues (7 question-IDs)** — 4 minor + 2 major (wrong `loxilb_agent_metrics_dropped_total{reason="cardinality"}` counter name in troubleshoot doc; missing `sync.Once` registration pattern). Wave 1 gap-closure plans 09.5-11/12/13 (3 parallel worktree executors, all merged 2026-05-18) corrected the wiki source notes + the SC-7 spec. Wave 2 plan 09.5-14 regenerated the 4 LLM-sample blobs from corrected sources and re-tested.
+- **Methodology asymmetry closed (commit e3b5bfc).** 09.5-14 executor's tool inventory lacked the Agent tool, so it substituted `blob_sufficiency_audit` for the canonical `subagent_proxy` testing_method. Orchestrator dispatched 4 fresh `general-purpose` subagents (one per affected cluster) Read-tool-restricted to a single regenerated blob; 12/12 questions PASS under the canonical method. Recorded as `proxy_re_test_*` fields throughout HUMAN-UAT.md.
+- **Final verifier verdict 2026-05-18 (gsd-verifier audit, commit 3a9a80e):** **8/8 SC PASS** with `path:line` evidence; all 7 ## Gaps invariants verified present in the live wiki; 17/17 SC-7+SC-8 human-verification items at `status: pass`. Single non-blocking follow-up: `scripts/wiki_lint.py` `NON_ATOMIC_FILES` set (line 154) lacks `"CLAUDE.md"`, so claude-mem auto-generated context files trigger 15 spurious lint errors against the working tree. Lint passes cleanly when those files are excluded.
+- **v1.0 release status:** test-readiness gate GREEN (Phase 9.1), wiki-documentation closed (Phase 9.5). Phase 10 (K8s + Packaging) and Phase 11 (CI) remain before v1.0 ship.
 
 ### Phase 9.1 close notes
 

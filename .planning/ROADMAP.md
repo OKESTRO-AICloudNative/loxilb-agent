@@ -27,7 +27,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 8.5: Cross-layer correlation simplification** - Execute the unchecked PROJECT.md §Active "Simplified cross-layer correlation" item; delete dead `CrossLayerCorrelator`, slim `EventCorrelator` to lifecycle-only, retract the "exists" claim in PROJECT.md §Validated. Inserted because Phase 9 cannot honestly test or 60%-gate a "correlator" surface that has zero production callers. (completed 2026-05-16)
 - [x] **Phase 9: Test Suite (narrowed)** - Complete via Phase 9.1 closure (2026-05-17). Fresh unit tests for packages the testbed exercises; race detector PASS; gRPC golden fixture preserved. See `.planning/phases/09.1-coverage-closure-production-ready-uplift/09.1-VERIFICATION.md`.
 - [x] **Phase 9.1: Coverage Closure (production-ready uplift)** - Complete 2026-05-17. 7/7 SC verified under amended D-14 (60% on vllm+collector; 50% on plugin+export with v1.1 follow-up). v1.0 test-readiness gate GREEN.
-- [x] **Phase 9.5: Wiki Documentation (Phase 1-9.1 wrap-up)** - Build Obsidian-vault + Karpathy-style llm-wiki at `docs/wiki/` covering everything shipped through Phase 9.1. Atomic notes + MOCs + `llms.txt` + frontmatter schema. Two audience tracks (developer + user) via tag filter. ~120 atomic notes across 10 plans. (completed 2026-05-17)
+- [x] **Phase 9.5: Wiki Documentation (Phase 1-9.1 wrap-up)** - Build Obsidian-vault + Karpathy-style llm-wiki at `docs/wiki/` covering everything shipped through Phase 9.1. Atomic notes + MOCs + `llms.txt` + frontmatter schema. Two audience tracks (developer + user) via tag filter. 152 atomic notes across 10 domain clusters. (closed verified 2026-05-18 — 14 plans = 10 original + 4 UAT-driven gap-closure; 8/8 SC PASS; 7/7 ## Gaps invariants verified; methodology asymmetry from 09.5-14 closed under canonical subagent_proxy via orchestrator-dispatched fresh subagents)
 - [ ] **Phase 10: K8s + Packaging (narrowed)** - K8s pod-context enrichment (K8S-01/03/07) + static binary + Docker image + DaemonSet Helm chart + install script + supported-platform matrix
 - [ ] **Phase 11: CI (narrowed)** - `make ci` orchestration + GitHub Actions workflow; integration target may invoke the AWS testbed if budget allows
 
@@ -333,11 +333,11 @@ Plans:
 - [x] 09.5-09-PLAN.md — Wave 3 knowledge-graph lint: scripts/wiki_lint.py (9-check modes per RESEARCH §Validation Architecture) + make wiki-lint Makefile target
 - [x] 09.5-10-PLAN.md — Wave 4 README + walkthroughs + verification: top-level README.md update + 2 walkthrough scripts (DOC-08) + scripts/wiki_llm_sample.py (DOC-07 harness) + 09.5-VERIFICATION.md (SC-1..SC-8)
 
-**Gap closure (post-UAT 2026-05-17 — closes 7 SC-7 issues diagnosed in 09.5-HUMAN-UAT.md):**
-- [ ] 09.5-11-PLAN.md — Wave 1: cuda-uprobe alternatives section (gap 6) + vllm-marker factory-pattern sentence (gap 11) + VERIFICATION spec LRU mislabel correction (gap 7 spec-level)
-- [ ] 09.5-12-PLAN.md — Wave 1: cardinality troubleshoot counter rename + LRU drop (gaps 7+8) + cardinality-guards When-to-use section + stray-LRU polish (gaps 7+9)
-- [ ] 09.5-13-PLAN.md — Wave 1: vllm-integration application-logs Alternatives section (gap 12) + double-prom-registration sync.Once coexisting-patterns section (gap 14)
-- [ ] 09.5-14-PLAN.md — Wave 2: regenerate 4 llm_samples blobs + re-run SC-7-Q6/Q7/Q8/Q9/Q11/Q12/Q14 fresh-subagent tests + update 09.5-HUMAN-UAT.md outcomes
+**Gap closure (post-UAT 2026-05-17 — closes 7 SC-7 issues diagnosed in 09.5-HUMAN-UAT.md; all merged 2026-05-18):**
+- [x] 09.5-11-PLAN.md — Wave 1: cuda-uprobe alternatives section (gap 6) + vllm-marker factory-pattern sentence (gap 11) + VERIFICATION spec LRU mislabel correction (gap 7 spec-level)
+- [x] 09.5-12-PLAN.md — Wave 1: cardinality troubleshoot counter rename + LRU drop (gaps 7+8) + cardinality-guards When-to-use section + stray-LRU polish (gaps 7+9)
+- [x] 09.5-13-PLAN.md — Wave 1: vllm-integration application-logs Alternatives section (gap 12) + double-prom-registration sync.Once coexisting-patterns section (gap 14)
+- [x] 09.5-14-PLAN.md — Wave 2: regenerate 4 llm_samples blobs + re-run SC-7-Q6/Q7/Q8/Q9/Q11/Q12/Q14 (methodology asymmetry from missing Agent tool in executor closed under canonical `subagent_proxy` by orchestrator commit e3b5bfc; 12/12 questions across 4 affected clusters PASS) + update 09.5-HUMAN-UAT.md outcomes
 
 ### Phase 10: K8s + Packaging (narrowed)
 **Goal**: The agent is distributable as a static binary, Docker image, and Helm-chart DaemonSet — with v1 K8s pod-context enrichment (cgroup parser + informer) and CAP_BPF least-privilege deployment
@@ -385,7 +385,7 @@ Phases execute in numeric order: 1 -> 2 -> 2.0.5 -> 2.1 -> 3 -> 4 -> 5 -> 6 -> 7
 | 8.5. Cross-layer correlation simplification | 1/1 | Complete   | 2026-05-16 |
 | 9. Test Suite (narrowed) | 7/7 | Complete (via Phase 9.1) | 2026-05-17 |
 | 9.1. Coverage Closure (production-ready uplift) | 7/7 | Complete (7/7 SC under amended D-14: 60% vllm+collector / 50% plugin+export with v1.1 follow-up) | 2026-05-17 |
-| 9.5. Wiki Documentation (Phase 1-9.1 wrap-up) | 10/14 | Gap-closure pending (4 plans 09.5-11/12/13/14 added 2026-05-17 to close 7 SC-7 issues diagnosed in HUMAN-UAT) | 2026-05-17 (original); gap closure pending |
+| 9.5. Wiki Documentation (Phase 1-9.1 wrap-up) | 14/14 | Closed verified — 8/8 SC PASS; 7/7 ## Gaps invariants verified; methodology asymmetry closed under canonical subagent_proxy. Non-blocking follow-up: `scripts/wiki_lint.py:154` `NON_ATOMIC_FILES` needs `"CLAUDE.md"` to skip claude-mem auto-generated files. | 2026-05-18 (verifier 3a9a80e) |
 | 10. K8s + Packaging (narrowed) | 0/TBD | Not started — unblocked by Phase 9.1; K8S-01/03/07 + PKG-01/02/04/06/07 + SUPPORT-01 | - |
 | 11. CI (narrowed) | 0/TBD | Not started — CICD-01/02/03/05/07 | - |
 
