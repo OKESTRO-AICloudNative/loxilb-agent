@@ -528,12 +528,23 @@ printf "  %-30s %d / %d  %s\n" "L3 (Path A on vLLM)"       ${L3_PASS} ${L3_TOTAL
 if [[ ${WITH_MARKERS} -eq 1 ]]; then
   printf "  %-30s %d / %d  %s\n" "L4 (markers overlay)"    ${L4_PASS} ${L4_TOTAL} "$([ ${L4_PASS} -eq ${L4_TOTAL} ] && echo ✅ || echo ❌)"
 fi
+[[ ${WITH_ACCURACY_CHECK} -eq 1 ]] && \
+  printf "  L5 (NVML Cross-Val):      %d/%d\n" "${L5_PASS}"     "${L5_TOTAL}"
+[[ ${WITH_ACCURACY_CHECK} -eq 1 ]] && \
+  printf "  L6 (vLLM+CUDA):           %d/%d\n" "${L6_PASS}"     "${L6_TOTAL}"
+[[ ${WITH_ACCURACY_CHECK} -eq 1 ]] && \
+  printf "  HEALTH (Probe Gates):     %d/%d\n" "${HEALTH_PASS}" "${HEALTH_TOTAL}"
 
 REQUIRED_FAIL=0
 [[ ${L1_PASS} -ne ${L1_TOTAL} ]] && REQUIRED_FAIL=1
 [[ ${SKIP_L2} -eq 0 && ${L2_PASS} -ne ${L2_TOTAL} ]] && REQUIRED_FAIL=1
 [[ ${L3_PASS} -ne ${L3_TOTAL} ]] && REQUIRED_FAIL=1
 [[ ${WITH_MARKERS} -eq 1 && ${L4_PASS} -ne ${L4_TOTAL} ]] && REQUIRED_FAIL=1
+if [[ ${WITH_ACCURACY_CHECK} -eq 1 ]]; then
+  [[ ${L5_PASS}     -lt ${L5_TOTAL}     ]] && REQUIRED_FAIL=1
+  [[ ${L6_PASS}     -lt ${L6_TOTAL}     ]] && REQUIRED_FAIL=1
+  [[ ${HEALTH_PASS} -lt ${HEALTH_TOTAL} ]] && REQUIRED_FAIL=1
+fi
 
 if [[ ${REQUIRED_FAIL} -eq 0 ]]; then
   echo ""
