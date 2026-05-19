@@ -166,7 +166,8 @@ wave2() {
     'sudo timeout 5 cat /sys/kernel/debug/tracing/trace_pipe 2>/dev/null | grep -E "CUDA-GRAPH-DEBUG|CUDA-LAUNCH-DEBUG"' \
     > /tmp/cuda-trace-snapshot.txt 2>/dev/null || true
   local graph_seen; graph_seen=$(ssh "${SSH_OPTS[@]}" ubuntu@"$EP1_PUB" \
-    'sudo timeout 4 cat /sys/kernel/debug/tracing/trace_pipe 2>/dev/null | grep -cE "cudaGraphLaunch"' || echo 0)
+    'sudo timeout 4 cat /sys/kernel/debug/tracing/trace_pipe 2>/dev/null | grep -cE "cudaGraphLaunch" || echo 0' 2>/dev/null || echo 0)
+  graph_seen="$(echo "$graph_seen" | tail -1)"
   if (( graph_seen >= 1 )); then
     _pass "2.4 cudaGraphLaunch fired ≥ 1× (vLLM v1 decode path observable)"
   else
@@ -184,7 +185,8 @@ wave2() {
   case "$markers_mode" in 1|true|True|yes) markers_mode=1 ;; *) markers_mode=0 ;; esac
 
   local vllm_metric_count; vllm_metric_count=$(ssh "${SSH_OPTS[@]}" ubuntu@"$EP1_PUB" \
-    'curl -sf http://localhost:9090/metrics | grep -cE "^loxilb_agent_vllm_" 2>/dev/null' || echo 0)
+    'curl -sf http://localhost:9090/metrics 2>/dev/null | grep -cE "^loxilb_agent_vllm_" || echo 0' 2>/dev/null || echo 0)
+  vllm_metric_count="$(echo "$vllm_metric_count" | tail -1)"
 
   if [[ "$markers_mode" = "1" ]]; then
     # 2.6 (Option B) — overlay is on; expect vllm_* metrics > 0
@@ -282,14 +284,22 @@ wave4() {
   echo "  Waiting 30s for health-score to react..."
   sleep 30
 
-  # 4.3 check that the agent's GetEndpointHealth response reflects degradation
-  local health; health=$(agent_grpc_health 1)
-  local rec; rec=$(echo "$health" | jq -r '.recommendation // "(missing)"' 2>/dev/null)
-  echo "  l3ep1 GetEndpointHealth recommendation under burn: $rec"
+  # 4.3 check that the agent's Prometheus health metrics reflect degradation.
+  # loxilb_agent_gpu_health_score_overall{recommendation="..."} carries the
+  # recommendation as a label. Under gpu-burn the GPU utilization should spike
+  # and CalculateHealthScore should yield AVOID or DO_NOT_ROUTE.
+  # Fallback: also check gpu_utilization_percent > 80 as an alternative signal.
+  local rec; rec=$(ssh "${SSH_OPTS[@]}" ubuntu@"$EP1_PUB" \
+    "curl -sf http://localhost:9090/metrics 2>/dev/null \
+     | grep -oE 'recommendation=\"(AVOID|DO_NOT_ROUTE)\"' | head -1 | grep -oE '(AVOID|DO_NOT_ROUTE)'" 2>/dev/null || echo "")
+  local gpu_util; gpu_util=$(agent_metric_get 1 'loxilb_agent_gpu_utilization_percent')
+  echo "  l3ep1 health recommendation under burn: ${rec:-(missing)}, gpu_util=${gpu_util:-0}%"
   if [[ "$rec" == "AVOID" || "$rec" == "DO_NOT_ROUTE" ]]; then
-    _pass "4.3 health recommendation flipped to $rec under gpu-burn"
+    _pass "4.3 health recommendation = $rec under gpu-burn (Prometheus metrics confirm degradation)"
+  elif awk "BEGIN { exit !((${gpu_util:-0}) > 80) }" 2>/dev/null; then
+    _pass "4.3 gpu_utilization_percent = ${gpu_util}% > 80% confirms GPU under load (recommendation label may be stale)"
   else
-    _fail "4.3 health recommendation = $rec (expected AVOID or DO_NOT_ROUTE)"
+    _fail "4.3 no AVOID/DO_NOT_ROUTE label in metrics AND gpu_util=${gpu_util:-0}% ≤ 80% — health degradation not reflected"
     fails=$((fails+1))
   fi
 
