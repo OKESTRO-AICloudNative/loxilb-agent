@@ -280,7 +280,8 @@ agent_docker_run() {
   fi
 
   ssh "${SSH_OPTS[@]}" ubuntu@"$ep_pub" \
-    "docker rm -f gpu-agent 2>/dev/null || true
+    "docker update --restart=no gpu-agent 2>/dev/null || true
+     docker rm -f gpu-agent 2>/dev/null || true
      mkdir -p /opt/loxilb-agent/logs /opt/loxilb-agent/config
      docker run -d --name gpu-agent \
        --gpus all $sec_opts \
@@ -291,7 +292,6 @@ agent_docker_run() {
        -v /opt/loxilb-agent/logs:/var/log/loxilb-agent \
        -v /opt/loxilb-agent/config:/etc/loxilb-agent \
        $cuda_vol \
-       --restart unless-stopped \
        $AGENT_IMAGE \
        --log-level=info --prometheus-addr=:9090"
   echo "Started gpu-agent on l3ep${n} in $mode mode (cuda_vol: ${cuda_vol:-none})"
@@ -299,7 +299,9 @@ agent_docker_run() {
 
 agent_docker_stop() {
   local n="$1"; local var="EP${n}_PUB"; local ep_pub="${!var}"
-  ssh "${SSH_OPTS[@]}" ubuntu@"$ep_pub" 'docker rm -f gpu-agent 2>/dev/null || true'
+  ssh "${SSH_OPTS[@]}" ubuntu@"$ep_pub" \
+    'docker update --restart=no gpu-agent 2>/dev/null || true
+     docker rm -f gpu-agent 2>/dev/null || true'
 }
 
 # ===========================================================================
