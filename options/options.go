@@ -142,6 +142,12 @@ type PathsConfig struct {
 	// Operators override; Tier-3 /proc/maps fallback is unchanged regardless.
 	CUDALibSearchPaths []string `yaml:"cuda_lib_search_paths"`
 
+	// CUDADriverLibSearchPaths is the fallback search list for the CUDA Driver
+	// API library (libcuda.so). Used by findCUDADriverLibrary() when the
+	// /proc/<pid>/maps scan finds no loaded instance.
+	// DO NOT include /usr/local/cuda/lib64/stubs/libcuda.so (stub — D-07).
+	CUDADriverLibSearchPaths []string `yaml:"cuda_driver_lib_search_paths"`
+
 	// MarkerLibPath is the absolute path to libvllm_markers.so used by the
 	// four ELF-parser sites (monitor.go:103, monitor.go:134,
 	// vllm_hello_monitor.go:349, vllm_marker_monitor.go:170).
@@ -371,6 +377,14 @@ func DefaultOptions() *Options {
 				"/usr/local/cuda/lib64/libcudart.so",     // Generic symlink
 				"/usr/lib/x86_64-linux-gnu/libcudart.so", // System library
 				"/usr/lib64/libcudart.so",
+			},
+			CUDADriverLibSearchPaths: []string{
+				"/lib/x86_64-linux-gnu/libcuda.so.1",     // Ubuntu 24.04 primary (confirmed on ep1)
+				"/lib/x86_64-linux-gnu/libcuda.so",
+				"/usr/lib/x86_64-linux-gnu/libcuda.so.1", // Ubuntu alternate
+				"/usr/lib/x86_64-linux-gnu/libcuda.so",
+				"/usr/lib64/libcuda.so.1",
+				"/usr/lib64/libcuda.so",
 			},
 			MarkerLibPath:     "", // discover via /proc/<pid>/maps; operator overrides via YAML
 			CUDAUprobeBPFPath: "", // embedded bytecode (bpf2go); explicit override loads from file

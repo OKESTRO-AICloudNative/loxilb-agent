@@ -124,6 +124,35 @@ struct {
     __type(value, struct sync_pending_ctx);
 } sync_pending SEC(".maps");
 
+/* Driver API pending allocation context (cuMemAlloc_v2, cuMemAllocManaged)
+ * Saves PARM1 (dptr_pp = pointer to CUdeviceptr*) so the uretprobe can
+ * bpf_probe_read_user(*dptr_pp) to recover the allocated device address. */
+struct driver_malloc_ctx {
+    u64 dptr_pp;        /* PARM1: address of CUdeviceptr* */
+    u64 size;           /* PARM2: requested allocation size (bytes) */
+    u64 timestamp_ns;
+    u32 pid;
+    u32 tid;
+};
+
+/* Pending Driver API malloc operations (cuMemAlloc_v2, cuMemAllocManaged)
+ * Key: pid_tgid (u64), Value: driver_malloc_ctx */
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __uint(max_entries, GPU_TRACE_MAX_PENDING);
+    __type(key, u64);
+    __type(value, struct driver_malloc_ctx);
+} cu_malloc_pending SEC(".maps");
+
+/* Active Driver API allocations for free-side size lookup
+ * Key: CUdeviceptr value (u64), Value: allocation size (u64) */
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __uint(max_entries, GPU_TRACE_MAX_ALLOCS);
+    __type(key, u64);
+    __type(value, u64);
+} driver_alloc_map SEC(".maps");
+
 /* Kernel launch correlation (for Phase 2 GPU-side linking)
  * Key: correlation_id, Value: kernel_launch_info */
 struct {
@@ -1459,6 +1488,209 @@ int trace_sched_process_exit(void *ctx)
     bpf_map_delete_elem(&meminfo_pending, &pid_tgid);
     bpf_map_delete_elem(&tracked_pids, &pid);
 
+    return 0;
+}
+
+/* ============================================================
+ * CUDA Driver API: cuMemAlloc_v2 / cuMemFree_v2 / cuMemAllocManaged
+ * These symbols live in libcuda.so (Driver API), NOT libcudart.so.
+ * PyTorch/vLLM routes ALL GPU memory through these functions, bypassing
+ * the Runtime API (cudaMalloc). Phase 09.7 — GAP-09.6-01 closure.
+ * ============================================================ */
+
+/*
+ * CUresult cuMemAlloc_v2(CUdeviceptr *dptr, size_t bytesize)
+ * PARM1 = dptr (CUdeviceptr*), PARM2 = bytesize
+ * Entry: save dptr_pp + size in cu_malloc_pending[pid_tgid]
+ * Exit:  bpf_probe_read_user(*dptr_pp) → actual device ptr; emit GPU_EVENT_MALLOC
+ */
+SEC("uprobe/cuMemAlloc_v2")
+int trace_cu_mem_alloc_v2_entry(struct pt_regs *ctx)
+{
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    u32 pid = pid_tgid >> 32;
+    u32 tid = pid_tgid & 0xFFFFFFFF;
+
+    mark_pid_tracked(pid);
+
+    struct driver_malloc_ctx dctx = {};
+    dctx.dptr_pp      = (u64)PT_REGS_PARM1(ctx);
+    dctx.size         = (u64)PT_REGS_PARM2(ctx);
+    dctx.timestamp_ns = bpf_ktime_get_ns();
+    dctx.pid          = pid;
+    dctx.tid          = tid;
+
+    bpf_map_update_elem(&cu_malloc_pending, &pid_tgid, &dctx, BPF_ANY);
+    return 0;
+}
+
+SEC("uretprobe/cuMemAlloc_v2")
+int trace_cu_mem_alloc_v2_exit(struct pt_regs *ctx)
+{
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    struct driver_malloc_ctx *dctx = bpf_map_lookup_elem(&cu_malloc_pending, &pid_tgid);
+    if (!dctx)
+        return 0;
+
+    int ret = (int)PT_REGS_RC(ctx);
+    u64 now = bpf_ktime_get_ns();
+
+    if (ret == 0 && dctx->size > 0) {
+        /* Read the allocated device pointer from *dptr_pp */
+        u64 dev_ptr = 0;
+        bpf_probe_read_user(&dev_ptr, sizeof(dev_ptr), (void *)dctx->dptr_pp);
+
+        if (dev_ptr != 0)
+            bpf_map_update_elem(&driver_alloc_map, &dev_ptr, &dctx->size, BPF_ANY);
+
+        struct gpu_trace_event *evt = bpf_ringbuf_reserve(&events, sizeof(*evt), 0);
+        if (evt) {
+            evt->timestamp_ns    = now;
+            evt->event_type      = GPU_EVENT_MALLOC;
+            evt->pid             = dctx->pid;
+            evt->tid             = dctx->tid;
+            evt->device_id       = get_current_device(dctx->tid);
+            evt->error_code      = ret;
+            evt->correlation_id  = generate_correlation_id(dctx->pid, dctx->timestamp_ns);
+            evt->flags           = 1; /* bit0 = driver API (vs runtime API) */
+            evt->data.memory.ptr         = dev_ptr;
+            evt->data.memory.size        = dctx->size;
+            evt->data.memory.stream      = 0;
+            evt->data.memory.duration_ns = now - dctx->timestamp_ns;
+            bpf_ringbuf_submit(evt, 0);
+        }
+
+        u32 key = 0;
+        struct trace_stats *s = bpf_map_lookup_elem(&stats, &key);
+        if (s) {
+            __sync_fetch_and_add(&s->malloc_count, 1);
+            __sync_fetch_and_add(&s->events_total, 1);
+        }
+    }
+
+    bpf_map_delete_elem(&cu_malloc_pending, &pid_tgid);
+    return 0;
+}
+
+/*
+ * CUresult cuMemFree_v2(CUdeviceptr dptr)
+ * PARM1 = dptr value (u64) — the value itself, not a pointer to it.
+ */
+SEC("uprobe/cuMemFree_v2")
+int trace_cu_mem_free_v2_entry(struct pt_regs *ctx)
+{
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    u32 pid = pid_tgid >> 32;
+    u32 tid = pid_tgid & 0xFFFFFFFF;
+
+    mark_pid_tracked(pid);
+
+    u64 dev_ptr = (u64)PT_REGS_PARM1(ctx);
+    if (dev_ptr == 0)
+        return 0;
+
+    u64 now = bpf_ktime_get_ns();
+
+    u64 *sizep = bpf_map_lookup_elem(&driver_alloc_map, &dev_ptr);
+    u64 size = sizep ? *sizep : 0;
+
+    bpf_map_delete_elem(&driver_alloc_map, &dev_ptr);
+
+    struct gpu_trace_event *evt = bpf_ringbuf_reserve(&events, sizeof(*evt), 0);
+    if (evt) {
+        evt->timestamp_ns    = now;
+        evt->event_type      = GPU_EVENT_FREE;
+        evt->pid             = pid;
+        evt->tid             = tid;
+        evt->device_id       = get_current_device(tid);
+        evt->error_code      = -1;
+        evt->correlation_id  = 0;
+        evt->flags           = 1; /* driver API */
+        evt->data.memory.ptr         = dev_ptr;
+        evt->data.memory.size        = size;
+        evt->data.memory.stream      = 0;
+        evt->data.memory.duration_ns = 0;
+        bpf_ringbuf_submit(evt, 0);
+    }
+
+    u32 key = 0;
+    struct trace_stats *s = bpf_map_lookup_elem(&stats, &key);
+    if (s) {
+        __sync_fetch_and_add(&s->free_count, 1);
+        __sync_fetch_and_add(&s->events_total, 1);
+    }
+
+    return 0;
+}
+
+/*
+ * CUresult cuMemAllocManaged(CUdeviceptr *dptr, size_t bytesize, unsigned int flags)
+ * Same entry/exit pattern as cuMemAlloc_v2; flags (PARM3) are ignored.
+ */
+SEC("uprobe/cuMemAllocManaged")
+int trace_cu_mem_alloc_managed_entry(struct pt_regs *ctx)
+{
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    u32 pid = pid_tgid >> 32;
+    u32 tid = pid_tgid & 0xFFFFFFFF;
+
+    mark_pid_tracked(pid);
+
+    struct driver_malloc_ctx dctx = {};
+    dctx.dptr_pp      = (u64)PT_REGS_PARM1(ctx);
+    dctx.size         = (u64)PT_REGS_PARM2(ctx);
+    dctx.timestamp_ns = bpf_ktime_get_ns();
+    dctx.pid          = pid;
+    dctx.tid          = tid;
+
+    bpf_map_update_elem(&cu_malloc_pending, &pid_tgid, &dctx, BPF_ANY);
+    return 0;
+}
+
+SEC("uretprobe/cuMemAllocManaged")
+int trace_cu_mem_alloc_managed_exit(struct pt_regs *ctx)
+{
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    struct driver_malloc_ctx *dctx = bpf_map_lookup_elem(&cu_malloc_pending, &pid_tgid);
+    if (!dctx)
+        return 0;
+
+    int ret = (int)PT_REGS_RC(ctx);
+    u64 now = bpf_ktime_get_ns();
+
+    if (ret == 0 && dctx->size > 0) {
+        u64 dev_ptr = 0;
+        bpf_probe_read_user(&dev_ptr, sizeof(dev_ptr), (void *)dctx->dptr_pp);
+
+        if (dev_ptr != 0)
+            bpf_map_update_elem(&driver_alloc_map, &dev_ptr, &dctx->size, BPF_ANY);
+
+        struct gpu_trace_event *evt = bpf_ringbuf_reserve(&events, sizeof(*evt), 0);
+        if (evt) {
+            evt->timestamp_ns    = now;
+            evt->event_type      = GPU_EVENT_MALLOC;
+            evt->pid             = dctx->pid;
+            evt->tid             = dctx->tid;
+            evt->device_id       = get_current_device(dctx->tid);
+            evt->error_code      = ret;
+            evt->correlation_id  = generate_correlation_id(dctx->pid, dctx->timestamp_ns);
+            evt->flags           = 1; /* driver API */
+            evt->data.memory.ptr         = dev_ptr;
+            evt->data.memory.size        = dctx->size;
+            evt->data.memory.stream      = 0;
+            evt->data.memory.duration_ns = now - dctx->timestamp_ns;
+            bpf_ringbuf_submit(evt, 0);
+        }
+
+        u32 key = 0;
+        struct trace_stats *s = bpf_map_lookup_elem(&stats, &key);
+        if (s) {
+            __sync_fetch_and_add(&s->malloc_count, 1);
+            __sync_fetch_and_add(&s->events_total, 1);
+        }
+    }
+
+    bpf_map_delete_elem(&cu_malloc_pending, &pid_tgid);
     return 0;
 }
 
