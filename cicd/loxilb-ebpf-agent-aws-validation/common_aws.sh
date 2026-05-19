@@ -262,7 +262,7 @@ agent_docker_run() {
       sec_opts="--privileged --cap-add SYS_ADMIN"
       ;;
     capabilities)
-      sec_opts="--cap-add BPF --cap-add PERFMON --cap-add NET_ADMIN --cap-add SYS_PTRACE"
+      sec_opts="--cap-add BPF --cap-add PERFMON --cap-add NET_ADMIN --cap-add SYS_PTRACE --cap-add SYS_ADMIN"
       ;;
     *)
       echo "ERROR: agent_docker_run mode must be 'privileged' or 'capabilities' (got: $mode)" >&2

@@ -357,7 +357,7 @@ wave6() {
   if [[ "$healthz" == "200" ]]; then _pass "6.1 capabilities mode: /healthz=200"; else _fail "6.1 capabilities mode: /healthz=$healthz"; fails=$((fails+1)); fi
 
   # 6.2 eBPF programs MUST load (this is the key K8S-07 proof)
-  local uprobes; uprobes=$(ssh "${SSH_OPTS[@]}" ubuntu@"$EP1_PUB" 'sudo bpftool prog list 2>/dev/null | grep -cE "kprobe|uprobe" || echo 0')
+  local uprobes; uprobes=$(ssh "${SSH_OPTS[@]}" ubuntu@"$EP1_PUB" 'sudo bpftool prog list 2>/dev/null | grep -cE "kprobe|uprobe" || echo 0' | tail -1)
   if (( uprobes >= 1 )); then
     _pass "6.2 capabilities mode: $uprobes eBPF program(s) loaded (NO --privileged)"
     echo "   → Phase 10 K8S-07 DaemonSet capability set confirmed: BPF + PERFMON + NET_ADMIN + SYS_PTRACE"
