@@ -1043,21 +1043,24 @@ Lifecycle methods:
 - `UpdatePIDFilter([]uint32)` (`pkg/commonmon/monitor.go:915`) replaces the in-kernel PID filter map.
 - `EnableProbeCategory(string)` / `DisableProbeCategory(string)` (`pkg/commonmon/monitor.go:932-963`) toggle attach state for a named category.
 
-### 7.5 CUDA uprobe monitor (pkg/drivers/nvidia/cuda_uprobe.go — 35 functions across 7 categories, launch/sync pairing protocol, graph launch tracking, kernel_execution_time_seconds emission)
+### 7.5 CUDA uprobe monitor (pkg/drivers/nvidia/cuda_uprobe.go — 38 functions across Runtime + Driver APIs, launch/sync pairing protocol, graph launch tracking, kernel_execution_time_seconds emission)
 
-The agent's primary CUDA Runtime API observability surface. Go side at `pkg/drivers/nvidia/cuda_uprobe.go` (1446 LoC); BPF side at `gpu-ebpf/programs/cuda_runtime_trace.bpf.c`. Attaches uprobes to 35 functions in `libcudart.so`.
+The agent's primary CUDA observability surface, spanning both the **Runtime API** (`libcudart.so`, 35 functions) and the **Driver API** (`libcuda.so`, 3 functions — Phase 09.7 GAP-09.6-01 closure). Go side at `pkg/drivers/nvidia/cuda_uprobe.go` (1446 LoC); BPF side at `gpu-ebpf/programs/cuda_runtime_trace.bpf.c` (single .bpf.c, per D-01).
 
-**Attach set — 35 functions across 7 categories** (`cudaFunctions` table at `pkg/drivers/nvidia/cuda_uprobe.go:283-327`):
+**Attach set — 38 functions** (`cudaFunctions` table at `pkg/drivers/nvidia/cuda_uprobe.go:283-327` for Runtime API; Driver API SEC handlers in `gpu-ebpf/programs/cuda_runtime_trace.bpf.c` lines 1547+, attached via `attachDriverAPIUprobes` in `pkg/drivers/nvidia/cuda_uprobe.go`):
 
-| Category | Count | Functions |
-|---|---|---|
-| Memory allocation | 7 | `cudaMalloc`, `cudaFree`, `cudaMallocAsync`, `cudaFreeAsync`, `cudaMallocHost`, `cudaFreeHost`, `cudaMallocManaged` |
-| Memory operations | 5 | `cudaMemcpy`, `cudaMemcpyAsync`, `cudaMemset`, `cudaMemsetAsync`, `cudaMemGetInfo` |
-| Kernel launch | 6 | `cudaLaunchKernel`, `cudaLaunchKernel_ptsz`, `cudaLaunchKernelExC`, `cudaLaunchKernelExC_ptsz`, `__cudaLaunchKernel`, `__cudaLaunchKernel_ptsz` |
-| CUDA Graph launch | 2 | `cudaGraphLaunch`, `cudaGraphLaunch_ptsz` |
-| Synchronization | 3 | `cudaDeviceSynchronize`, `cudaStreamSynchronize`, `cudaEventSynchronize` |
-| Device management | 2 | `cudaSetDevice`, `cudaGetDevice` |
-| (built-in totals) | **25 (table) → 35 (with variants)** | |
+| Category | API | Count | Functions |
+|---|---|---|---|
+| Memory allocation (Runtime API) | libcudart | 7 | `cudaMalloc`, `cudaFree`, `cudaMallocAsync`, `cudaFreeAsync`, `cudaMallocHost`, `cudaFreeHost`, `cudaMallocManaged` |
+| **Memory allocation (Driver API)** | **libcuda** | **3** | **`cuMemAlloc_v2`, `cuMemFree_v2`, `cuMemAllocManaged`** |
+| Memory operations | libcudart | 5 | `cudaMemcpy`, `cudaMemcpyAsync`, `cudaMemset`, `cudaMemsetAsync`, `cudaMemGetInfo` |
+| Kernel launch | libcudart | 6 | `cudaLaunchKernel`, `cudaLaunchKernel_ptsz`, `cudaLaunchKernelExC`, `cudaLaunchKernelExC_ptsz`, `__cudaLaunchKernel`, `__cudaLaunchKernel_ptsz` |
+| CUDA Graph launch | libcudart | 2 | `cudaGraphLaunch`, `cudaGraphLaunch_ptsz` |
+| Synchronization | libcudart | 3 | `cudaDeviceSynchronize`, `cudaStreamSynchronize`, `cudaEventSynchronize` |
+| Device management | libcudart | 2 | `cudaSetDevice`, `cudaGetDevice` |
+| (totals) | | **38 functions (35 Runtime + 3 Driver) → 5 additional SEC handlers** | |
+
+**Driver API rationale (GAP-09.6-01).** PyTorch ≥2.0 and vLLM route ALL GPU memory allocations through `cuMemAlloc_v2` in `libcuda.so` — the CUDA Driver API — bypassing `cudaMalloc` in `libcudart.so` entirely. Phase 09.6 surfaced this as `cuda_alloc_count = 0` even under real inference workloads. Phase 09.7 closed the gap by attaching 5 SEC handlers (3 entry + 2 uretprobe; `cuMemFree_v2` is entry-only because PARM1 is the value itself, not a pointer) to `libcuda.so`. Events emit as `GPU_EVENT_MALLOC` / `GPU_EVENT_FREE` with `flags=1` (Driver API tag, vs `flags=0` for Runtime API) so the Go collector aggregates them into the same `cuda_alloc_count` / `cuda_active_alloc_bytes` metrics (D-03). Proven on AWS g5.xlarge + Qwen3-0.6B: `cuda_alloc_count=221`, `cuda_active_alloc_bytes/nvml_gpu_memory_used = 94.7%` (within ±80% tolerance), unchanged across 100 inferences (confirms steady-state pool-reuse hypothesis — see `.planning/phases/09.7-cuda-driver-api-probe-fix/09.7-03-SUMMARY.md`).
 
 Per-variant attach counters (`pkg/drivers/nvidia/cuda_uprobe.go:200-201`, `:244-249`) ensure missing symbols don't bring the probe down — they just don't increment the variant counter. PyTorch and vLLM predominantly use the `_ptsz` (per-thread default stream) variants on CUDA 11.2+; the legacy `cudaLaunchKernel` symbol may be absent on stripped builds.
 
@@ -1093,7 +1096,14 @@ vLLM uses CUDA Graphs aggressively. During model-warmup, vLLM captures the entir
 
 `discoverAllCUDARuntimeLibraries` (`pkg/drivers/nvidia/cuda_uprobe.go:1275`) walks beyond the first hit to find every libcudart variant the host carries (PyTorch, TensorFlow, custom installs); the `allCudartPaths` field (`:209`) carries the resulting slice so the monitor attaches uprobes against every variant.
 
-**Test seam.** `ebpfLoadObjects` factory vars declared at `pkg/drivers/nvidia/cuda_uprobe.go:86-91` are the Phase 9.1 hermetic-test surface.
+**Driver API library discovery — `findCUDADriverLibrary`** (`pkg/drivers/nvidia/cuda_uprobe.go:1248-1273`, Phase 09.7) is a 2-tier scan with stub-path rejection:
+
+1. **Tier 1 — `/proc/<pid>/maps` scan via `scanProcMapsForCUDADriver`.** Iterates every running PID, greps for `libcuda\.so[.\d]+` mappings. Skips any path containing `/stubs/` so the linker stub (`/usr/local/cuda/lib64/stubs/libcuda.so`) is never returned — that file exists at build time but has no runtime symbol resolution (D-07). First match wins (typically `/usr/lib/x86_64-linux-gnu/libcuda.so.595.58.03` on NVIDIA-driver-installed hosts).
+2. **Tier 2 — fallback path list** from `options.PathsConfig.CUDADriverLibSearchPaths` (default at `options/options.go:149`, 6 entries from `/lib/x86_64-linux-gnu/libcuda.so.1` down to `/usr/lib64/libcuda.so`). Each entry is checked for existence and stub-rejected the same way.
+
+`attachDriverAPIUprobes` (`pkg/drivers/nvidia/cuda_uprobe.go:660+`) is invoked non-fatally from `Start()` — if `findCUDADriverLibrary` returns no path (e.g., headless dev host with no NVIDIA driver), the agent continues with Runtime API uprobes only and the `loxilb_agent_cuda_alloc_count` metric simply stays at 0 instead of hard-failing the monitor lifecycle. Each of the 5 individual SEC handlers (`uprobe/cuMemAlloc_v2`, `uretprobe/cuMemAlloc_v2`, `uprobe/cuMemFree_v2`, `uprobe/cuMemAllocManaged`, `uretprobe/cuMemAllocManaged`) is also non-fatal at attach time so missing symbols (e.g., older driver shipping non-versioned names) degrade gracefully via per-variant attach counters.
+
+**Test seam.** `ebpfLoadObjects` factory vars declared at `pkg/drivers/nvidia/cuda_uprobe.go:86-91` are the Phase 9.1 hermetic-test surface. Pure-Go unit tests for the Driver-API discovery layer live in `pkg/drivers/nvidia/cuda_uprobe_driver_api_test.go` (Phase 09.7) — they verify `findCUDADriverLibrary` never panics on CI runners with no `libcuda.so`, returns the `(path, err)` invariant cleanly, and never returns a path containing `stubs`.
 
 ### 7.6 vLLM marker monitor (pkg/aimon/vllm/vllm_marker_monitor.go — 21 SEC handlers, ringBufFactory factory pattern at lines 136, 207, 823, per-PID attach lifecycle)
 
