@@ -143,9 +143,9 @@ func TestEventTypeValues(t *testing.T) {
 	}
 }
 
-// TestParseEventUnknownTypeIncrementsParseErrors verifies that parseEvent
+// TestParseEventUnknownTypeIncrementsUnknownCounter verifies that parseEvent
 // increments unknownEventTypes (not parseErrors) when encountering an unknown event type.
-func TestParseEventUnknownTypeIncrementsParseErrors(t *testing.T) {
+func TestParseEventUnknownTypeIncrementsUnknownCounter(t *testing.T) {
 	m := &VLLMMarkerMonitor{}
 
 	// Use an event type value that doesn't match any defined constant

@@ -176,7 +176,7 @@ func TestParseEvent_TruncatedPayload_PerEventType(t *testing.T) {
 // Per 09-04-PLAN <behavior>: this test asserts ONLY non-panic + the
 // either-error-or-nil-event tuple invariant. The parse-errors counter
 // behavior is already covered by eventtype_test.go:147
-// (TestParseEventUnknownTypeIncrementsParseErrors) and MUST NOT be
+// (TestParseEventUnknownTypeIncrementsUnknownCounter) and MUST NOT be
 // re-asserted here.
 //
 // Sentinel selection: there is no `AIEventMax` constant in this package, so
