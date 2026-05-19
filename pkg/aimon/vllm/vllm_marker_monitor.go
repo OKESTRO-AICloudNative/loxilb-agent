@@ -137,10 +137,10 @@ type VLLMMarkerMonitor struct {
 	readBackoffs         []time.Duration
 
 	// Metrics
-	metrics        *common.VLLMMetrics
-	selfMetrics    *common.AgentSelfMetrics
-	instance       string
-	deviceID       string
+	metrics           *common.VLLMMetrics
+	selfMetrics       *common.AgentSelfMetrics
+	instance          string
+	deviceID          string
 	eventsReceived    uint64
 	eventsDropped     uint64
 	parseErrors       uint64

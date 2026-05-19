@@ -82,7 +82,7 @@ var linkTracepoint = func(group, name string, prog *ebpf.Program, opts *link.Tra
 // allocation; the BPF program applies 0.1% sampling + order>=2 filter
 // so only large allocations (16KB+) are captured.
 const tracepointGroup = "kmem"
-const tracepointName  = "mm_page_alloc"
+const tracepointName = "mm_page_alloc"
 
 // oomEventSize is the wire size of struct mem_oom_event from
 // gpu-ebpf/headers/common_probe_events.h: a 32-byte tier1_event_header

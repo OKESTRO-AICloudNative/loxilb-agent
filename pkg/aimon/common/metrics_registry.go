@@ -464,8 +464,8 @@ type AgentSelfMetrics struct {
 	ActiveRequests         *prometheus.GaugeVec
 	UprobeAttachErrors     *prometheus.CounterVec
 	CorrelatorEvictions    *prometheus.CounterVec
-	LastEventTimestamp      *prometheus.GaugeVec
-	UnknownEventTypesTotal  *prometheus.CounterVec
+	LastEventTimestamp     *prometheus.GaugeVec
+	UnknownEventTypesTotal *prometheus.CounterVec
 }
 
 // NewAgentSelfMetrics creates agent self-health metrics with namespace

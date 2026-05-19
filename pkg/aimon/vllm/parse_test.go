@@ -17,8 +17,8 @@ func buildHeader(buf []byte, pid, tid uint32, frameworkType, eventType uint8) in
 	binary.LittleEndian.PutUint32(buf[12:16], tid)
 	buf[16] = frameworkType
 	buf[17] = eventType
-	buf[18] = 0 // event_flags
-	buf[19] = 0 // reserved
+	buf[18] = 0                                  // event_flags
+	buf[19] = 0                                  // reserved
 	binary.LittleEndian.PutUint32(buf[20:24], 0) // padding
 	return aiEventHeaderSize
 }
@@ -85,13 +85,13 @@ func TestParseEventAllTypes(t *testing.T) {
 			payload: func(buf []byte) {
 				// event_schedule_end: batch_size(4) + scheduled_tokens(4) + prefill_tokens(4) +
 				// decode_tokens(4) + preempted_requests(4) + reserved(4) + duration_ns(8) = 32
-				binary.LittleEndian.PutUint32(buf[0:4], 8)          // batch_size
-				binary.LittleEndian.PutUint32(buf[4:8], 1024)       // scheduled_tokens
-				binary.LittleEndian.PutUint32(buf[8:12], 768)       // prefill_tokens
-				binary.LittleEndian.PutUint32(buf[12:16], 256)      // decode_tokens
-				binary.LittleEndian.PutUint32(buf[16:20], 2)        // preempted_requests
-				binary.LittleEndian.PutUint32(buf[20:24], 0)        // reserved
-				binary.LittleEndian.PutUint64(buf[24:32], 5000000)  // duration_ns
+				binary.LittleEndian.PutUint32(buf[0:4], 8)         // batch_size
+				binary.LittleEndian.PutUint32(buf[4:8], 1024)      // scheduled_tokens
+				binary.LittleEndian.PutUint32(buf[8:12], 768)      // prefill_tokens
+				binary.LittleEndian.PutUint32(buf[12:16], 256)     // decode_tokens
+				binary.LittleEndian.PutUint32(buf[16:20], 2)       // preempted_requests
+				binary.LittleEndian.PutUint32(buf[20:24], 0)       // reserved
+				binary.LittleEndian.PutUint64(buf[24:32], 5000000) // duration_ns
 			},
 			check: func(t *testing.T, m *VLLMMarkerMonitor, buf []byte) {
 				event, err := m.parseEvent(buf)
@@ -126,8 +126,8 @@ func TestParseEventAllTypes(t *testing.T) {
 				// reserved(4) + duration_ns(8) = 32
 				binary.LittleEndian.PutUint64(buf[0:8], 0xAAAAAAAA)
 				binary.LittleEndian.PutUint64(buf[8:16], 0xBBBBBBBB)
-				binary.LittleEndian.PutUint32(buf[16:20], 256) // num_tokens
-				binary.LittleEndian.PutUint32(buf[20:24], 0)   // reserved
+				binary.LittleEndian.PutUint32(buf[16:20], 256)     // num_tokens
+				binary.LittleEndian.PutUint32(buf[20:24], 0)       // reserved
 				binary.LittleEndian.PutUint64(buf[24:32], 3000000) // duration_ns
 			},
 			check: func(t *testing.T, m *VLLMMarkerMonitor, buf []byte) {

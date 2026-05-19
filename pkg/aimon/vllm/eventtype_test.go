@@ -15,9 +15,9 @@ import (
 func TestEventTypeValues(t *testing.T) {
 	// Test local vllm package constants (used in parseEvent switch)
 	localTests := []struct {
-		name  string
-		got   uint8
-		want  uint8
+		name string
+		got  uint8
+		want uint8
 	}{
 		{"AIEventRequestArrive", AIEventRequestArrive, 1},
 		{"AIEventRequestComplete", AIEventRequestComplete, 2},

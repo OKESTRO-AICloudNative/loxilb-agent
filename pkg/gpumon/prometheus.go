@@ -148,7 +148,7 @@ type prometheusExporterImpl struct {
 	// when the agent restarts and the Gauge jumps from 0 back to the eBPF cumulative total.
 	cudaTotalAllocBytes   *prometheus.CounterVec
 	cudaTotalFreeBytes    *prometheus.CounterVec
-	cudaActiveAllocBytes  *prometheus.GaugeVec  // truly instantaneous — stays Gauge
+	cudaActiveAllocBytes  *prometheus.GaugeVec // truly instantaneous — stays Gauge
 	cudaAllocCount        *prometheus.CounterVec
 	cudaFreeCount         *prometheus.CounterVec
 	cudaMemcpyH2DBytes    *prometheus.CounterVec
@@ -156,7 +156,7 @@ type prometheusExporterImpl struct {
 	cudaMemcpyD2DBytes    *prometheus.CounterVec
 	cudaSyncCount         *prometheus.CounterVec
 	cudaSyncDurationTotal *prometheus.CounterVec
-	cudaActiveAllocs      *prometheus.GaugeVec   // truly instantaneous — stays Gauge
+	cudaActiveAllocs      *prometheus.GaugeVec // truly instantaneous — stays Gauge
 
 	// Delta-tracking maps for Counter metrics.
 	// Prometheus Counter only supports .Add(delta); we track the last-seen eBPF
