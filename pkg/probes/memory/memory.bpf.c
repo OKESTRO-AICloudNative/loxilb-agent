@@ -35,24 +35,26 @@ struct {
 } memory_events SEC(".maps");
 
 // tp/kmem/mm_page_alloc: fires on every page allocation in the kernel.
-// We sample 1 in 1000 events (bpf_get_prandom_u32 % 1000 == 0) and only
-// capture allocations with order >= 2 (16 KB blocks) to focus on large
-// memory operations relevant to GPU/AI workloads (model loading, CUDA host
-// buffers, Python memory pools). Using a tracepoint instead of a kprobe
-// avoids the kprobe target rename/inline risk, and mm_page_alloc fires
-// reliably during normal inference so the HEALTH gate (memory_events_total > 0)
-// passes without requiring rare OOM kill events.
+// We sample 1 in 1000 events (bpf_get_prandom_u32 % 1000 == 0).
+// No order filter is applied: at steady-state on a vLLM server most
+// new allocations are order 0 (4KB, network/socket buffers, Python objects),
+// so a minimum-order guard would suppress all events and break the HEALTH
+// gate (memory_events_total > 0). The 1/1000 rate keeps ring-buffer
+// traffic under ~100 events/sec even on a heavily-loaded host.
+// Using a tracepoint instead of a kprobe avoids the GCC rename/inline risk.
 SEC("tp/kmem/mm_page_alloc")
 int MemoryPageAlloc(struct trace_event_raw_mm_page_alloc *ctx)
 {
-	// 0.1% sampling: skip 999 out of 1000 events to bound ringbuf rate
+	// 0.1% sampling: skip 999 out of 1000 events to bound ringbuf rate.
+	// No order filter here — at idle/steady-state on a vLLM server most
+	// new allocations are order 0 (4 KB), so filtering by order >= 2
+	// would suppress all events and break the HEALTH gate.  The 1/1000
+	// rate alone keeps ring-buffer traffic at < 100 events/sec even on
+	// a heavily-loaded host.
 	if ((bpf_get_prandom_u32() % 1000) != 0)
 		return 0;
 
-	// Only capture large allocations (order >= 2 = 16 KB) to reduce noise
 	__u32 order = BPF_CORE_READ(ctx, order);
-	if (order < 2)
-		return 0;
 
 	__u32 pid = bpf_get_current_pid_tgid() >> 32;
 
