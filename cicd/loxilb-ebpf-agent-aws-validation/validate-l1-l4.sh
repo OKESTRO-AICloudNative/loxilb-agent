@@ -20,6 +20,10 @@
 #   --target-host HOST        Override l3ep1 host (default: terraform ep1_public_ip)
 #   --with-markers            Run L4 (markers overlay). Requires libvllm_markers.so
 #                             built + staged in /opt/vllm-markers/ on the target.
+#   --with-accuracy-check     Run L5/L6/HEALTH accuracy validation. Requires vLLM
+#                             running on :8100 and agent on :9090 on the target.
+#                             Target: AWS g5.xlarge A10G, Ubuntu 22.04,
+#                             vLLM v0.17.0, Qwen3-0.6B (D-07).
 #   --skip-l2                 Skip the gpu-burn layer (saves ~40s)
 #   --keep-agent              Leave the agent running after validation
 #   --keep-vllm               Leave vLLM running after validation
