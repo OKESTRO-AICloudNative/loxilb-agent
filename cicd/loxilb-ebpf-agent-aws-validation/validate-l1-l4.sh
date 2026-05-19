@@ -43,14 +43,16 @@ TF_DIR="${SCRIPT_DIR}/terraform"
 # ── flag parsing ──────────────────────────────────────────────────────────────
 TARGET_HOST_OVERRIDE=""
 WITH_MARKERS=0
+WITH_ACCURACY_CHECK=0
 SKIP_L2=0
 KEEP_AGENT=0
 KEEP_VLLM=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --target-host)   TARGET_HOST_OVERRIDE="$2"; shift 2 ;;
-    --with-markers)  WITH_MARKERS=1; shift ;;
-    --skip-l2)       SKIP_L2=1; shift ;;
+    --with-markers)         WITH_MARKERS=1;         shift ;;
+    --with-accuracy-check)  WITH_ACCURACY_CHECK=1;  shift ;;
+    --skip-l2)              SKIP_L2=1;              shift ;;
     --keep-agent)    KEEP_AGENT=1; shift ;;
     --keep-vllm)     KEEP_VLLM=1; shift ;;
     -h|--help)
@@ -90,7 +92,10 @@ ssh_x() { ssh "${SSH_OPTS[@]}" "${SSH_DST}" "$@"; }
 L1_PASS=0; L1_TOTAL=0
 L2_PASS=0; L2_TOTAL=0
 L3_PASS=0; L3_TOTAL=0
-L4_PASS=0; L4_TOTAL=0
+L4_PASS=0;     L4_TOTAL=0
+L5_PASS=0;     L5_TOTAL=0
+L6_PASS=0;     L6_TOTAL=0
+HEALTH_PASS=0; HEALTH_TOTAL=0
 LAYER=""
 
 header() {
