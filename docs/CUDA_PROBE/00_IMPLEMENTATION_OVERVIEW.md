@@ -1,8 +1,8 @@
 # CUDA Probe Implementation Overview
 
-**Document Version:** 2.0  
-**Last Updated:** 2026-02-13  
-**Status:** Phase 1 Complete - Production Ready
+**Document Version:** 2.1  
+**Last Updated:** 2026-05-19  
+**Status:** Phase 1 Complete + Driver API Uprobe (GAP-09.6-01 fix) — Production Ready
 
 ---
 
@@ -25,12 +25,13 @@ This implementation documentation describes the **CUDA Probe** system - a produc
 The **CUDA Probe** system provides production-grade CUDA Runtime API monitoring for AI inference workloads, with the following capabilities:
 
 1. ✅ **Comprehensive CUDA API Coverage**: Memory, transfer, kernel launch, synchronization (20+ functions)
-2. ✅ **Resource Leak Detection**: Track unmatched allocations, identify memory leaks
-3. ✅ **Performance Bottleneck Identification**: Bandwidth utilization, synchronization latency
-4. ✅ **Multi-GPU Support**: Per-device tracking with context switching awareness
-5. ✅ **Production Metrics**: Prometheus-compatible metrics for Grafana dashboards
-6. ✅ **Low Overhead**: <2% CPU overhead, zero GPU performance impact
-7. ✅ **Automatic Library Discovery**: Works with any CUDA version (11.x, 12.x)
+2. ✅ **Driver API Memory Tracking** (GAP-09.6-01): Uprobes on `cuMemAlloc_v2`, `cuMemFree_v2`, `cuMemAllocManaged` in `libcuda.so` — captures PyTorch/vLLM allocations that bypass `cudaMalloc`
+3. ✅ **Resource Leak Detection**: Track unmatched allocations, identify memory leaks
+4. ✅ **Performance Bottleneck Identification**: Bandwidth utilization, synchronization latency
+5. ✅ **Multi-GPU Support**: Per-device tracking with context switching awareness
+6. ✅ **Production Metrics**: Prometheus-compatible metrics for Grafana dashboards
+7. ✅ **Low Overhead**: <2% CPU overhead, zero GPU performance impact
+8. ✅ **Automatic Library Discovery**: Works with any CUDA version (11.x, 12.x); Driver library auto-detected from `/proc/<pid>/maps` or fallback paths
 
 **Implementation Technology**:
 - **eBPF Framework**: cilium/ebpf (Go-native, not libbpf)

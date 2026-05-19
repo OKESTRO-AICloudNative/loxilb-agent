@@ -1,8 +1,8 @@
 # Metrics & Integration Reference
 
-**Document Version:** 1.1  
-**Last Updated:** 2026-01-27  
-**Status:** ✅ **PHASE 1 METRICS IMPLEMENTED** (Phase 2 metrics are planned)  
+**Document Version:** 1.2  
+**Last Updated:** 2026-05-19  
+**Status:** ✅ **PHASE 1 METRICS IMPLEMENTED** + Driver API alloc metrics (GAP-09.6-01)  
 **Prerequisites:** Read all previous documentation (00-03)
 
 ---
@@ -57,6 +57,16 @@ Define the **metrics export and system integration layer** for production GPU ob
 | `gpu_memory_allocation_errors_total` | Counter | count | device, pid | Failed cudaMalloc calls | ✅ Operational |
 
 **Data Source:** `mem_alloc_map` BPF map + cudaMemGetInfo events
+
+> **Driver API Allocation Metrics (GAP-09.6-01):** PyTorch routes all GPU memory through `cuMemAlloc_v2` in `libcuda.so`, bypassing `cudaMalloc`. The agent exports the following additional metrics sourced from Driver API uprobes:
+>
+> | Metric Name | Type | Labels | Description |
+> |-------------|------|--------|-------------|
+> | `loxilb_agent_cuda_alloc_count` | Counter | device_id, pid, namespace, pod_name | Total allocation calls — includes both `cudaMalloc` and `cuMemAlloc_v2` |
+> | `loxilb_agent_cuda_active_allocations` | Gauge | device_id, pid, namespace, pod_name | Currently live (not yet freed) allocations |
+> | `loxilb_agent_cuda_active_alloc_bytes` | Gauge | device_id, pid, namespace, pod_name | Bytes tracked via Driver API allocations |
+>
+> These three metrics are the primary indicators that the Driver API uprobe path is healthy. `cuda_alloc_count > 0` is required by the L6-CUDA validation gate.
 
 **Example PromQL Queries:**
 ```promql

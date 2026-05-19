@@ -1,11 +1,11 @@
 # Phase 1: CPU-Side CUDA Runtime API Tracing
 
-**Document Version:** 1.1  
-**Last Updated:** 2026-01-27  
-**Status:** ✅ **IMPLEMENTATION COMPLETE - PRODUCTION READY**  
+**Document Version:** 1.2  
+**Last Updated:** 2026-05-19  
+**Status:** ✅ **IMPLEMENTATION COMPLETE - PRODUCTION READY** (includes Driver API uprobe, GAP-09.6-01)  
 **Prerequisite:** Read [00_IMPLEMENTATION_OVERVIEW.md](./00_IMPLEMENTATION_OVERVIEW.md)
 
-> **Implementation Summary:** Phase 1 delivers production-ready CPU-side tracing of 20+ CUDA Runtime API functions using cilium/ebpf. Memory leak detection, bandwidth monitoring, and kernel launch tracking are operational with <2% CPU overhead.
+> **Implementation Summary:** Phase 1 delivers production-ready CPU-side tracing of 20+ CUDA Runtime API functions using cilium/ebpf. Memory leak detection, bandwidth monitoring, and kernel launch tracking are operational with <2% CPU overhead. Phase 1.1 (GAP-09.6-01) adds Driver API uprobes on `libcuda.so` to capture `cuMemAlloc_v2`/`cuMemFree_v2`/`cuMemAllocManaged` — the path PyTorch uses for all GPU allocations.
 
 ---
 
@@ -33,6 +33,16 @@
    - Track deallocations: cudaFree, cudaFreeAsync, cudaFreeHost
    - Detect memory leaks via allocation/deallocation correlation
    - Per-device memory usage tracking
+
+1a. **Driver API Memory Tracking** ✅ (GAP-09.6-01, Phase 1.1)
+   - Target library: `libcuda.so` (NVIDIA Driver, **not** libcudart.so)
+   - PyTorch ≥2.0 routes ALL GPU allocations through `cuMemAlloc_v2` (Driver API), bypassing `cudaMalloc` (Runtime API); this path was previously invisible
+   - Instrumented symbols: `cuMemAlloc_v2` (entry+uretprobe), `cuMemFree_v2` (entry), `cuMemAllocManaged` (entry+uretprobe)
+   - `cuMemAlloc_v2` uretprobe reads the out-pointer `*dptr` via `bpf_probe_read_user` to obtain the actual device address
+   - `cuMemFree_v2` entry uses the value argument directly (not a pointer)
+   - Events emitted: `GPU_EVENT_MALLOC` with `flags=1` (Driver API tag), `GPU_EVENT_FREE`
+   - Library discovery: `/proc/<pid>/maps` scan first → fallback list starting at `/lib/x86_64-linux-gnu/libcuda.so.1`; stub paths (`/stubs/`) rejected (D-07)
+   - Non-fatal: if `libcuda.so` is not found or symbols are missing the agent continues with Runtime API only
 
 2. **Data Transfer Monitoring** ✅
    - Monitor cudaMemcpy and cudaMemcpyAsync operations
