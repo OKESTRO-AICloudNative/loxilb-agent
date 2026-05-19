@@ -545,6 +545,11 @@ func (o *Options) LoadConfigWithOverrides(cliOverrides map[string]bool) error {
 	}
 	if wasSet("probe-categories") {
 		o.ProbeCategories = cmdLineProbeCategories
+		// BUG-PROBEINIT fix: --probe-categories implies --enable-common-probe
+		// unless the user explicitly disabled it via --enable-common-probe=false.
+		if !wasSet("enable-common-probe") {
+			o.EnableCommonProbe = true
+		}
 	}
 	if wasSet("enable-mcp-server") {
 		o.EnableMCPServer = cmdLineEnableMCPServer
@@ -637,6 +642,11 @@ func (o *Options) LoadConfigWithOverrides(cliOverrides map[string]bool) error {
 			}
 			if wasSet("probe-categories") {
 				o.ProbeCategories = cmdLineProbeCategories
+				// BUG-PROBEINIT fix: --probe-categories implies --enable-common-probe
+				// unless the user explicitly disabled it via --enable-common-probe=false.
+				if !wasSet("enable-common-probe") {
+					o.EnableCommonProbe = true
+				}
 			}
 			if wasSet("enable-mcp-server") {
 				o.EnableMCPServer = cmdLineEnableMCPServer
@@ -891,8 +901,8 @@ func (o *Options) Validate() error {
 			fmt.Errorf("invalid log_format %q: must be \"text\" or \"json\"", o.LogFormat))
 	}
 
-	// Probe categories enum (only when EnableCommonProbe is true)
-	if o.EnableCommonProbe && len(o.ProbeCategories) > 0 {
+	// Probe categories enum (validated whenever ProbeCategories is set)
+	if len(o.ProbeCategories) > 0 {
 		validCategories := map[string]bool{
 			"network":   true,
 			"scheduler": true,

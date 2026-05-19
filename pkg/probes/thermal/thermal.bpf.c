@@ -64,17 +64,21 @@ int thermal_zone_trip_probe(struct trace_event_raw_thermal_zone_trip *ctx)
 	e->hdr.cpu_id         = (__u8)bpf_get_smp_processor_id();
 
 	// Read trip data from the tracepoint context struct.
-	// The sched/thermal tracepoint provides zone id, temp, and trip_type
-	// directly without needing a pointer walk into thermal_zone_device.
+	// Kernel 6.17 thermal_zone_trip tracepoint fields:
+	//   __data_loc char[] thermal_zone, int id, int trip, enum thermal_trip_type trip_type
+	// NOTE: no temperature field — it was removed from this tracepoint in kernel ~6.x.
+	// trip_temp and current_temp are set to 0; the userspace collector can query
+	// NVML for live temperature if needed.
 	e->zone_id      = (__u32)BPF_CORE_READ(ctx, id);
-	e->trip_temp    = 0; // trip threshold temp not in tracepoint args
-	e->current_temp = (__u32)BPF_CORE_READ(ctx, temp);
+	e->trip_temp    = 0; // not available in this tracepoint
+	e->current_temp = 0; // not available in this tracepoint — use NVML
 	e->trip_type    = (__u8)BPF_CORE_READ(ctx, trip_type);
 
-	// zone_name: __data_loc string in tracepoint context. bpf_probe_read_str
-	// from the data_loc offset gives the zone type string (e.g. "cpu-thermal").
+	// zone_name: __data_loc string named "thermal_zone" in this tracepoint.
+	// Decode the __data_loc encoding: low 16 bits = offset from event start,
+	// high 16 bits = length (including NUL).
 	{
-		__u32 data_loc = BPF_CORE_READ(ctx, __data_loc_name);
+		__u32 data_loc = BPF_CORE_READ(ctx, __data_loc_thermal_zone);
 		__u16 offset = (__u16)(data_loc & 0xFFFF);
 		__u16 len    = (__u16)(data_loc >> 16);
 		if (len > sizeof(e->zone_name) - 1)
