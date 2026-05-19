@@ -86,7 +86,7 @@ wave1() {
     loxilb_agent_gpu_memory_total_bytes \
     loxilb_agent_uptime_seconds \
     loxilb_agent_device_monitoring_enabled \
-    agent_build_info; do
+    loxilb_agent_build_info; do
     local v; v=$(agent_metric_get 1 "$metric")
     if [[ -n "$v" ]]; then _pass "1.2 $metric = $v"; else _fail "1.2 $metric missing"; fails=$((fails+1)); fi
   done
