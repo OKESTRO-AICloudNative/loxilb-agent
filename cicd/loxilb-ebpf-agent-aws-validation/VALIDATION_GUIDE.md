@@ -311,35 +311,117 @@ after_drop=$(...)
 
 **Mechanics:**
 
-1. Stop the agent.
-2. Re-run with `agent_docker_run 1 capabilities` — which uses:
+1. Stop the agent (and force `--restart=no` before `docker rm -f` to defuse the `--restart unless-stopped` race documented in commit `64f2085`).
+2. Re-run with `agent_docker_run 1 capabilities` — which uses (post-Phase-09.7 fix):
    ```
-   --cap-add BPF --cap-add PERFMON --cap-add NET_ADMIN --cap-add SYS_PTRACE
+   --cap-add BPF --cap-add PERFMON --cap-add NET_ADMIN --cap-add SYS_PTRACE --cap-add SYS_ADMIN
    ```
-   (no `--privileged`, no `--cap-add SYS_ADMIN`)
+   (no `--privileged`, but **`SYS_ADMIN` is included** — see "Why `CAP_SYS_ADMIN` is required" below)
 3. Wait 20s.
 4. Assert `/healthz = 200`.
-5. Assert `sudo bpftool prog list` shows ≥1 eBPF program loaded.
+5. Assert `sudo bpftool prog list | grep -cE "kprobe|uprobe"` ≥ 1 (the SSH-side grep must end with `| tail -1` to defuse the multi-line `0\n0` arithmetic bug — see commit `82a8ff4`).
 
 **Good output:**
 ```
 ==== Wave 6: CAP_BPF dress rehearsal on l3ep1 ====
   Started gpu-agent on l3ep1 in capabilities mode
   PASS  6.1 capabilities mode: /healthz=200
-  PASS  6.2 capabilities mode: 12 eBPF program(s) loaded (NO --privileged)
-   → Phase 10 K8S-07 DaemonSet capability set confirmed: BPF + PERFMON + NET_ADMIN + SYS_PTRACE
+  PASS  6.2 capabilities mode: 39 eBPF program(s) loaded (NO --privileged)
+   → Phase 10 K8S-07 DaemonSet capability set confirmed: BPF + PERFMON + NET_ADMIN + SYS_PTRACE + SYS_ADMIN
 ```
+
+(Pre-Phase-09.7 expected count was ~12 programs. Post-Phase-09.7 expected count is **39**: 28 Runtime API uprobes + 5 Driver API uprobes + ~6 kprobes from the scheduler/memory/thermal probes.)
+
+### Why `CAP_SYS_ADMIN` is required
+
+Phase 09.7 testing on `g5.xlarge` Ubuntu 24.04 / kernel `6.17.0-1015-aws` surfaced that **kprobe and uprobe BPF programs refuse to load without `CAP_SYS_ADMIN`** even when the granular `BPF + PERFMON + NET_ADMIN + SYS_PTRACE` set is present. The original pre-Phase-09.7 capability set produced `0 eBPF programs loaded` symptomatically — the agent's `/healthz` returned 200 (HTTP server alive) but `bpftool prog list` was empty.
+
+`manifests/daemonset.yaml` already listed `SYS_ADMIN` in its `securityContext.capabilities.add` for this reason — the test script's capabilities mode was the outlier. Commit `82a8ff4` aligned the test script with the daemonset.
 
 **If 6.2 fails**, you've learned something concrete that affects Phase 10's manifest:
 
 | Failure | Likely missing capability | Add to capability set |
 |---|---|---|
-| `bpf(BPF_PROG_LOAD): Operation not permitted` | `CAP_BPF` itself isn't enough on older kernels | `--cap-add SYS_ADMIN` (effectively negates the whole exercise) |
+| `bpf(BPF_PROG_LOAD): Operation not permitted` | `CAP_BPF` not enough on kernel 6.8+ for kprobe/uprobe loads | `--cap-add SYS_ADMIN` (now included by default — Phase 09.7 fix) |
 | `perf_event_open: EACCES` | `CAP_PERFMON` not honored — kernel < 5.8 | This testbed shouldn't see this — g5.xlarge AMI is kernel 6.x |
 | `uprobe_register: EACCES on tracefs` | tracefs permissions issue | Verify `-v /sys/kernel/debug:/sys/kernel/debug` mount; possibly add `CAP_DAC_READ_SEARCH` |
-| `open /proc/<vllm_pid>/maps: EACCES` | hostPID:true not enough — needs SYS_PTRACE | Already in the capability set; if still failing, may need `CAP_SYS_ADMIN` |
+| `open /proc/<vllm_pid>/maps: EACCES` | hostPID:true not enough — needs SYS_PTRACE | Already in the capability set |
+| `(( uprobes >= 1 )): arithmetic syntax error` | SSH-side `grep -c … \|\| echo 0` produced `"0\n0"` multi-line output; bash arithmetic crashes | Append `\| tail -1` to the SSH command (fixed in commit `82a8ff4`) |
 
 The capability set that passes Wave 6 becomes the `securityContext.capabilities.add` value in `manifests/daemonset.yaml` for Phase 10 K8S-07. Document any deviation in `PHASE-10-FEEDBACK.md` so the manifest reflects reality.
+
+---
+
+## L5/L6 Accuracy Check (validate-l1-l4.sh `--with-accuracy-check`)
+
+**Purpose:** Cross-validate every metric the agent emits against ground truth (NVML/nvidia-smi for device metrics, real vLLM inference for CUDA metrics) and prove the Phase 09.7 GAP-09.6-01 closure (Driver API uprobes firing during real vLLM workload).
+
+This is a separate script (`validate-l1-l4.sh`) — not a wave inside `run-aws-validation-agent.sh` — invoked as:
+
+```bash
+./validate-l1-l4.sh --with-accuracy-check --skip-l2
+```
+
+It's automatically chained at the end of `run-aws-cicd.sh` after Wave 6 (gated behind `ACCURACY_CHECK=true`, default on).
+
+### Setup ordering — Path A enforcement (Phase 09.7)
+
+The script's initial setup runs **Path B** (vLLM first, then agent) to get the existing L1/L3/L5 metrics flowing via `--cuda-lib-paths` symlinks into the vLLM container's libcudart. This works fine for Runtime API metrics (`kernel_launches`, `memcpy_h2d_bytes`).
+
+Between L5 and L6, the script then **restarts vLLM with the agent already attached** — a `[Setup-Path-A]` step inserted by Phase 09.7. Mechanics:
+
+1. Confirm the agent log contains `"Driver API uprobe attachment complete attached=5"` (i.e., uprobes on `/usr/lib/x86_64-linux-gnu/libcuda.so.<version>` are live).
+2. `docker stop vllm` (with the `--restart=no` race fix).
+3. `docker run vllm` with the original args — fresh process, fresh PID.
+4. Wait for `/v1/models` ready (~90s for cold start).
+5. Refresh `/opt/vllm-cuda` symlinks to the new vLLM PID.
+6. Probe `cuda_alloc_count` — should now be > 0.
+
+This is the **Path A enforcement** that closes GAP-09.6-01 — agent uprobes are attached to host `libcuda.so` BEFORE vLLM's CUDACachingAllocator pre-allocates its VRAM pool, so all ~221 `cuMemAlloc_v2` calls during model load are captured.
+
+### L6-CUDA D-04 Driver API assertions
+
+Two assertions are gated on Path A behaviour:
+
+| Assertion | Pass criterion | Why this shape |
+|---|---|---|
+| `cuda_alloc_count > 0` | Absolute count, not delta | PyTorch's CUDACachingAllocator pre-allocates VRAM at model load and reuses it during inference — a delta-during-inference would always be 0 |
+| `cuda_active_alloc_bytes within ±80% of NVML gpu_memory_used_bytes` | Ratio in [20%, 180%] band | Captures the structural gap (vLLM pre-allocates KV-cache before *the very first* agent attach is theoretically possible; the new agent sees startup allocs after Path A restart but the band accounts for the small KV-cache pre-fetch lead time) |
+
+**Good output (g5.xlarge / A10G / Qwen3-0.6B, post-09.7 baseline):**
+```
+==== [Setup-Path-A] Restart vLLM with agent already attached (Phase 09.7) ====
+  ✅ Driver API uprobes attached (1 attachment-complete log line)
+  Stopping existing vLLM...
+  Starting vLLM fresh (agent already has Driver API uprobes attached)...
+  Waiting for vLLM /v1/models (Path A burst capture)...
+  ✅ vLLM ready in 87s (Path A — agent uprobes captured model-load cuMemAlloc_v2 burst)
+  Refreshing /opt/vllm-cuda symlinks for new vLLM PID...
+  vLLM pid=63773 (post-restart); symlinks refreshed.
+  cuda_alloc_count post-Path-A-restart: 221 (expect > 0)
+
+==== [L6-CUDA] CUDA Plausibility Checks (post-100-inferences) ====
+  cuda_kernel_launches:    47760
+  cuda_memcpy_h2d_bytes:   1549680
+  cuda_alloc_count:        221
+  cuda_active_alloc_bytes: 21479162880   (~21.48 GB)
+  nvml_gpu_memory_used:    22685483008   (~22.69 GB)
+  PASS  ebpf_kernel_launches monotonically increased during inference batch (D-04 check 3)
+  PASS  ebpf_kernel_launches > 0 (cudaLaunchKernel Runtime API uprobe firing)
+  PASS  cuda_memcpy_h2d_bytes > 0 (cudaMemcpy H2D Runtime API uprobe firing)
+  PASS  cuda_alloc_count > 0 (Driver API cuMemAlloc_v2 uprobe firing)
+  PASS  cuda_active_alloc_bytes within ±80% of NVML gpu_memory_used_bytes (D-04)
+        cuda_active=21479162880  nvml=22685483008  ratio=94.7%
+```
+
+### Common failure modes
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `cuda_alloc_count = 0` post-Path-A | Agent's Driver API uprobes didn't attach (libcuda.so not found) | Check `sudo grep "Driver API\\|libcuda" /tmp/agent.log` — should show `Driver API uprobe attachment complete attached=5`. If not, agent's `findCUDADriverLibrary` scan missed the system libcuda. |
+| `cuda_active_alloc_bytes / nvml > 180%` | Agent over-counting (rare — usually means leaked allocs) | Check `loxilb_agent_cuda_active_allocations` count — vLLM steady-state is ~50-200 unique allocations |
+| `cuda_active_alloc_bytes / nvml < 20%` | vLLM pre-allocated VRAM with `gpu-memory-utilization=0.99` before agent attached even on Path A | Increase Path A wait time before vLLM restart; or lower `--gpu-memory-utilization` to make pre-fetch smaller |
+| `Driver API uprobe attachment complete` missing from agent log | libcuda.so not discoverable | Check `ldconfig -p \| grep libcuda` on the GPU node — should show `/usr/lib/x86_64-linux-gnu/libcuda.so.<NVIDIA-driver-version>` |
 
 ---
 
@@ -459,4 +541,4 @@ Stop the testbed between sessions — EBS-only is ~$0.30/day vs ~$70/day running
 ---
 
 *Operator's guide for `cicd/loxilb-ebpf-agent-aws-validation/`*
-*Last updated: 2026-05-15*
+*Last updated: 2026-05-20 (Phase 09.7 — GAP-09.6-01 closure, Wave 6 CAP_SYS_ADMIN fix, validate-l1-l4.sh Path A enforcement)*

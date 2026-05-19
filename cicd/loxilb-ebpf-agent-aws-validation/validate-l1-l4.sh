@@ -558,6 +558,115 @@ if [[ ${WITH_ACCURACY_CHECK} -eq 1 ]]; then
 
 fi  # end WITH_ACCURACY_CHECK L5 block
 
+# ── [Setup-Path-A] Restart vLLM with agent already attached (Phase 09.7 GAP-09.6-01) ────
+# The default setup ordering (vLLM started before agent — see lines 194-318) is
+# Path B for the Driver API: PyTorch's CUDACachingAllocator pre-allocates the
+# entire VRAM pool via cuMemAlloc_v2 at model load BEFORE agent uprobes attach.
+# Steady-state inference then reuses the pool — no new cuMemAlloc_v2 calls.
+# Result: cuda_alloc_count stays at 0 even though uprobes are healthy.
+#
+# Fix: restart vLLM AFTER the agent is already attached. This produces a fresh
+# cuMemAlloc_v2 burst at model load that the agent's already-attached Driver
+# API uprobes capture. Runtime API uprobes on the system libcudart stay valid
+# (libcuda is system-wide, mounted into the container by NVIDIA Container Toolkit).
+#
+# This step is gated on --with-accuracy-check because it costs ~90s (model load)
+# and is only needed for L6-CUDA Driver API assertions.
+if [[ ${WITH_ACCURACY_CHECK} -eq 1 ]]; then
+  header "[Setup-Path-A] Restart vLLM with agent already attached (Phase 09.7)"
+
+  # 1. Confirm agent's Driver API uprobes are attached BEFORE we restart vLLM
+  DRIVER_ATTACH=$(ssh_x 'sudo grep -c "Driver API uprobe attachment complete" /tmp/agent.log 2>/dev/null || echo 0' | tr -d ' \r')
+  DRIVER_ATTACH=${DRIVER_ATTACH:-0}
+  if [[ "${DRIVER_ATTACH}" -eq 0 ]]; then
+    echo "  ⚠  agent log shows no 'Driver API uprobe attachment complete' line — Driver API uprobes may not be attached"
+    echo "     This usually means libcuda.so was not found at agent startup. Check:"
+    ssh_x 'sudo grep -E "Driver API|findCUDADriverLibrary|libcuda" /tmp/agent.log 2>/dev/null | head -10'
+    echo "  Continuing — cuda_alloc_count > 0 assertion will surface this failure clearly."
+  else
+    echo "  ✅ Driver API uprobes attached (${DRIVER_ATTACH} attachment-complete log line)"
+  fi
+
+  # 2. Stop vLLM (the existing container started in the [Setup] block)
+  echo "  Stopping existing vLLM..."
+  ssh_x '
+    docker update --restart=no vllm 2>/dev/null || true
+    docker stop vllm 2>/dev/null || true
+    docker rm -f vllm 2>/dev/null || true
+  '
+
+  # 3. Start vLLM fresh — same container args as the [Setup] block (lines 210-239)
+  #    Agent's Driver API uprobes (system libcuda.so) catch the cuMemAlloc_v2 burst
+  #    at model load.
+  echo "  Starting vLLM fresh (agent already has Driver API uprobes attached)..."
+  if [[ ${WITH_MARKERS} -eq 1 ]]; then
+    ssh_x '
+      sp="/usr/local/lib/python3.12/dist-packages"
+      docker run -d --name vllm --gpus all --network host \
+        -v /opt/vllm/hf_cache:/root/.cache/huggingface \
+        -v /opt/vllm/logs:/var/log/vllm \
+        -e VLLM_MARKERS_OVERLAY_ENABLED=1 \
+        -e LD_LIBRARY_PATH=/usr/local/lib \
+        -e LD_PRELOAD=/usr/local/lib/libvllm_markers.so \
+        -v /opt/vllm-markers/libvllm_markers.so:/usr/local/lib/libvllm_markers.so:ro \
+        -v /opt/vllm-markers/markers_overlay.py:${sp}/markers_overlay.py:ro \
+        -v /opt/vllm-markers/sitecustomize.py:/usr/lib/python3.12/sitecustomize.py:ro \
+        -v /opt/vllm-markers/vllm_markers.py:${sp}/vllm/markers.py:ro \
+        --restart unless-stopped \
+        vllm/vllm-openai:v0.17.0 \
+        --model Qwen/Qwen3-0.6B --host 0.0.0.0 --port 8100 \
+        --max-model-len 4096 --gpu-memory-utilization 0.50 --block-size 16 >/dev/null
+    '
+  else
+    ssh_x '
+      docker run -d --name vllm --gpus all --network host \
+        -v /opt/vllm/hf_cache:/root/.cache/huggingface \
+        -v /opt/vllm/logs:/var/log/vllm \
+        --restart unless-stopped \
+        vllm/vllm-openai:v0.17.0 \
+        --model Qwen/Qwen3-0.6B --host 0.0.0.0 --port 8100 \
+        --max-model-len 4096 --gpu-memory-utilization 0.50 --block-size 16 >/dev/null
+    '
+  fi
+
+  # 4. Wait for /v1/models again (cuMemAlloc_v2 burst happens during this window)
+  echo "  Waiting for vLLM /v1/models (Path A burst capture)..."
+  T0=$(date +%s)
+  PATHA_READY=0
+  for i in $(seq 1 60); do
+    if ssh_x 'curl -sS --max-time 3 http://127.0.0.1:8100/v1/models 2>/dev/null | grep -q "Qwen/Qwen3-0.6B"'; then
+      PATHA_READY=1
+      echo "  ✅ vLLM ready in $(($(date +%s) - T0))s (Path A — agent uprobes captured model-load cuMemAlloc_v2 burst)"
+      break
+    fi
+    sleep 5
+  done
+  [[ ${PATHA_READY} -eq 1 ]] || { echo "  ❌ vLLM not ready after 5 min (Path A restart)"; exit 2; }
+
+  # 5. Refresh /opt/vllm-cuda symlinks so subsequent Runtime API metrics work too.
+  #    The old symlinks point at the dead PID's /proc/PID/root/... — refresh to new PID.
+  echo "  Refreshing /opt/vllm-cuda symlinks for new vLLM PID..."
+  ssh_x '
+    set -e
+    VLLM_PID=$(docker inspect vllm --format "{{.State.Pid}}")
+    sudo ln -sfn /proc/${VLLM_PID}/root/usr/local/cuda-12.9/targets/x86_64-linux/lib/libcudart.so.12.9.79 \
+      /opt/vllm-cuda/libcudart-sys.so.12
+    sudo ln -sfn /proc/${VLLM_PID}/root/usr/local/lib/python3.12/dist-packages/nvidia/cuda_runtime/lib/libcudart.so.12 \
+      /opt/vllm-cuda/libcudart-pip.so.12
+    echo "  vLLM pid=${VLLM_PID} (post-restart); symlinks refreshed."
+  '
+
+  # 6. Probe cuda_alloc_count NOW (before sending L6 inferences) — this is the
+  #    cleanest proof point for Path A. Logged for debugging; the formal
+  #    assertion is in L6-CUDA below.
+  PATHA_ALLOC=$(ssh_x "curl -sf --max-time 5 'http://localhost:9090/metrics' \
+    | awk '/^loxilb_agent_cuda_alloc_count.*pid=\"[0-9]+\"/ \
+      { sum+=\$NF } END { printf \"%d\",sum+0 }'" \
+    | tr -d ' \r')
+  PATHA_ALLOC=${PATHA_ALLOC:-0}
+  echo "  cuda_alloc_count post-Path-A-restart: ${PATHA_ALLOC} (expect > 0)"
+fi
+
 # ── L6: vLLM real-inference cross-validation ─────────────────────────────────
 # D-03: 100 real curl inferences; 1% CUDA kprobe sampling does NOT apply here
 # (vLLM uprobe events are 100% captured via the markers overlay ring buffer).

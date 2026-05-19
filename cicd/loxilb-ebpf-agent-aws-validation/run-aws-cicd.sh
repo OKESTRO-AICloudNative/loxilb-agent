@@ -29,8 +29,17 @@ case "$MARKERS_ENABLED" in
 esac
 export VLLM_MARKERS_OVERLAY_ENABLED="$MARKERS_ENABLED"
 
-# Total step count depends on whether markers step is on
-TOTAL_STEPS=$([ "$MARKERS_ENABLED" = "1" ] && echo 6 || echo 5)
+# Phase 09.7 — L5/L6 accuracy gate (Driver API uprobes + Path A enforcement)
+ACCURACY_CHECK="${ACCURACY_CHECK:-true}"
+case "$ACCURACY_CHECK" in
+  1|true|True|yes) ACCURACY_CHECK=1 ;;
+  *)               ACCURACY_CHECK=0 ;;
+esac
+
+# Total step count depends on which optional steps are on
+TOTAL_STEPS=5
+[ "$MARKERS_ENABLED" = "1" ] && TOTAL_STEPS=$((TOTAL_STEPS + 1))
+[ "$ACCURACY_CHECK" = "1" ]  && TOTAL_STEPS=$((TOTAL_STEPS + 1))
 
 echo "============================================"
 echo "loxilb-ebpf-agent AWS Validation Pipeline"
@@ -38,6 +47,7 @@ echo "Date: $(date)"
 echo "Mode: $([ \"$USE_SPOT\" = true ] && echo SPOT || echo ON-DEMAND)"
 echo "Waves: $WAVES"
 echo "vLLM markers overlay (Option B): $([ "$MARKERS_ENABLED" = "1" ] && echo ENABLED || echo disabled)"
+echo "L5/L6 accuracy check (Phase 09.7):  $([ "$ACCURACY_CHECK" = "1" ] && echo ENABLED || echo disabled)"
 echo "============================================"
 
 PIPELINE_START=$(date +%s)
@@ -97,6 +107,18 @@ if $PIPELINE_OK; then
             "${SCRIPT_DIR}/run-aws-validation-agent.sh" --wave "$w" || { echo "ERROR: Wave $w failed"; PIPELINE_OK=false; }
         done
     fi
+    NEXT_STEP=$((NEXT_STEP + 1))
+fi
+
+# Step 6/7 (conditional): L5/L6 accuracy gate (Phase 09.7 — Driver API + Path A)
+# Cross-validates every metric against NVML/nvidia-smi/real-vLLM-inference ground
+# truth. The [Setup-Path-A] sub-step inside validate-l1-l4.sh restarts vLLM with
+# the agent already attached so the cuMemAlloc_v2 burst at model load is captured
+# (closes GAP-09.6-01: cuda_alloc_count > 0 under real inference).
+if [ "$ACCURACY_CHECK" = "1" ] && $PIPELINE_OK; then
+    echo ""; echo "=== Step ${NEXT_STEP}/$TOTAL_STEPS: L5/L6 accuracy gate (validate-l1-l4.sh --with-accuracy-check) ==="
+    "${SCRIPT_DIR}/validate-l1-l4.sh" --with-accuracy-check --skip-l2 --keep-agent --keep-vllm \
+        || { echo "ERROR: L5/L6 accuracy gate failed"; PIPELINE_OK=false; }
 fi
 
 # Summary

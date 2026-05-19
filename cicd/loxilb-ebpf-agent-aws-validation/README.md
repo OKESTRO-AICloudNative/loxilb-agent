@@ -12,11 +12,12 @@ It is a sibling of [`cicd/vllm-loxilb-kvcache-aws-small/`](../vllm-loxilb-kvcach
 |---|---|
 | Agent builds + tests pass on real Linux/GPU (closes Phase 7 carry-overs) | K8s pod-context enrichment — that's Phase 10 |
 | Every Prometheus metric family is populated by real NVIDIA A10G data | Multi-cluster behavior — v1.1 fleet controller scope |
-| eBPF uprobes attach to real `libcudart.so` from a vLLM container | DaemonSet / Helm chart deployment — Phase 10 |
+| eBPF uprobes attach to real `libcudart.so` (Runtime API) AND `libcuda.so` (Driver API) from a vLLM container — Phase 09.7 closes GAP-09.6-01 | DaemonSet / Helm chart deployment — Phase 10 |
 | Phase 1 TEST-00 gRPC golden schema is preserved end-to-end | ARM64 / multi-arch images — v1.1 (PKG-03) |
 | loxilb routes traffic based on agent health scores | Cosign signatures / SBOM — v1.1 (PKG-08) |
 | Graceful shutdown, cardinality guards, TLS, plugin health, degrade-and-continue all hold under real load | Fleet aggregation across nodes — v1.1 (K8S-04/05) |
-| CAP_BPF + PERFMON + NET_ADMIN is sufficient (no `--privileged`) on kernel 6.x | K8s admission webhook for marker injection — v1.1 (K8S-02 full) |
+| `BPF + PERFMON + NET_ADMIN + SYS_PTRACE + SYS_ADMIN` is the granular cap set sufficient on kernel 6.x (no `--privileged`) | K8s admission webhook for marker injection — v1.1 (K8S-02 full) |
+| `cuda_alloc_count > 0` AND `cuda_active_alloc_bytes` within ±80% of NVML on real Qwen3-0.6B inference (Phase 09.7 D-04 accuracy gates) | Multi-model accuracy bands beyond Qwen3-0.6B — v1.1 |
 
 ---
 
@@ -84,7 +85,8 @@ Six validation waves + a build-gate Wave 0, mapped 1:1 to ROADMAP §Phase 8 Succ
 | **Wave 3** | Both GPU nodes running agent + vLLM in 1P+1D; per-node metrics independent, no cross-node interference | Phase 7 driver registry, multi-node |
 | **Wave 4** | loxilb on `llb1` consumes agent `:50051` via `GetEndpointHealth`; `gpu-burn` flips routing decisions | gRPC contract end-to-end (Phase 1 TEST-00) |
 | **Wave 5** | Failure-mode harness: NVML-absent, eBPF-load-fail, cardinality flood, SIGTERM under load, SEC-01 bad-cert refusal | Phase 3 D-02, Phase 6 PROD-04, Phase 7 D-06, Phase 6 SEC-01 |
-| **Wave 6** | Agent loads eBPF with `--cap-add BPF/PERFMON/NET_ADMIN` (no `--privileged`); documents the capability set Phase 10 K8S-07 will inherit | K8S-07 dress rehearsal |
+| **Wave 6** | Agent loads eBPF with `--cap-add BPF/PERFMON/NET_ADMIN/SYS_PTRACE/SYS_ADMIN` (no `--privileged`); 39 eBPF programs load (28 Runtime + 5 Driver + 6 kprobes); documents the capability set Phase 10 K8S-07 will inherit | K8S-07 dress rehearsal |
+| **L5/L6 accuracy** (`validate-l1-l4.sh --with-accuracy-check`) | Cross-validates every metric against ground truth (NVML/nvidia-smi for device, real vLLM inference for CUDA). Enforces **Path A** (restart vLLM after agent attaches) so the Driver API `cuMemAlloc_v2` burst is captured and `cuda_alloc_count > 0` becomes meaningful. Closes Phase 09.7 GAP-09.6-01. | Multi-model accuracy bands |
 
 See `VALIDATION_GUIDE.md` for the full wave-by-wave test definitions.
 
@@ -113,6 +115,7 @@ Steps: provision → deploy vLLM → deploy loxilb → deploy agent → pre-flig
 ./run-aws-validation-agent.sh --wave 4
 ./run-aws-validation-agent.sh --wave 5
 ./run-aws-validation-agent.sh --wave 6
+./validate-l1-l4.sh --with-accuracy-check --skip-l2   # Phase 09.7 — Driver API + Path A
 ./teardown-aws-testbed.sh
 ```
 
@@ -139,6 +142,8 @@ SKIP_TEARDOWN=true                   # Keep infra after test (for debugging)
 PRESERVE_ON_FAIL=true                # Default: preserve on failure for post-mortem SSH
 USE_SPOT=true                        # Override instance market_type to spot (~$0.90/hr vs $2.82/hr)
 VLLM_MARKERS_OVERLAY_ENABLED=true    # Phase 8 Option B — opt-in Path C testing
+ACCURACY_CHECK=true                  # Default: chain validate-l1-l4.sh --with-accuracy-check after Wave 6
+ACCURACY_CHECK=false                 # Skip the L5/L6 accuracy gate (saves ~3 min)
 ```
 
 On success the infra is auto-torn down. On failure it is preserved for SSH inspection:
