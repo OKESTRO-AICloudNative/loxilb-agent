@@ -4,6 +4,7 @@ package vllm
 
 import (
 	"encoding/binary"
+	"sync/atomic"
 	"testing"
 	"unsafe"
 )
@@ -220,5 +221,29 @@ func TestParseEventTooShort(t *testing.T) {
 	_, err := m.parseEvent([]byte{0, 1, 2})
 	if err == nil {
 		t.Fatal("expected error for short data, got nil")
+	}
+}
+
+// TestParseEventUnknownType verifies that event type 0xFF:
+//   - does NOT return an error
+//   - increments unknownEventTypes (not parseErrors)
+//   - does NOT panic when selfMetrics is nil (nil-guard coverage)
+func TestParseEventUnknownType(t *testing.T) {
+	buf := make([]byte, aiEventHeaderSize) // header only, no payload — unknown type should not crash on empty payload
+	buildHeader(buf, 9999, 1, AIFrameworkVLLM, 0xFF)
+
+	m := &VLLMMarkerMonitor{} // selfMetrics intentionally nil — nil-guard must prevent panic
+	_, err := m.parseEvent(buf)
+	if err != nil {
+		t.Fatalf("parseEvent returned error for unknown event type: %v", err)
+	}
+
+	got := atomic.LoadUint64(&m.unknownEventTypes)
+	if got != 1 {
+		t.Errorf("unknownEventTypes = %d; want 1", got)
+	}
+
+	if m.parseErrors != 0 {
+		t.Errorf("parseErrors = %d; want 0 — unknown event type must NOT increment parseErrors", m.parseErrors)
 	}
 }

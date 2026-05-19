@@ -464,7 +464,8 @@ type AgentSelfMetrics struct {
 	ActiveRequests         *prometheus.GaugeVec
 	UprobeAttachErrors     *prometheus.CounterVec
 	CorrelatorEvictions    *prometheus.CounterVec
-	LastEventTimestamp     *prometheus.GaugeVec
+	LastEventTimestamp      *prometheus.GaugeVec
+	UnknownEventTypesTotal  *prometheus.CounterVec
 }
 
 // NewAgentSelfMetrics creates agent self-health metrics with namespace
@@ -573,6 +574,16 @@ func NewAgentSelfMetrics() *AgentSelfMetrics {
 			},
 			[]string{"instance", "framework"},
 		),
+
+		UnknownEventTypesTotal: prometheus.NewCounterVec(
+			prometheus.CounterOpts{
+				Namespace: namespace,
+				Subsystem: subsystem,
+				Name:      "unknown_event_types_total",
+				Help:      "Total events with unrecognized event_type field; distinct from parse errors (structural ring-buffer failures).",
+			},
+			[]string{"instance", "framework"},
+		),
 	}
 }
 
@@ -589,5 +600,6 @@ func (m *AgentSelfMetrics) Collectors() []prometheus.Collector {
 		m.UprobeAttachErrors,
 		m.CorrelatorEvictions,
 		m.LastEventTimestamp,
+		m.UnknownEventTypesTotal,
 	}
 }

@@ -141,9 +141,10 @@ type VLLMMarkerMonitor struct {
 	selfMetrics    *common.AgentSelfMetrics
 	instance       string
 	deviceID       string
-	eventsReceived uint64
-	eventsDropped  uint64
-	parseErrors    uint64
+	eventsReceived    uint64
+	eventsDropped     uint64
+	parseErrors       uint64
+	unknownEventTypes uint64
 
 	// BPF-side drop tracking (US-402)
 	lastBPFDropCount uint64 // snapshot from last periodicCleanup tick
@@ -1008,8 +1009,11 @@ func (m *VLLMMarkerMonitor) parseEvent(data []byte) (*common.AIFrameworkEvent, e
 		}
 
 	default:
-		atomic.AddUint64(&m.parseErrors, 1)
-		slog.Warn("unknown event type in parseEvent", "event_type", header.EventType)
+		atomic.AddUint64(&m.unknownEventTypes, 1)
+		if m.selfMetrics != nil {
+			m.selfMetrics.UnknownEventTypesTotal.WithLabelValues(m.instance, "vllm").Inc()
+		}
+		slog.Debug("unknown event type in parseEvent", "event_type", header.EventType)
 	}
 
 	return event, nil

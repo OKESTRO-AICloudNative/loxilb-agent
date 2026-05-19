@@ -3,6 +3,7 @@
 package vllm
 
 import (
+	"sync/atomic"
 	"testing"
 
 	"github.com/loxilb-io/loxilb-ebpf-agent/pkg/aimon/common"
@@ -143,7 +144,7 @@ func TestEventTypeValues(t *testing.T) {
 }
 
 // TestParseEventUnknownTypeIncrementsParseErrors verifies that parseEvent
-// increments parseErrors when encountering an unknown event type.
+// increments unknownEventTypes (not parseErrors) when encountering an unknown event type.
 func TestParseEventUnknownTypeIncrementsParseErrors(t *testing.T) {
 	m := &VLLMMarkerMonitor{}
 
@@ -157,13 +158,19 @@ func TestParseEventUnknownTypeIncrementsParseErrors(t *testing.T) {
 		t.Fatalf("parseEvent returned error for unknown type: %v", err)
 	}
 
-	if m.parseErrors != 1 {
-		t.Errorf("parseErrors = %d; want 1 after unknown event type", m.parseErrors)
+	if got := atomic.LoadUint64(&m.unknownEventTypes); got != 1 {
+		t.Errorf("unknownEventTypes = %d; want 1 after unknown event type", got)
+	}
+	if m.parseErrors != 0 {
+		t.Errorf("parseErrors = %d; want 0 — unknown event type must NOT increment parseErrors", m.parseErrors)
 	}
 
 	// Verify a second unknown event increments again
 	_, _ = m.parseEvent(buf)
-	if m.parseErrors != 2 {
-		t.Errorf("parseErrors = %d; want 2 after two unknown events", m.parseErrors)
+	if got := atomic.LoadUint64(&m.unknownEventTypes); got != 2 {
+		t.Errorf("unknownEventTypes = %d; want 2 after two unknown events", got)
+	}
+	if m.parseErrors != 0 {
+		t.Errorf("parseErrors = %d; want 0 after two unknown events", m.parseErrors)
 	}
 }
