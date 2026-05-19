@@ -342,6 +342,7 @@ Plans:
 ### Phase 09.6: Real-Workload Metric Accuracy Validation (INSERTED)
 **Goal**: Validate that the agent's collected metrics are numerically correct against ground truth on a real GPU workload — fix the parse_errors=801 classifier bug, cross-validate NVML device metrics against nvidia-smi, cross-validate vLLM marker event counts against vLLM's own Prometheus endpoint, and assert zero BPF ring-buffer drops under realistic inference load.
 **Depends on**: Phase 9.5
+**Status**: GAPS_FOUND — AWS sweep executed 2026-05-19 (commit 7b93521); L1/L3/L5/L6-vLLM/HEALTH all PASS; GAP-09.6-01 (CUDA Driver API bypass — `cuda_alloc_count` always 0 for vLLM/PyTorch) blocks D-04 full validation. Re-verification required after Phase 09.7 closes.
 **Requirements**: METRIC-ACCURACY-01 (parse_errors classifier fix), METRIC-ACCURACY-02 (NVML vs nvidia-smi cross-validation, L5 harness layer), METRIC-ACCURACY-03 (vLLM marker vs vLLM /metrics cross-validation, L6 harness layer), METRIC-ACCURACY-04 (BPF drop assertion + HEALTH layer gates, parse_error_rate < 5%)
 **Plans:** 5 plans (3 waves)
 
@@ -350,7 +351,13 @@ Plans:
 - [x] 09.6-02-PLAN.md — Wave 0: Harness scaffold — --with-accuracy-check flag, counter infrastructure, assert() L5/L6/HEALTH extension, assert_within_pct() helper, report block
 - [x] 09.6-03-PLAN.md — Wave 1: L5 NVML cross-validation assertions (temp ±2°C, power ±15%, memory_total exact, memory_used ±10% vs nvidia-smi)
 - [x] 09.6-04-PLAN.md — Wave 1: L6 vLLM real-inference (100 curl requests, delta ±10%) + CUDA plausibility (non-zero, monotonic, active-alloc ±50%) + HEALTH probe gates
-- [x] 09.6-05-PLAN.md — Wave 2: Harness audit + --help update + phase close (AWS sweep PENDING — requires live g5.xlarge)
+- [x] 09.6-05-PLAN.md — Wave 2: Harness audit + --help update + AWS sweep (EXECUTED 2026-05-19; gaps_found — see VERIFICATION.md)
+
+### Phase 09.7: CUDA Driver API Probe Fix + 09.6 Re-validation (INSERTED)
+**Goal**: Fix `cuda_alloc_count` and `cuda_active_alloc_bytes` to be non-zero under vLLM/PyTorch workloads by adding uprobes on `cuMemAlloc`/`cuMemFree`/`cuMemAllocManaged` in `libcuda.so` (CUDA Driver API); re-run Phase 09.6 full accuracy sweep after fix; sync documentation for all probe architecture changes (kprobe→tracepoint migration, memory probe semantic change, CUDA Driver API fix).
+**Depends on**: Phase 09.6 (gaps_found; re-verification required after this phase)
+**Requirements**: CUDA-DRIVER-01 (attach uprobes to cuMemAlloc/cuMemFree in libcuda.so), CUDA-DRIVER-02 (cuda_alloc_count > 0 under vLLM inference), CUDA-DRIVER-03 (cuda_active_alloc_bytes correlates with NVML memory_used ±50%), DOC-SYNC-01 (update wiki/manuals for kprobe→tracepoint + CUDA Driver API)
+**Plans**: TBD
 
 ### Phase 10: K8s + Packaging (narrowed)
 **Goal**: The agent is distributable as a static binary, Docker image, and Helm-chart DaemonSet — with v1 K8s pod-context enrichment (cgroup parser + informer) and CAP_BPF least-privilege deployment

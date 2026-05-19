@@ -2,16 +2,16 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-status: completed
-stopped_at: "Phase 9.1 closed verified under amended D-14 (v1.0 test-readiness gate GREEN); ready for /gsd:plan-phase 10"
-last_updated: "2026-05-19T02:18:07.346Z"
-last_activity: 2026-05-19 -- Phase 09.6 marked complete
+status: in_progress
+stopped_at: "Phase 09.6 gaps_found (GAP-09.6-01: CUDA Driver API bypass); Phase 09.7 planning next"
+last_updated: "2026-05-19T10:00:00.000Z"
+last_activity: 2026-05-19 -- Phase 09.6 marked gaps_found; Phase 09.7 added to roadmap
 progress:
-  total_phases: 17
+  total_phases: 18
   completed_phases: 11
   total_plans: 106
   completed_plans: 91
-  percent: 65
+  percent: 61
 ---
 
 # Project State
@@ -25,10 +25,10 @@ See: .planning/PROJECT.md (updated 2026-03-29)
 
 ## Current Position
 
-Phase: 09.6 — COMPLETE
-Plan: 5 of 5
-Status: Phase 09.6 complete
-Last activity: 2026-05-19 -- Phase 09.6 marked complete
+Phase: 09.6 — GAPS_FOUND (GAP-09.6-01: CUDA Driver API probe gap)
+Plan: 5 of 5 (all plans executed; re-verification required after Phase 09.7)
+Status: Phase 09.6 gaps_found; Phase 09.7 planning in progress
+Last activity: 2026-05-19 -- Phase 09.6 gaps_found; AWS sweep ran, 3 bugs fixed, CUDA alloc metrics architecturally broken for vLLM (Driver API bypass); Phase 09.7 opened
 
 ### Phase 09.5 close notes
 
