@@ -81,6 +81,10 @@ apt-get install -y cuda-cudart-dev-12-6 cuda-crt-12-6 || apt-get install -y cuda
 # Add CUDA stubs + runtime lib to ldconfig so -lcuda and -lcudart resolve at link time
 echo '/usr/local/cuda/lib64/stubs' > /etc/ld.so.conf.d/cuda-stubs.conf
 echo '/usr/local/cuda-12.6/targets/x86_64-linux/lib' > /etc/ld.so.conf.d/cuda-12.6.conf
+# ld (static linker) uses its own SEARCH_DIR list, NOT ldconfig paths.
+# Symlink CUDA libs into /usr/local/lib so 'go build' CGO linking works.
+ln -sf /usr/local/cuda/lib64/libcudart.so /usr/local/lib/libcudart.so
+ln -sf /usr/local/cuda/lib64/libcuda.so   /usr/local/lib/libcuda.so
 ldconfig
 
 # --- Pre-pull vLLM image (public, no auth needed; ~20GB, 10-15 min) ---
