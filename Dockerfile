@@ -84,14 +84,18 @@ RUN CGO_ENABLED=1 GOOS=linux go build -o loxilb-agent \
     .
 
 # Stage 4: Final runtime image
-FROM nvidia/cuda:12.2.0-base-ubuntu22.04
-# Purpose: runtime image; nvidia/cuda base provides libnvidia-ml.so for go-nvml dlopen (DEP-01)
+# ubuntu:24.04 used instead of nvidia/cuda:12.x-base-ubuntu22.04 because the Go
+# binary is compiled against GLIBC 2.38+ (Ubuntu 24.04). NVML and CUDA driver
+# libs are injected at runtime by the NVIDIA Container Runtime (--gpus all).
+# libcudart is mounted via -v /usr/local/cuda-X.Y:/usr/local/cuda-X.Y:ro.
+FROM ubuntu:24.04
+# Purpose: runtime image; NVIDIA Container Runtime injects libnvidia-ml.so for go-nvml dlopen (DEP-01)
 
 # Install runtime dependencies
 RUN apt-get update && apt-get install -y \
     libelf1 \
     zlib1g \
-    libbpf0 \
+    libbpf1 \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 

@@ -89,6 +89,7 @@ func (o *Options) LogEffectiveConfig(logger *slog.Logger) {
 		{"metrics_interval", o.MetricsInterval},
 		{"nvml.enabled", o.NVML.Enabled},
 		{"nvml.polling_interval", o.NVML.PollingInterval},
+		{"paths.cuda_driver_lib_search_paths", o.Paths.CUDADriverLibSearchPaths},
 		{"paths.cuda_lib_search_paths", o.Paths.CUDALibSearchPaths},
 		{"paths.cuda_uprobe_bpf_path", o.Paths.CUDAUprobeBPFPath},
 		{"paths.marker_lib_path", o.Paths.MarkerLibPath},
