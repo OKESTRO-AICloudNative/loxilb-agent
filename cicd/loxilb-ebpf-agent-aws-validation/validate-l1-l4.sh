@@ -302,7 +302,7 @@ echo "  agent pid=${AGENT_PID}"
 
 # Wait for /readyz=200
 for i in $(seq 1 15); do
-  CODE=$(ssh_x 'curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:9090/readyz')
+  CODE=$(ssh_x 'curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:9090/readyz' || echo "000")
   if [[ "${CODE}" = "200" ]]; then
     echo "  ✅ /readyz=200 after ${i}s"
     break
