@@ -2,14 +2,14 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: Scope-frozen v1.0 (testbed validation + narrowed test/pkg/CI)
-status: ready_to_plan
-stopped_at: "Phase 09.6 context gathered (discuss-phase complete); ready for /gsd:plan-phase 09.6"
-last_updated: "2026-05-19T00:00:00.000Z"
-last_activity: 2026-05-19 -- Phase 09.6 inserted (real-workload metric accuracy validation); CONTEXT.md written
+status: ready_to_execute
+stopped_at: "Phase 09.6 plan-phase complete (5 plans committed); ready for /gsd:execute-phase 09.6"
+last_updated: "2026-05-20T00:00:00.000Z"
+last_activity: 2026-05-20 -- Phase 09.6 plan-phase complete; 5 PLAN.md files committed (D-01 fix, harness scaffold, L5 NVML, L6+CUDA+HEALTH, AWS sweep)
 progress:
   total_phases: 16
   completed_phases: 10
-  total_plans: 101
+  total_plans: 106
   completed_plans: 86
   percent: 63
 ---

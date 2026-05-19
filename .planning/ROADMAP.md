@@ -343,10 +343,14 @@ Plans:
 **Goal**: Validate that the agent's collected metrics are numerically correct against ground truth on a real GPU workload — fix the parse_errors=801 classifier bug, cross-validate NVML device metrics against nvidia-smi, cross-validate vLLM marker event counts against vLLM's own Prometheus endpoint, and assert zero BPF ring-buffer drops under realistic inference load.
 **Depends on**: Phase 9.5
 **Requirements**: METRIC-ACCURACY-01 (parse_errors classifier fix), METRIC-ACCURACY-02 (NVML vs nvidia-smi cross-validation, L5 harness layer), METRIC-ACCURACY-03 (vLLM marker vs vLLM /metrics cross-validation, L6 harness layer), METRIC-ACCURACY-04 (BPF drop assertion + HEALTH layer gates, parse_error_rate < 5%)
-**Plans:** TBD
+**Plans:** 5 plans (3 waves)
 
 Plans:
-- [ ] TBD (run /gsd:plan-phase 09.6 to break down)
+- [ ] 09.6-01-PLAN.md — Wave 0: D-01 parseEvent() classifier fix + regression test (struct change, default: → unknownEventTypes, UnknownEventTypesTotal metric, unit test)
+- [ ] 09.6-02-PLAN.md — Wave 0: Harness scaffold — --with-accuracy-check flag, counter infrastructure, assert() L5/L6/HEALTH extension, assert_within_pct() helper, report block
+- [ ] 09.6-03-PLAN.md — Wave 1: L5 NVML cross-validation assertions (temp ±2°C, power ±15%, memory_total exact, memory_used ±10% vs nvidia-smi)
+- [ ] 09.6-04-PLAN.md — Wave 1: L6 vLLM real-inference (100 curl requests, delta ±10%) + CUDA plausibility (non-zero, monotonic, active-alloc ±50%) + HEALTH probe gates
+- [ ] 09.6-05-PLAN.md — Wave 2: AWS g5.xlarge sweep with --with-accuracy-check + ROADMAP update + phase close
 
 ### Phase 10: K8s + Packaging (narrowed)
 **Goal**: The agent is distributable as a static binary, Docker image, and Helm-chart DaemonSet — with v1 K8s pod-context enrichment (cgroup parser + informer) and CAP_BPF least-privilege deployment
