@@ -475,6 +475,75 @@ sudo bash -c 'nohup setsid python3 /tmp/marker_driver.py > /tmp/marker_driver.lo
   ssh_x 'sudo pkill -f marker_driver.py 2>/dev/null || true' 2>/dev/null || true
 fi
 
+# ── L5: NVML cross-validation ─────────────────────────────────────────────────
+if [[ ${WITH_ACCURACY_CHECK} -eq 1 ]]; then
+  LAYER=L5
+  header "[L5] NVML Cross-Validation (Prometheus vs nvidia-smi)"
+
+  # ── Prometheus side (5 s timeout; -s suppresses progress bar) ────────────
+  PROM_TEMP=$(ssh_x "curl -sf --max-time 5 'http://localhost:9090/metrics' \
+    | awk '/^loxilb_agent_gpu_temperature_celsius\{/ { match(\$0,/[0-9.]+$/,a); print a[0]; exit }'" \
+    | tr -d ' \r')
+
+  PROM_POWER=$(ssh_x "curl -sf --max-time 5 'http://localhost:9090/metrics' \
+    | awk '/^loxilb_agent_gpu_power_usage_milliwatts\{/ { match(\$0,/[0-9.]+$/,a); print a[0]; exit }'" \
+    | tr -d ' \r')
+
+  PROM_MEM_TOTAL=$(ssh_x "curl -sf --max-time 5 'http://localhost:9090/metrics' \
+    | awk '/^loxilb_agent_gpu_memory_total_bytes\{/ { match(\$0,/[0-9.]+$/,a); print a[0]; exit }'" \
+    | tr -d ' \r')
+
+  PROM_MEM_USED=$(ssh_x "curl -sf --max-time 5 'http://localhost:9090/metrics' \
+    | awk '/^loxilb_agent_gpu_memory_used_bytes\{/ { match(\$0,/[0-9.]+$/,a); print a[0]; exit }'" \
+    | tr -d ' \r')
+
+  # ── nvidia-smi ground truth ───────────────────────────────────────────────
+  # Units returned by nvidia-smi: temp=°C (integer), power=W (float), memory=MiB (integer)
+  NSMI_TEMP=$(ssh_x \
+    "nvidia-smi --query-gpu=temperature.gpu --format=csv,noheader,nounits | head -1 | tr -d ' \r'")
+
+  NSMI_POWER_W=$(ssh_x \
+    "nvidia-smi --query-gpu=power.draw --format=csv,noheader,nounits | head -1 | tr -d ' \r'")
+
+  NSMI_MEM_TOTAL_MIB=$(ssh_x \
+    "nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1 | tr -d ' \r'")
+
+  NSMI_MEM_USED_MIB=$(ssh_x \
+    "nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | head -1 | tr -d ' \r'")
+
+  # ── Unit conversions (awk avoids bash integer overflow on large byte counts) ─
+  # power: W → mW  (×1000)
+  NSMI_POWER_MW=$(awk -v w="${NSMI_POWER_W:-0}" 'BEGIN { printf "%.0f", w * 1000 }')
+  # memory: MiB → bytes  (×1048576)
+  NSMI_MEM_TOTAL_BYTES=$(awk -v m="${NSMI_MEM_TOTAL_MIB:-0}" 'BEGIN { printf "%.0f", m * 1048576 }')
+  NSMI_MEM_USED_BYTES=$(awk  -v m="${NSMI_MEM_USED_MIB:-0}"  'BEGIN { printf "%.0f", m * 1048576 }')
+
+  # ── Assertions (D-02 tolerances) ─────────────────────────────────────────
+  # temperature: agent reads NVML every poll interval; ±2°C accounts for GPU
+  # temp changing between the two queries.
+  assert_within_pct \
+    "gpu_temperature_celsius within ±2°C of nvidia-smi" \
+    "${PROM_TEMP:-0}" "${NSMI_TEMP:-0}" "2"
+
+  # power: A10G power can fluctuate; ±15% accounts for sample-time skew between
+  # NVML poll and nvidia-smi query.
+  assert_within_pct \
+    "gpu_power_usage_milliwatts within ±15% of nvidia-smi (mW)" \
+    "${PROM_POWER:-0}" "${NSMI_POWER_MW}" "15"
+
+  # memory total is a static device property; must be exact (no tolerance).
+  assert \
+    "gpu_memory_total_bytes exact match with nvidia-smi (bytes)" \
+    "[[ '${PROM_MEM_TOTAL:-0}' == '${NSMI_MEM_TOTAL_BYTES}' ]]"
+
+  # memory used can change between queries; ±10% is generous but catches
+  # gross mismatches (e.g., wrong device index or MiB/byte confusion).
+  assert_within_pct \
+    "gpu_memory_used_bytes within ±10% of nvidia-smi (bytes)" \
+    "${PROM_MEM_USED:-0}" "${NSMI_MEM_USED_BYTES}" "10"
+
+fi  # end WITH_ACCURACY_CHECK L5 block
+
 # Relax `set -e` for all post-assertion cleanup + reporting. We have all the
 # data we need at this point; an SSH-session blip during shutdown/cleanup
 # shouldn't suppress the final report (counters track everything).
