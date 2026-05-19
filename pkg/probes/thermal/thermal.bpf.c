@@ -35,12 +35,13 @@ struct {
 } thermal_events SEC(".maps");
 
 // kprobe on thermal_zone_trip: fires when the kernel thermal core
-// processes a thermal zone trip point (active/passive/hot/critical). tz
-// is the thermal_zone_device whose trip fired; current is the task
-// running when the thermal interrupt/poll handler executed. Thermal
-// trips are infrequent and operationally significant — no sampling.
-SEC("kprobe/thermal_zone_trip")
-int BPF_KPROBE(thermal_zone_trip_probe, struct thermal_zone_device *tz)
+// tracepoint on thermal/thermal_zone_trip: fires when the thermal core
+// processes a thermal zone trip point (active/passive/hot/critical).
+// Using tp/thermal/thermal_zone_trip instead of kprobe/thermal_zone_trip
+// because thermal_zone_trip is a tracepoint hook, not a kprobeable function
+// in the kernel call graph (the plain symbol doesn't exist as a kprobe target).
+SEC("tp/thermal/thermal_zone_trip")
+int thermal_zone_trip_probe(struct trace_event_raw_thermal_zone_trip *ctx)
 {
 	__u32 triggered_pid = bpf_get_current_pid_tgid() >> 32;
 
@@ -57,22 +58,28 @@ int BPF_KPROBE(thermal_zone_trip_probe, struct thermal_zone_device *tz)
 
 	e->hdr.timestamp_ns   = bpf_ktime_get_ns();
 	e->hdr.pid            = triggered_pid;
-	e->hdr.tid            = (__u32)bpf_get_current_pid_tgid();
+	e->hdr.tid            = triggered_pid;
 	e->hdr.framework_type = AI_FRAMEWORK_THERMAL_PROBE;
 	e->hdr.event_type     = TIER1_THERMAL_ZONE_TRIP;
 	e->hdr.cpu_id         = (__u8)bpf_get_smp_processor_id();
 
-	e->zone_id      = 0;
-	e->trip_temp    = 0;
-	e->current_temp = 0;
-	e->trip_type    = 0;
+	// Read trip data from the tracepoint context struct.
+	// The sched/thermal tracepoint provides zone id, temp, and trip_type
+	// directly without needing a pointer walk into thermal_zone_device.
+	e->zone_id      = (__u32)BPF_CORE_READ(ctx, id);
+	e->trip_temp    = 0; // trip threshold temp not in tracepoint args
+	e->current_temp = (__u32)BPF_CORE_READ(ctx, temp);
+	e->trip_type    = (__u8)BPF_CORE_READ(ctx, trip_type);
 
-	if (tz) {
-		// thermal_zone_device.id is the kernel's thermal zone index;
-		// .temperature is the last-read zone temperature in mC.
-		e->zone_id      = (__u32)BPF_CORE_READ(tz, id);
-		e->current_temp = (__u32)BPF_CORE_READ(tz, temperature);
-		BPF_CORE_READ_STR_INTO(&e->zone_name, tz, type);
+	// zone_name: __data_loc string in tracepoint context. bpf_probe_read_str
+	// from the data_loc offset gives the zone type string (e.g. "cpu-thermal").
+	{
+		__u32 data_loc = BPF_CORE_READ(ctx, __data_loc_name);
+		__u16 offset = (__u16)(data_loc & 0xFFFF);
+		__u16 len    = (__u16)(data_loc >> 16);
+		if (len > sizeof(e->zone_name) - 1)
+			len = sizeof(e->zone_name) - 1;
+		bpf_probe_read_kernel_str(e->zone_name, len, (void *)ctx + offset);
 	}
 
 	bpf_ringbuf_submit(e, 0);

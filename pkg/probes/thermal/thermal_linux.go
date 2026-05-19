@@ -67,20 +67,22 @@ var ringbufNewReader = ringbuf.NewReader
 // loadThermalTraceObjects (bpf2go-generated); tests may override.
 var bpfLoadObjects = loadThermalTraceObjects
 
-// linkKprobe is the package-private factory indirection enabling
-// test injection of link.Kprobe. Production code uses link.Kprobe;
-// tests may override to return a fake kprobeLink. The adapter pattern
-// is needed because the production link.Kprobe returns link.Link (which
-// has an unexported isLink() method) — we narrow to kprobeLink at the
-// seam so tests can inject a Close-only fake.
-var linkKprobe = func(symbol string, prog *ebpf.Program, opts *link.KprobeOptions) (kprobeLink, error) {
-	return link.Kprobe(symbol, prog, opts)
+// linkTracepoint is the package-private factory indirection enabling
+// test injection of link.Tracepoint. Production code uses link.Tracepoint;
+// tests may override to return a fake kprobeLink.
+//
+// BUG-THERMAL fix: the thermal probe previously used kprobe/thermal_zone_trip,
+// which fails because thermal_zone_trip is implemented as a kernel tracepoint,
+// not as a kprobeable function symbol. The tp/thermal/thermal_zone_trip
+// tracepoint is the correct attachment point.
+var linkTracepoint = func(group, name string, prog *ebpf.Program, opts *link.TracepointOptions) (kprobeLink, error) {
+	return link.Tracepoint(group, name, prog, opts)
 }
 
-// kprobeTarget is the kernel function the thermal probe attaches to.
-// thermal_zone_trip runs when the thermal core processes a thermal zone
-// trip point — the same hook thermal.bpf.c uses.
-const kprobeTarget = "thermal_zone_trip"
+// tracepointGroup and tracepointName identify the thermal_zone_trip tracepoint
+// that thermal.bpf.c attaches to.
+const tracepointGroup = "thermal"
+const tracepointName = "thermal_zone_trip"
 
 // zoneTripEventSize is the wire size of struct thermal_zone_trip_event
 // from gpu-ebpf/headers/common_probe_events.h: a 32-byte
@@ -168,9 +170,9 @@ func (p *thermalProbe) LoadProbes(ctx context.Context) error {
 	return nil
 }
 
-// AttachProbes attaches the kprobe program to its hook point.
+// AttachProbes attaches the tracepoint program to thermal/thermal_zone_trip.
 // Idempotent — safe to call after a previous DetachProbes.
-// The ctx parameter is mandated by probes.ProbeProvider but is currently unused — BPF object load and kprobe attach are blocking, non-cancellable calls; ctx is reserved for a future cancellable-load implementation (WR-05, 07-REVIEW.md).
+// The ctx parameter is mandated by probes.ProbeProvider but is currently unused — BPF object load and tracepoint attach are blocking, non-cancellable calls; ctx is reserved for a future cancellable-load implementation (WR-05, 07-REVIEW.md).
 func (p *thermalProbe) AttachProbes(ctx context.Context) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -180,11 +182,11 @@ func (p *thermalProbe) AttachProbes(ctx context.Context) error {
 	if p.link != nil {
 		return nil
 	}
-	kp, err := linkKprobe(kprobeTarget, p.objs.ThermalZoneTripProbe, nil)
+	tp, err := linkTracepoint(tracepointGroup, tracepointName, p.objs.ThermalZoneTripProbe, nil)
 	if err != nil {
-		return fmt.Errorf("attach thermal kprobe %q: %w", kprobeTarget, err)
+		return fmt.Errorf("attach thermal tracepoint %s/%s: %w", tracepointGroup, tracepointName, err)
 	}
-	p.link = kp
+	p.link = tp
 	return nil
 }
 

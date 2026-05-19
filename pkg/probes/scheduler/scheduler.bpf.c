@@ -33,20 +33,17 @@ struct {
 	__uint(max_entries, 256 * 1024);
 } sched_events SEC(".maps");
 
-// kprobe on finish_task_switch: fires on every context switch, after the
-// switch has completed, in the context of the *next* task. prev is the
-// task that was switched away from.
-SEC("kprobe/finish_task_switch")
-int BPF_KPROBE(scheduler_switch, struct task_struct *prev)
+// tracepoint on sched/sched_switch: fires on every context switch.
+// Using tp/sched/sched_switch instead of kprobe/finish_task_switch because
+// finish_task_switch was renamed to finish_task_switch.isra.0 by GCC IPA-SRA
+// optimisation in kernel >=5.14 and is not kprobeable by its plain name.
+// The tracepoint is stable across all kernel versions.
+SEC("tp/sched/sched_switch")
+int scheduler_switch(struct trace_event_raw_sched_switch *ctx)
 {
-	__u32 next_pid = bpf_get_current_pid_tgid() >> 32;
-	__u32 prev_pid = 0;
-	__u64 prev_state = 0;
-
-	if (prev) {
-		prev_pid = BPF_CORE_READ(prev, tgid);
-		prev_state = (__u64)BPF_CORE_READ(prev, __state);
-	}
+	__u32 prev_pid = (__u32)BPF_CORE_READ(ctx, prev_pid);
+	__u32 next_pid = (__u32)BPF_CORE_READ(ctx, next_pid);
+	__u64 prev_state = (__u64)BPF_CORE_READ(ctx, prev_state);
 
 	// Noise reduction: skip switches where both sides are kernel/idle
 	// threads. Keeps the event rate (and the ringbuf pressure) bounded.
@@ -67,7 +64,7 @@ int BPF_KPROBE(scheduler_switch, struct task_struct *prev)
 
 	e->hdr.timestamp_ns   = bpf_ktime_get_ns();
 	e->hdr.pid            = next_pid;
-	e->hdr.tid            = (__u32)bpf_get_current_pid_tgid();
+	e->hdr.tid            = next_pid;
 	e->hdr.framework_type = AI_FRAMEWORK_SCHED_PROBE;
 	e->hdr.event_type     = TIER1_SCHED_SWITCH;
 	e->hdr.cpu_id         = (__u8)bpf_get_smp_processor_id();
@@ -77,9 +74,7 @@ int BPF_KPROBE(scheduler_switch, struct task_struct *prev)
 	e->prev_state  = prev_state;
 	e->runqueue_latency_ns = 0;
 
-	if (prev) {
-		BPF_CORE_READ_STR_INTO(&e->prev_comm, prev, comm);
-	}
+	BPF_CORE_READ_STR_INTO(&e->prev_comm, ctx, prev_comm);
 
 	if (sched_is_voluntary_switch(prev_state)) {
 		e->hdr.event_flags |= SCHED_FLAG_VOLUNTARY;

@@ -79,6 +79,21 @@ func DefaultPrometheusConfig() *PrometheusConfig {
 	}
 }
 
+// cudaCounterSnap holds the last-seen cumulative values from the eBPF CUDA uprobe
+// for a single (pid, deviceID) pair. Used by UpdateMetrics to compute per-interval
+// deltas so we can call CounterVec.Add(delta) instead of GaugeVec.Set(total).
+type cudaCounterSnap struct {
+	TotalAllocBytes     uint64
+	TotalFreeBytes      uint64
+	AllocCount          uint64
+	FreeCount           uint64
+	MemcpyH2DBytes      uint64
+	MemcpyD2HBytes      uint64
+	MemcpyD2DBytes      uint64
+	SyncCount           uint64
+	TotalSyncDurationNs uint64
+}
+
 // prometheusExporterImpl implements PrometheusExporter interface
 type prometheusExporterImpl struct {
 	config  *PrometheusConfig
@@ -124,21 +139,31 @@ type prometheusExporterImpl struct {
 
 	// Process Metrics (eBPF-collected)
 	processGPUMemory   *prometheus.GaugeVec
-	processKernelCount *prometheus.GaugeVec // Changed to Gauge - we report cumulative values from eBPF
-	processMemcpyBytes *prometheus.GaugeVec // Changed to Gauge - we report cumulative values from eBPF
+	processKernelCount *prometheus.CounterVec // BUG-GAUGE fix: cumulative eBPF value → Counter
+	processMemcpyBytes *prometheus.CounterVec // BUG-GAUGE fix: cumulative eBPF value → Counter
 
 	// CUDA Uprobe Metrics (detailed CUDA runtime tracing)
-	cudaTotalAllocBytes   *prometheus.GaugeVec
-	cudaTotalFreeBytes    *prometheus.GaugeVec
-	cudaActiveAllocBytes  *prometheus.GaugeVec
-	cudaAllocCount        *prometheus.GaugeVec
-	cudaFreeCount         *prometheus.GaugeVec
-	cudaMemcpyH2DBytes    *prometheus.GaugeVec
-	cudaMemcpyD2HBytes    *prometheus.GaugeVec
-	cudaMemcpyD2DBytes    *prometheus.GaugeVec
-	cudaSyncCount         *prometheus.GaugeVec
-	cudaSyncDurationTotal *prometheus.GaugeVec
-	cudaActiveAllocs      *prometheus.GaugeVec
+	// BUG-GAUGE fix: all "Cumulative" metrics changed from GaugeVec to CounterVec.
+	// Gauges cannot increase-only; PromQL rate() on a Gauge gives wrong results
+	// when the agent restarts and the Gauge jumps from 0 back to the eBPF cumulative total.
+	cudaTotalAllocBytes   *prometheus.CounterVec
+	cudaTotalFreeBytes    *prometheus.CounterVec
+	cudaActiveAllocBytes  *prometheus.GaugeVec  // truly instantaneous — stays Gauge
+	cudaAllocCount        *prometheus.CounterVec
+	cudaFreeCount         *prometheus.CounterVec
+	cudaMemcpyH2DBytes    *prometheus.CounterVec
+	cudaMemcpyD2HBytes    *prometheus.CounterVec
+	cudaMemcpyD2DBytes    *prometheus.CounterVec
+	cudaSyncCount         *prometheus.CounterVec
+	cudaSyncDurationTotal *prometheus.CounterVec
+	cudaActiveAllocs      *prometheus.GaugeVec   // truly instantaneous — stays Gauge
+
+	// Delta-tracking maps for Counter metrics.
+	// Prometheus Counter only supports .Add(delta); we track the last-seen eBPF
+	// cumulative value per label-set so we can compute delta = new − prev.
+	prevStatsMu   sync.Mutex
+	prevProcStats map[string]uint64           // key "pid_deviceId" → last KernelLaunches
+	prevCUDAStats map[string]*cudaCounterSnap // key "pid_deviceId" → last snapshot
 
 	// Agent Metrics
 	agentCollectionDuration *prometheus.HistogramVec
@@ -201,9 +226,11 @@ func NewPrometheusExporterReal(config *PrometheusConfig) (PrometheusExporter, er
 	}
 
 	e := &prometheusExporterImpl{
-		config:     config,
-		instanceID: config.InstanceID,
-		activePIDs: make(map[string]bool),
+		config:        config,
+		instanceID:    config.InstanceID,
+		activePIDs:    make(map[string]bool),
+		prevProcStats: make(map[string]uint64),
+		prevCUDAStats: make(map[string]*cudaCounterSnap),
 	}
 
 	e.initMetrics()
@@ -399,39 +426,39 @@ func (e *prometheusExporterImpl) initMetrics() {
 		[]string{"instance", "pid", "device_id", "pod_name", "namespace"},
 	)
 
-	e.processKernelCount = prometheus.NewGaugeVec(
-		prometheus.GaugeOpts{
+	e.processKernelCount = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
 			Namespace: ns,
 			Name:      "ebpf_kernel_launches",
-			Help:      "Cumulative CUDA kernel launches by process (eBPF)",
+			Help:      "Total CUDA kernel launches by process (eBPF, cumulative)",
 		},
 		[]string{"instance", "pid", "device_id", "pod_name", "namespace"},
 	)
 
-	e.processMemcpyBytes = prometheus.NewGaugeVec(
-		prometheus.GaugeOpts{
+	e.processMemcpyBytes = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
 			Namespace: ns,
 			Name:      "ebpf_memcpy_bytes",
-			Help:      "Cumulative bytes transferred via cudaMemcpy by process (eBPF)",
+			Help:      "Total bytes transferred via cudaMemcpy by process (eBPF, cumulative)",
 		},
 		[]string{"instance", "pid", "device_id", "pod_name", "namespace"},
 	)
 
 	// CUDA Uprobe Metrics - detailed runtime API tracing
-	e.cudaTotalAllocBytes = prometheus.NewGaugeVec(
-		prometheus.GaugeOpts{
+	e.cudaTotalAllocBytes = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
 			Namespace: ns,
 			Name:      "cuda_total_alloc_bytes",
-			Help:      "Cumulative CUDA memory allocated by process (bytes)",
+			Help:      "Total CUDA memory allocated by process (bytes, cumulative)",
 		},
 		[]string{"instance", "pid", "device_id", "pod_name", "namespace"},
 	)
 
-	e.cudaTotalFreeBytes = prometheus.NewGaugeVec(
-		prometheus.GaugeOpts{
+	e.cudaTotalFreeBytes = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
 			Namespace: ns,
 			Name:      "cuda_total_free_bytes",
-			Help:      "Cumulative CUDA memory freed by process (bytes)",
+			Help:      "Total CUDA memory freed by process (bytes, cumulative)",
 		},
 		[]string{"instance", "pid", "device_id", "pod_name", "namespace"},
 	)
@@ -445,65 +472,65 @@ func (e *prometheusExporterImpl) initMetrics() {
 		[]string{"instance", "pid", "device_id", "pod_name", "namespace"},
 	)
 
-	e.cudaAllocCount = prometheus.NewGaugeVec(
-		prometheus.GaugeOpts{
+	e.cudaAllocCount = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
 			Namespace: ns,
 			Name:      "cuda_alloc_count",
-			Help:      "Number of CUDA memory allocation calls by process",
+			Help:      "Total CUDA memory allocation calls by process (cumulative)",
 		},
 		[]string{"instance", "pid", "device_id", "pod_name", "namespace"},
 	)
 
-	e.cudaFreeCount = prometheus.NewGaugeVec(
-		prometheus.GaugeOpts{
+	e.cudaFreeCount = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
 			Namespace: ns,
 			Name:      "cuda_free_count",
-			Help:      "Number of CUDA memory free calls by process",
+			Help:      "Total CUDA memory free calls by process (cumulative)",
 		},
 		[]string{"instance", "pid", "device_id", "pod_name", "namespace"},
 	)
 
-	e.cudaMemcpyH2DBytes = prometheus.NewGaugeVec(
-		prometheus.GaugeOpts{
+	e.cudaMemcpyH2DBytes = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
 			Namespace: ns,
 			Name:      "cuda_memcpy_h2d_bytes",
-			Help:      "Cumulative bytes copied Host-to-Device by process",
+			Help:      "Total bytes copied Host-to-Device by process (cumulative)",
 		},
 		[]string{"instance", "pid", "device_id", "pod_name", "namespace"},
 	)
 
-	e.cudaMemcpyD2HBytes = prometheus.NewGaugeVec(
-		prometheus.GaugeOpts{
+	e.cudaMemcpyD2HBytes = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
 			Namespace: ns,
 			Name:      "cuda_memcpy_d2h_bytes",
-			Help:      "Cumulative bytes copied Device-to-Host by process",
+			Help:      "Total bytes copied Device-to-Host by process (cumulative)",
 		},
 		[]string{"instance", "pid", "device_id", "pod_name", "namespace"},
 	)
 
-	e.cudaMemcpyD2DBytes = prometheus.NewGaugeVec(
-		prometheus.GaugeOpts{
+	e.cudaMemcpyD2DBytes = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
 			Namespace: ns,
 			Name:      "cuda_memcpy_d2d_bytes",
-			Help:      "Cumulative bytes copied Device-to-Device by process",
+			Help:      "Total bytes copied Device-to-Device by process (cumulative)",
 		},
 		[]string{"instance", "pid", "device_id", "pod_name", "namespace"},
 	)
 
-	e.cudaSyncCount = prometheus.NewGaugeVec(
-		prometheus.GaugeOpts{
+	e.cudaSyncCount = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
 			Namespace: ns,
 			Name:      "cuda_sync_count",
-			Help:      "Number of CUDA synchronization calls by process",
+			Help:      "Total CUDA synchronization calls by process (cumulative)",
 		},
 		[]string{"instance", "pid", "device_id", "pod_name", "namespace"},
 	)
 
-	e.cudaSyncDurationTotal = prometheus.NewGaugeVec(
-		prometheus.GaugeOpts{
+	e.cudaSyncDurationTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
 			Namespace: ns,
 			Name:      "cuda_sync_duration_total_ns",
-			Help:      "Total CUDA synchronization duration in nanoseconds by process",
+			Help:      "Total CUDA synchronization duration in nanoseconds by process (cumulative)",
 		},
 		[]string{"instance", "pid", "device_id", "pod_name", "namespace"},
 	)
@@ -935,7 +962,15 @@ func (e *prometheusExporterImpl) UpdateMetrics(gpuMetrics map[int]*GPUMetrics, p
 		// (single agent), deviceID and namespace are bounded surfaces.
 		if e.processGuard.Allow(pid, podName) {
 			e.processGPUMemory.WithLabelValues(e.instanceID, pid, deviceID, podName, namespace).Set(float64(metrics.GPUMemoryAllocated))
-			e.processKernelCount.WithLabelValues(e.instanceID, pid, deviceID, podName, namespace).Set(float64(metrics.KernelLaunches))
+
+			// BUG-GAUGE fix: Counter requires Add(delta), not Set(total).
+			e.prevStatsMu.Lock()
+			prevKL := e.prevProcStats[pidKey]
+			if metrics.KernelLaunches > prevKL {
+				e.processKernelCount.WithLabelValues(e.instanceID, pid, deviceID, podName, namespace).Add(float64(metrics.KernelLaunches - prevKL))
+			}
+			e.prevProcStats[pidKey] = metrics.KernelLaunches
+			e.prevStatsMu.Unlock()
 		}
 
 		// Note: MemcpyBytes not yet implemented in eBPF collector
@@ -977,16 +1012,43 @@ func (e *prometheusExporterImpl) UpdateMetrics(gpuMetrics map[int]*GPUMetrics, p
 		// block; sharing processGuard's cap (single 1024 budget for the
 		// entire workload-PID-driven explosion across both families).
 		if e.processGuard.Allow(pidStr, podName) {
-			e.cudaTotalAllocBytes.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.TotalAllocBytes))
-			e.cudaTotalFreeBytes.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.TotalFreeBytes))
+			// BUG-GAUGE fix: cumulative metrics are now CounterVec.
+			// Compute per-interval deltas against the previous snapshot.
+			e.prevStatsMu.Lock()
+			prev, exists := e.prevCUDAStats[pidKey]
+			if !exists {
+				prev = &cudaCounterSnap{}
+				e.prevCUDAStats[pidKey] = prev
+			}
+			labels := []string{e.instanceID, pidStr, deviceID, podName, namespace}
+			addDelta := func(cv *prometheus.CounterVec, cur, p uint64) {
+				if cur > p {
+					cv.WithLabelValues(labels...).Add(float64(cur - p))
+				}
+			}
+			addDelta(e.cudaTotalAllocBytes, cudaStat.TotalAllocBytes, prev.TotalAllocBytes)
+			addDelta(e.cudaTotalFreeBytes, cudaStat.TotalFreeBytes, prev.TotalFreeBytes)
+			addDelta(e.cudaAllocCount, cudaStat.AllocCount, prev.AllocCount)
+			addDelta(e.cudaFreeCount, cudaStat.FreeCount, prev.FreeCount)
+			addDelta(e.cudaMemcpyH2DBytes, cudaStat.MemcpyH2DBytes, prev.MemcpyH2DBytes)
+			addDelta(e.cudaMemcpyD2HBytes, cudaStat.MemcpyD2HBytes, prev.MemcpyD2HBytes)
+			addDelta(e.cudaMemcpyD2DBytes, cudaStat.MemcpyD2DBytes, prev.MemcpyD2DBytes)
+			addDelta(e.cudaSyncCount, cudaStat.SyncCount, prev.SyncCount)
+			addDelta(e.cudaSyncDurationTotal, cudaStat.TotalSyncDurationNs, prev.TotalSyncDurationNs)
+			// Update snapshot
+			prev.TotalAllocBytes = cudaStat.TotalAllocBytes
+			prev.TotalFreeBytes = cudaStat.TotalFreeBytes
+			prev.AllocCount = cudaStat.AllocCount
+			prev.FreeCount = cudaStat.FreeCount
+			prev.MemcpyH2DBytes = cudaStat.MemcpyH2DBytes
+			prev.MemcpyD2HBytes = cudaStat.MemcpyD2HBytes
+			prev.MemcpyD2DBytes = cudaStat.MemcpyD2DBytes
+			prev.SyncCount = cudaStat.SyncCount
+			prev.TotalSyncDurationNs = cudaStat.TotalSyncDurationNs
+			e.prevStatsMu.Unlock()
+
+			// Instantaneous gauges (can go up and down):
 			e.cudaActiveAllocBytes.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.ActiveAllocBytes))
-			e.cudaAllocCount.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.AllocCount))
-			e.cudaFreeCount.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.FreeCount))
-			e.cudaMemcpyH2DBytes.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.MemcpyH2DBytes))
-			e.cudaMemcpyD2HBytes.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.MemcpyD2HBytes))
-			e.cudaMemcpyD2DBytes.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.MemcpyD2DBytes))
-			e.cudaSyncCount.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.SyncCount))
-			e.cudaSyncDurationTotal.WithLabelValues(e.instanceID, pidStr, deviceID, podName, namespace).Set(float64(cudaStat.TotalSyncDurationNs))
 
 			// Count active allocations (we'll need to get this from the monitor)
 			// For now, we can estimate: allocCount - freeCount

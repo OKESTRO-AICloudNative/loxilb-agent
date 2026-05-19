@@ -405,11 +405,11 @@ func withSwappedRingbufNewReader(t *testing.T, stub func(*ebpf.Map) (*ringbuf.Re
 	ringbufNewReader = stub
 }
 
-func withSwappedLinkKprobe(t *testing.T, stub func(string, *ebpf.Program, *link.KprobeOptions) (kprobeLink, error)) {
+func withSwappedLinkTracepoint(t *testing.T, stub func(string, string, *ebpf.Program, *link.TracepointOptions) (kprobeLink, error)) {
 	t.Helper()
-	orig := linkKprobe
-	t.Cleanup(func() { linkKprobe = orig })
-	linkKprobe = stub
+	orig := linkTracepoint
+	t.Cleanup(func() { linkTracepoint = orig })
+	linkTracepoint = stub
 }
 
 // TestThermalProbe_LoadProbes_Success verifies the happy-path LoadProbes
@@ -454,12 +454,12 @@ func TestThermalProbe_AttachProbes_NotLoaded(t *testing.T) {
 	require.Contains(t, err.Error(), "not loaded")
 }
 
-// TestThermalProbe_AttachProbes_KprobeError verifies the kprobe error wrap.
+// TestThermalProbe_AttachProbes_KprobeError verifies the tracepoint error wrap.
 func TestThermalProbe_AttachProbes_KprobeError(t *testing.T) {
 	withSwappedBPFLoader(t, func(_ interface{}, _ *ebpf.CollectionOptions) error { return nil })
 	withSwappedRingbufNewReader(t, func(_ *ebpf.Map) (*ringbuf.Reader, error) { return nil, nil })
 	sentinel := errors.New("kprobe attach failed")
-	withSwappedLinkKprobe(t, func(_ string, _ *ebpf.Program, _ *link.KprobeOptions) (kprobeLink, error) {
+	withSwappedLinkTracepoint(t, func(_ string, _ string, _ *ebpf.Program, _ *link.TracepointOptions) (kprobeLink, error) {
 		return nil, sentinel
 	})
 
@@ -468,7 +468,7 @@ func TestThermalProbe_AttachProbes_KprobeError(t *testing.T) {
 
 	err := p.AttachProbes(context.Background())
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "attach thermal kprobe")
+	require.Contains(t, err.Error(), "attach thermal tracepoint")
 	require.ErrorIs(t, err, sentinel)
 	require.Nil(t, p.link)
 }
@@ -481,7 +481,7 @@ func TestThermalProbe_AttachProbes_Success(t *testing.T) {
 
 	fake := &fakeKprobeLink{}
 	var kprobeCalls int32
-	withSwappedLinkKprobe(t, func(_ string, _ *ebpf.Program, _ *link.KprobeOptions) (kprobeLink, error) {
+	withSwappedLinkTracepoint(t, func(_ string, _ string, _ *ebpf.Program, _ *link.TracepointOptions) (kprobeLink, error) {
 		atomic.AddInt32(&kprobeCalls, 1)
 		return fake, nil
 	})

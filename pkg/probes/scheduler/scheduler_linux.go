@@ -67,20 +67,25 @@ var ringbufNewReader = ringbuf.NewReader
 // loadSchedTraceObjects (bpf2go-generated); tests may override.
 var bpfLoadObjects = loadSchedTraceObjects
 
-// linkKprobe is the package-private factory indirection enabling
-// test injection of link.Kprobe. Production code uses link.Kprobe;
+// linkTracepoint is the package-private factory indirection enabling
+// test injection of link.Tracepoint. Production code uses link.Tracepoint;
 // tests may override to return a fake kprobeLink. The adapter pattern
-// is needed because the production link.Kprobe returns link.Link (which
+// is needed because the production link.Tracepoint returns link.Link (which
 // has an unexported isLink() method) — we narrow to kprobeLink at the
 // seam so tests can inject a Close-only fake.
-var linkKprobe = func(symbol string, prog *ebpf.Program, opts *link.KprobeOptions) (kprobeLink, error) {
-	return link.Kprobe(symbol, prog, opts)
+//
+// BUG-SCHED fix: the scheduler probe previously used kprobe/finish_task_switch,
+// which fails on kernel >=5.14 where GCC IPA-SRA renames the function to
+// finish_task_switch.isra.0. The tp/sched/sched_switch tracepoint is stable
+// across all kernel versions and replaces the kprobe approach.
+var linkTracepoint = func(group, name string, prog *ebpf.Program, opts *link.TracepointOptions) (kprobeLink, error) {
+	return link.Tracepoint(group, name, prog, opts)
 }
 
-// kprobeTarget is the kernel function the scheduler probe attaches to.
-// finish_task_switch runs after a context switch completes, in the
-// context of the next task — the same hook scheduler.bpf.c uses.
-const kprobeTarget = "finish_task_switch"
+// tracepointGroup and tracepointName identify the sched_switch tracepoint
+// that scheduler.bpf.c attaches to.
+const tracepointGroup = "sched"
+const tracepointName = "sched_switch"
 
 // switchEventSize is the wire size of struct sched_switch_event from
 // gpu-ebpf/headers/common_probe_events.h: a 32-byte tier1_event_header
@@ -166,9 +171,9 @@ func (p *schedulerProbe) LoadProbes(ctx context.Context) error {
 	return nil
 }
 
-// AttachProbes attaches the kprobe program to its hook point.
+// AttachProbes attaches the tracepoint program to sched/sched_switch.
 // Idempotent — safe to call after a previous DetachProbes.
-// The ctx parameter is mandated by probes.ProbeProvider but is currently unused — BPF object load and kprobe attach are blocking, non-cancellable calls; ctx is reserved for a future cancellable-load implementation (WR-05, 07-REVIEW.md).
+// The ctx parameter is mandated by probes.ProbeProvider but is currently unused — BPF object load and tracepoint attach are blocking, non-cancellable calls; ctx is reserved for a future cancellable-load implementation (WR-05, 07-REVIEW.md).
 func (p *schedulerProbe) AttachProbes(ctx context.Context) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -178,11 +183,11 @@ func (p *schedulerProbe) AttachProbes(ctx context.Context) error {
 	if p.link != nil {
 		return nil
 	}
-	kp, err := linkKprobe(kprobeTarget, p.objs.SchedulerSwitch, nil)
+	tp, err := linkTracepoint(tracepointGroup, tracepointName, p.objs.SchedulerSwitch, nil)
 	if err != nil {
-		return fmt.Errorf("attach scheduler kprobe %q: %w", kprobeTarget, err)
+		return fmt.Errorf("attach scheduler tracepoint %s/%s: %w", tracepointGroup, tracepointName, err)
 	}
-	p.link = kp
+	p.link = tp
 	return nil
 }
 
