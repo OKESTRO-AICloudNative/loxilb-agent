@@ -916,6 +916,29 @@ func (o *Options) Validate() error {
 					fmt.Errorf("invalid probe category '%s': must be one of network, scheduler, memory, thermal, all", cat))
 			}
 		}
+
+		// BUG-PROBEINIT fix part 2: propagate ProbeCategories to per-probe
+		// Enabled flags so pkg/probes/* ProbeProviders get registered in main.go.
+		// This ensures --probe-categories=scheduler,thermal activates the
+		// self-contained pkg/probes/scheduler and pkg/probes/thermal providers
+		// without requiring --probes-scheduler-enabled=true as a separate flag.
+		for _, cat := range o.ProbeCategories {
+			switch cat {
+			case "scheduler":
+				o.Probes.Scheduler.Enabled = true
+			case "memory":
+				o.Probes.Memory.Enabled = true
+			case "thermal":
+				o.Probes.Thermal.Enabled = true
+			case "network":
+				o.Probes.Network.Enabled = true
+			case "all":
+				o.Probes.Scheduler.Enabled = true
+				o.Probes.Memory.Enabled = true
+				o.Probes.Thermal.Enabled = true
+				o.Probes.Network.Enabled = true
+			}
+		}
 	}
 
 	// --- Phase 6 SEC-01 D-07 cross-field TLS rules ---
