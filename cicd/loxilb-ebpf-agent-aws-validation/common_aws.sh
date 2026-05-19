@@ -360,11 +360,23 @@ fault_deny_cap_bpf() {
 # Spawn N short-lived CUDA processes to flood {pid, kernel_name} cardinality
 fault_cardinality_flood() {
   local n="$1"; local count="${2:-2000}"; local var="EP${n}_PUB"; local ep_pub="${!var}"
-  ssh "${SSH_OPTS[@]}" ubuntu@"$ep_pub" \
-    "for i in \$(seq 1 $count); do
-       docker run --rm --gpus all $VLLM_IMAGE \
-         python -c 'import torch; x=torch.zeros(1).cuda(); del x' >/dev/null 2>&1 &
-     done; wait" || true
+  # Run in batches of 20 to avoid overwhelming Docker daemon / exhausting GPU
+  # context slots. 500 concurrent GPU containers would crash a g5.xlarge.
+  local batch=20
+  ssh "${SSH_OPTS[@]}" ubuntu@"$ep_pub" bash -s -- "$count" "$batch" "$VLLM_IMAGE" << 'REMOTE'
+    count=$1; batch=$2; img=$3
+    spawned=0
+    while (( spawned < count )); do
+      chunk=$(( count - spawned < batch ? count - spawned : batch ))
+      for j in $(seq 1 $chunk); do
+        docker run --rm --gpus all "$img" \
+          python -c 'import torch; x=torch.zeros(1).cuda(); del x' >/dev/null 2>&1 &
+      done
+      wait
+      spawned=$(( spawned + chunk ))
+    done
+REMOTE
+  true
 }
 
 # ===========================================================================
