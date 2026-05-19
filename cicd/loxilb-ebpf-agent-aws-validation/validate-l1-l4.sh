@@ -586,12 +586,11 @@ if [[ ${WITH_ACCURACY_CHECK} -eq 1 ]]; then
     | tr -d ' \r')
   PRE_CUDA_KERNEL=${PRE_CUDA_KERNEL:-0}
 
-  # NOTE: PRE_CUDA_ALLOC snapshot intentionally removed.
-  # PyTorch's CUDA caching allocator uses cuMemAlloc (CUDA Driver API, libcuda.so)
-  # NOT cudaMalloc (CUDA Runtime API, libcudart.so). Our uprobes only cover
-  # the Runtime API. vLLM also pre-allocates ALL GPU memory during warmup (CUDA
-  # graph capture) before the agent starts, so cuda_alloc_count is always 0
-  # during steady-state inference. See docs/METRIC/METRIC_DATA_CORRECTNESS_ANALYSIS.md.
+  # NOTE: PRE_CUDA_ALLOC snapshot not needed — D-04 uses absolute count > 0, not delta.
+  # Phase 09.7 (GAP-09.6-01): Driver API uprobes (cuMemAlloc_v2 in libcuda.so) are now
+  # active. The sweep restarts vLLM AFTER the agent attaches (Path A) so cuMemAlloc_v2
+  # calls during model loading are captured. Steady-state inference reuses the pool,
+  # so a monotonic delta check would always be 0. Absolute > 0 confirms the probe fired.
 
   # ── Fire 100 inference requests ───────────────────────────────────────────
   echo "  Sending 100 inference requests to :8100/v1/completions (Qwen3-0.6B)..."
@@ -654,20 +653,20 @@ if [[ ${WITH_ACCURACY_CHECK} -eq 1 ]]; then
     | tr -d ' \r')
   CUDA_ACTIVE_ALLOC=${CUDA_ACTIVE_ALLOC:-0}
 
+  # D-04: NVML device-0 memory used (for ±80% tolerance check on cuda_active_alloc_bytes)
+  NVML_MEM_USED=$(ssh_x "curl -sf --max-time 5 'http://localhost:9090/metrics' \
+    | awk '/^loxilb_agent_gpu_memory_used_bytes.*device=\"0\"/ { print \$NF; exit }'" \
+    | tr -d ' \r')
+  NVML_MEM_USED=${NVML_MEM_USED:-0}
+
   echo "  cuda_kernel_launches:   ${CUDA_KERNEL_LAUNCHES}"
   echo "  cuda_memcpy_h2d_bytes:  ${CUDA_MEMCPY_H2D}"
-  echo "  cuda_alloc_count:       ${CUDA_ALLOC_COUNT}  (expected 0 — see note)"
-  echo "  cuda_active_alloc_bytes:${CUDA_ACTIVE_ALLOC}  (expected 0 — see note)"
-  echo ""
-  echo "  NOTE: cuda_alloc_count and cuda_active_alloc_bytes are ALWAYS 0 for"
-  echo "  vLLM/PyTorch workloads. PyTorch's caching allocator routes all GPU"
-  echo "  memory through the CUDA Driver API (cuMemAlloc/cuMemCreate in"
-  echo "  libcuda.so), bypassing the Runtime API (cudaMalloc in libcudart.so)"
-  echo "  that our uprobes are attached to. Additionally, vLLM pre-allocates"
-  echo "  the entire KV cache via CUDA graph capture before the agent starts,"
-  echo "  so zero new allocations occur during steady-state inference."
-  echo "  Reference: docs/METRIC/METRIC_DATA_CORRECTNESS_ANALYSIS.md"
-  echo "  Reference (experience): F-03 / vLLM pip-bundled CUDA custom path"
+  echo "  cuda_alloc_count:       ${CUDA_ALLOC_COUNT}"
+  echo "  cuda_active_alloc_bytes:${CUDA_ACTIVE_ALLOC}"
+  echo "  nvml_gpu_memory_used:   ${NVML_MEM_USED}"
+
+  # CUDA Driver API probes are now active (Phase 09.7, GAP-09.6-01 fixed).
+  # Assertions below verify cuMemAlloc_v2 uprobe fires during vLLM inference.
 
   # D-04 checks for Runtime API probes that DO fire under vLLM:
   # cudaLaunchKernel and cudaMemcpy still use the Runtime API.
@@ -680,8 +679,22 @@ if [[ ${WITH_ACCURACY_CHECK} -eq 1 ]]; then
   assert "cuda_memcpy_h2d_bytes > 0 (cudaMemcpy H2D Runtime API uprobe firing)" \
     "[[ ${CUDA_MEMCPY_H2D} -gt 0 ]]"
 
-  # cuda_alloc_count == 0 is the documented and expected behaviour for vLLM.
-  # No assertion; diagnostic value printed above.
+  # D-04 Driver API probe assertions (Phase 09.7 — GAP-09.6-01 closure).
+  # Absolute count > 0: cuMemAlloc_v2 uprobe must have fired during vLLM model load.
+  assert "cuda_alloc_count > 0 (Driver API cuMemAlloc_v2 uprobe firing)" \
+    "[[ ${CUDA_ALLOC_COUNT} -gt 0 ]]"
+
+  # cuda_active_alloc_bytes within ±80% of NVML gpu_memory_used_bytes.
+  # The gap is expected: vLLM pre-allocates KV-cache before the agent restarts vLLM
+  # in Path A; agent sees startup allocs but not prior warmup runs.
+  if [[ ${NVML_MEM_USED} -gt 0 && ${CUDA_ACTIVE_ALLOC} -gt 0 ]]; then
+    LOW_BOUND=$(( NVML_MEM_USED * 20 / 100 ))
+    HIGH_BOUND=$(( NVML_MEM_USED * 180 / 100 ))
+    assert "cuda_active_alloc_bytes within ±80% of NVML gpu_memory_used_bytes (D-04)" \
+      "[[ ${CUDA_ACTIVE_ALLOC} -ge ${LOW_BOUND} && ${CUDA_ACTIVE_ALLOC} -le ${HIGH_BOUND} ]]"
+  else
+    echo "  [INFO] Skipping ±80% tolerance check: active_alloc=${CUDA_ACTIVE_ALLOC} nvml=${NVML_MEM_USED} (vLLM pre-alloc gap expected)"
+  fi
 
 fi  # end WITH_ACCURACY_CHECK L6 block
 
