@@ -78,8 +78,9 @@ ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt
 # CUDA keyring already installed above; just install the dev headers/stubs.
 # Skip full cuda-toolkit (~8GB) and use only the cudart dev package.
 apt-get install -y cuda-cudart-dev-12-6 cuda-crt-12-6 || apt-get install -y cuda-toolkit-12-6
-# Add CUDA stubs to ldconfig so -lcuda resolves at link time
+# Add CUDA stubs + runtime lib to ldconfig so -lcuda and -lcudart resolve at link time
 echo '/usr/local/cuda/lib64/stubs' > /etc/ld.so.conf.d/cuda-stubs.conf
+echo '/usr/local/cuda-12.6/targets/x86_64-linux/lib' > /etc/ld.so.conf.d/cuda-12.6.conf
 ldconfig
 
 # --- Pre-pull vLLM image (public, no auth needed; ~20GB, 10-15 min) ---
