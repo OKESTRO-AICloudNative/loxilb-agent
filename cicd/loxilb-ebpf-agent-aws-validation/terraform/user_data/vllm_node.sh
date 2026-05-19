@@ -38,14 +38,17 @@ systemctl enable docker
 apt-get install -y ubuntu-drivers-common
 ubuntu-drivers install
 
-# --- NVIDIA Container Toolkit ---
-distribution=$(. /etc/os-release; echo $ID$VERSION_ID)
-curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey \
-  | gpg --batch --yes --no-tty --dearmor -o /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg
-curl -s -L https://nvidia.github.io/libnvidia-container/$distribution/libnvidia-container.list \
-  | sed 's#deb https://#deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://#g' \
-  | tee /etc/apt/sources.list.d/nvidia-container-toolkit.list
+# --- NVIDIA CUDA keyring (covers both nvidia-container-toolkit AND CUDA dev libs) ---
+# GitHub Pages at nvidia.github.io/libnvidia-container/* serves 404/HTML for all
+# distribution paths including ubuntu24.04 and stable/deb/{arch}. Use the CUDA
+# keyring from developer.download.nvidia.com instead — it hosts nvidia-container-toolkit.
+curl -fsSL "https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/cuda-keyring_1.1-1_all.deb" \
+  -o /tmp/cuda-keyring.deb
+dpkg -i /tmp/cuda-keyring.deb
+rm -f /tmp/cuda-keyring.deb
 apt-get update
+
+# --- NVIDIA Container Toolkit (from CUDA repo) ---
 apt-get install -y nvidia-container-toolkit
 nvidia-ctk runtime configure --runtime=docker
 systemctl restart docker
@@ -71,16 +74,9 @@ rm -f "/tmp/${GO_TARBALL}"
 ln -sf /usr/local/go/bin/go /usr/local/bin/go
 ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt
 
-# --- CUDA toolkit for agent build (headers + stub libs for -lcuda -lcudart) ---
-# Ubuntu 24.04: nvidia-cuda-dev is not in system repos; use NVIDIA CUDA keyring.
-# The NVIDIA Container Toolkit keyring (above) does not include cuda-toolkit;
-# a separate cuda-keyring package is needed.
-curl -fsSL "https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/cuda-keyring_1.1-1_all.deb" \
-  -o /tmp/cuda-keyring.deb
-dpkg -i /tmp/cuda-keyring.deb
-rm -f /tmp/cuda-keyring.deb
-apt-get update
-# Install only the compiler and dev headers/stubs (skip full toolkit to save ~2GB)
+# --- CUDA dev stubs for agent build (CGO_LDFLAGS -lcuda/-lcudart) ---
+# CUDA keyring already installed above; just install the dev headers/stubs.
+# Skip full cuda-toolkit (~8GB) and use only the cudart dev package.
 apt-get install -y cuda-cudart-dev-12-6 cuda-crt-12-6 || apt-get install -y cuda-toolkit-12-6
 # Add CUDA stubs to ldconfig so -lcuda resolves at link time
 echo '/usr/local/cuda/lib64/stubs' > /etc/ld.so.conf.d/cuda-stubs.conf
