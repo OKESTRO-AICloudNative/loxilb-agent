@@ -108,18 +108,24 @@ header() {
 assert() {
   local label="$1"; local condition="$2"
   case "${LAYER}" in
-    L1) L1_TOTAL=$((L1_TOTAL+1)) ;;
-    L2) L2_TOTAL=$((L2_TOTAL+1)) ;;
-    L3) L3_TOTAL=$((L3_TOTAL+1)) ;;
-    L4) L4_TOTAL=$((L4_TOTAL+1)) ;;
+    L1)     L1_TOTAL=$((L1_TOTAL+1))         ;;
+    L2)     L2_TOTAL=$((L2_TOTAL+1))         ;;
+    L3)     L3_TOTAL=$((L3_TOTAL+1))         ;;
+    L4)     L4_TOTAL=$((L4_TOTAL+1))         ;;
+    L5)     L5_TOTAL=$((L5_TOTAL+1))         ;;
+    L6)     L6_TOTAL=$((L6_TOTAL+1))         ;;
+    HEALTH) HEALTH_TOTAL=$((HEALTH_TOTAL+1)) ;;
   esac
   if eval "${condition}"; then
     echo "  ✅ ${label}"
     case "${LAYER}" in
-      L1) L1_PASS=$((L1_PASS+1)) ;;
-      L2) L2_PASS=$((L2_PASS+1)) ;;
-      L3) L3_PASS=$((L3_PASS+1)) ;;
-      L4) L4_PASS=$((L4_PASS+1)) ;;
+      L1)     L1_PASS=$((L1_PASS+1))         ;;
+      L2)     L2_PASS=$((L2_PASS+1))         ;;
+      L3)     L3_PASS=$((L3_PASS+1))         ;;
+      L4)     L4_PASS=$((L4_PASS+1))         ;;
+      L5)     L5_PASS=$((L5_PASS+1))         ;;
+      L6)     L6_PASS=$((L6_PASS+1))         ;;
+      HEALTH) HEALTH_PASS=$((HEALTH_PASS+1)) ;;
     esac
   else
     echo "  ❌ ${label}"
@@ -127,11 +133,27 @@ assert() {
   fi
 }
 
+# assert_within_pct LABEL VAL REF PCT
+#   Asserts |VAL - REF| / REF <= PCT/100 using awk for floating-point arithmetic.
+#   When REF == 0: passes iff VAL == 0 (avoids divide-by-zero).
+assert_within_pct() {
+  local label="$1" val="$2" ref="$3" pct="$4"
+  local ok
+  ok=$(awk -v v="${val}" -v r="${ref}" -v p="${pct}" '
+    BEGIN {
+      if (r == 0) { print (v == 0 ? 1 : 0); exit }
+      diff = (v > r ? v - r : r - v) / r * 100
+      print (diff <= p ? 1 : 0)
+    }')
+  assert "${label} (val=${val}, ref=${ref}, tol=\u00b1${pct}%)" "[[ ${ok} -eq 1 ]]"
+}
+
 # ── intro ────────────────────────────────────────────────────────────────────
 header "Phase 8 Validation Pyramid — L1 → L4"
 echo "  Target:     ${SSH_DST}"
 echo "  Workdir:    ${REMOTE_PATH}"
-echo "  L4 markers: $( [[ ${WITH_MARKERS} -eq 1 ]] && echo ENABLED || echo disabled )"
+echo "  L4 markers: $( [[ ${WITH_MARKERS}        -eq 1 ]] && echo ENABLED || echo disabled )"
+echo "  Accuracy:   $( [[ ${WITH_ACCURACY_CHECK} -eq 1 ]] && echo ENABLED || echo disabled )"
 echo "  Skip L2:    $( [[ ${SKIP_L2} -eq 1 ]] && echo yes || echo no )"
 
 # ── prerequisite: binary exists ──────────────────────────────────────────────
