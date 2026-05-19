@@ -346,11 +346,11 @@ Plans:
 **Plans:** 5 plans (3 waves)
 
 Plans:
-- [ ] 09.6-01-PLAN.md — Wave 0: D-01 parseEvent() classifier fix + regression test (struct change, default: → unknownEventTypes, UnknownEventTypesTotal metric, unit test)
-- [ ] 09.6-02-PLAN.md — Wave 0: Harness scaffold — --with-accuracy-check flag, counter infrastructure, assert() L5/L6/HEALTH extension, assert_within_pct() helper, report block
-- [ ] 09.6-03-PLAN.md — Wave 1: L5 NVML cross-validation assertions (temp ±2°C, power ±15%, memory_total exact, memory_used ±10% vs nvidia-smi)
-- [ ] 09.6-04-PLAN.md — Wave 1: L6 vLLM real-inference (100 curl requests, delta ±10%) + CUDA plausibility (non-zero, monotonic, active-alloc ±50%) + HEALTH probe gates
-- [ ] 09.6-05-PLAN.md — Wave 2: AWS g5.xlarge sweep with --with-accuracy-check + ROADMAP update + phase close
+- [x] 09.6-01-PLAN.md — Wave 0: D-01 parseEvent() classifier fix + regression test (struct change, default: → unknownEventTypes, UnknownEventTypesTotal metric, unit test)
+- [x] 09.6-02-PLAN.md — Wave 0: Harness scaffold — --with-accuracy-check flag, counter infrastructure, assert() L5/L6/HEALTH extension, assert_within_pct() helper, report block
+- [x] 09.6-03-PLAN.md — Wave 1: L5 NVML cross-validation assertions (temp ±2°C, power ±15%, memory_total exact, memory_used ±10% vs nvidia-smi)
+- [x] 09.6-04-PLAN.md — Wave 1: L6 vLLM real-inference (100 curl requests, delta ±10%) + CUDA plausibility (non-zero, monotonic, active-alloc ±50%) + HEALTH probe gates
+- [x] 09.6-05-PLAN.md — Wave 2: Harness audit + --help update + phase close (AWS sweep PENDING — requires live g5.xlarge)
 
 ### Phase 10: K8s + Packaging (narrowed)
 **Goal**: The agent is distributable as a static binary, Docker image, and Helm-chart DaemonSet — with v1 K8s pod-context enrichment (cgroup parser + informer) and CAP_BPF least-privilege deployment

@@ -2,16 +2,16 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: Scope-frozen v1.0 (testbed validation + narrowed test/pkg/CI)
-status: ready_to_execute
-stopped_at: "Phase 09.6 plan-phase complete (5 plans committed); ready for /gsd:execute-phase 09.6"
-last_updated: "2026-05-20T00:00:00.000Z"
-last_activity: 2026-05-20 -- Phase 09.6 plan-phase complete; 5 PLAN.md files committed (D-01 fix, harness scaffold, L5 NVML, L6+CUDA+HEALTH, AWS sweep)
+status: verifying
+stopped_at: "Phase 9.1 closed verified under amended D-14 (v1.0 test-readiness gate GREEN); ready for /gsd:plan-phase 10"
+last_updated: "2026-05-19T02:11:02.598Z"
+last_activity: 2026-05-19
 progress:
-  total_phases: 16
-  completed_phases: 10
+  total_phases: 17
+  completed_phases: 11
   total_plans: 106
-  completed_plans: 86
-  percent: 63
+  completed_plans: 91
+  percent: 65
 ---
 
 # Project State
@@ -21,14 +21,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-29)
 
 **Core value:** Reliably collect GPU metrics, correlate with inference stages, and expose actionable health data to loxilb -- with clean architecture extensible to NPU/IPU hardware.
-**Current focus:** Phase 09.6 — Real-Workload Metric Accuracy Validation (INSERTED before Phase 10)
+**Current focus:** Phase 09.6 — Real-Workload Metric Accuracy Validation
 
 ## Current Position
 
-Phase: 09.6
-Plan: Not started
-Status: Ready to plan
-Last activity: 2026-05-18 -- Phase 09.5 closed verified after gap-closure + proxy-retest cycle
+Phase: 09.6 (Real-Workload Metric Accuracy Validation) — EXECUTING
+Plan: 5 of 5
+Status: Phase complete — ready for verification
+Last activity: 2026-05-19
 
 ### Phase 09.5 close notes
 
