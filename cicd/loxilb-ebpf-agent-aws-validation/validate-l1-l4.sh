@@ -544,6 +544,188 @@ if [[ ${WITH_ACCURACY_CHECK} -eq 1 ]]; then
 
 fi  # end WITH_ACCURACY_CHECK L5 block
 
+# ── L6: vLLM real-inference cross-validation ─────────────────────────────────
+# D-03: 100 real curl inferences; 1% CUDA kprobe sampling does NOT apply here
+# (vLLM uprobe events are 100% captured via the markers overlay ring buffer).
+if [[ ${WITH_ACCURACY_CHECK} -eq 1 ]]; then
+  LAYER=L6
+  header "[L6] vLLM Real-Inference Cross-Validation (100 requests)"
+
+  # ── PRE-inference snapshots ───────────────────────────────────────────────
+  PRE_AGENT=$(ssh_x "curl -sf --max-time 5 'http://localhost:9090/metrics' \
+    | awk '/^loxilb_agent_requests_total\{.*status=\"success\"/ \
+      { sum+=\$NF } END { print sum+0 }'" \
+    | tr -d ' \r')
+  PRE_AGENT=${PRE_AGENT:-0}
+
+  PRE_VLLM=$(ssh_x "curl -sf --max-time 5 'http://localhost:8100/metrics' \
+    | awk '/^vllm:num_requests_finished/ \
+      { match(\$0,/[0-9.]+$/,a); print a[0]; exit }'" \
+    | tr -d ' \r')
+  PRE_VLLM=${PRE_VLLM:-0}
+
+  # ── PRE-CUDA snapshots for monotonic check (D-04 check 3) ──────────────────
+  PRE_CUDA_KERNEL=$(ssh_x "curl -sf --max-time 5 'http://localhost:9090/metrics' \
+    | awk '/^loxilb_agent_ebpf_kernel_launches_total\{/ \
+      { match(\$0,/[0-9.]+$/,a); printf \"%d\",a[0]; exit }'" \
+    | tr -d ' \r')
+  PRE_CUDA_KERNEL=${PRE_CUDA_KERNEL:-0}
+
+  PRE_CUDA_ALLOC=$(ssh_x "curl -sf --max-time 5 'http://localhost:9090/metrics' \
+    | awk '/^loxilb_agent_cuda_alloc_count_total\{/ \
+      { match(\$0,/[0-9.]+$/,a); printf \"%d\",a[0]; exit }'" \
+    | tr -d ' \r')
+  PRE_CUDA_ALLOC=${PRE_CUDA_ALLOC:-0}
+
+  # ── Fire 100 inference requests ───────────────────────────────────────────
+  echo "  Sending 100 inference requests to :8100/v1/completions (Qwen3-0.6B)..."
+  ssh_x 'for i in $(seq 1 100); do
+    curl -sf --max-time 10 -X POST http://localhost:8100/v1/completions \
+      -H "Content-Type: application/json" \
+      -d "{\"model\":\"Qwen/Qwen3-0.6B\",\"prompt\":\"Hello\",\"max_tokens\":1}" \
+      > /dev/null
+  done'
+  echo "  Done. Waiting 5 s for metric propagation..."
+  sleep 5
+
+  # ── POST-inference snapshots ──────────────────────────────────────────────
+  POST_AGENT=$(ssh_x "curl -sf --max-time 5 'http://localhost:9090/metrics' \
+    | awk '/^loxilb_agent_requests_total\{.*status=\"success\"/ \
+      { sum+=\$NF } END { print sum+0 }'" \
+    | tr -d ' \r')
+  POST_AGENT=${POST_AGENT:-0}
+
+  POST_VLLM=$(ssh_x "curl -sf --max-time 5 'http://localhost:8100/metrics' \
+    | awk '/^vllm:num_requests_finished/ \
+      { match(\$0,/[0-9.]+$/,a); print a[0]; exit }'" \
+    | tr -d ' \r')
+  POST_VLLM=${POST_VLLM:-0}
+
+  DELTA_AGENT=$(( POST_AGENT - PRE_AGENT ))
+  DELTA_VLLM=$(( POST_VLLM  - PRE_VLLM  ))
+
+  echo "  agent delta=${DELTA_AGENT}  vLLM delta=${DELTA_VLLM}"
+
+  assert_within_pct \
+    "agent requests_total{status=success} delta vs vLLM num_requests_finished delta ±10%" \
+    "${DELTA_AGENT}" "${DELTA_VLLM}" "10"
+
+  # ── CUDA plausibility (D-04) ──────────────────────────────────────────────
+  # Values are post-100-inference; LAYER remains L6.
+  header "[L6-CUDA] CUDA Plausibility Checks (post-100-inferences)"
+
+  CUDA_KERNEL_LAUNCHES=$(ssh_x "curl -sf --max-time 5 'http://localhost:9090/metrics' \
+    | awk '/^loxilb_agent_ebpf_kernel_launches_total\{/ \
+      { match(\$0,/[0-9.]+$/,a); printf \"%d\",a[0]; exit }'" \
+    | tr -d ' \r')
+  CUDA_KERNEL_LAUNCHES=${CUDA_KERNEL_LAUNCHES:-0}
+
+  CUDA_ALLOC_COUNT=$(ssh_x "curl -sf --max-time 5 'http://localhost:9090/metrics' \
+    | awk '/^loxilb_agent_cuda_alloc_count_total\{/ \
+      { match(\$0,/[0-9.]+$/,a); printf \"%d\",a[0]; exit }'" \
+    | tr -d ' \r')
+  CUDA_ALLOC_COUNT=${CUDA_ALLOC_COUNT:-0}
+
+  CUDA_MEMCPY_H2D=$(ssh_x "curl -sf --max-time 5 'http://localhost:9090/metrics' \
+    | awk '/^loxilb_agent_cuda_memcpy_h2d_bytes_total\{/ \
+      { match(\$0,/[0-9.]+$/,a); printf \"%d\",a[0]; exit }'" \
+    | tr -d ' \r')
+  CUDA_MEMCPY_H2D=${CUDA_MEMCPY_H2D:-0}
+
+  CUDA_ACTIVE_ALLOC=$(ssh_x "curl -sf --max-time 5 'http://localhost:9090/metrics' \
+    | awk '/^loxilb_agent_cuda_active_alloc_bytes\{/ \
+      { match(\$0,/[0-9.]+$/,a); printf \"%d\",a[0]; exit }'" \
+    | tr -d ' \r')
+  CUDA_ACTIVE_ALLOC=${CUDA_ACTIVE_ALLOC:-0}
+
+  GPU_MEM_USED=$(ssh_x "curl -sf --max-time 5 'http://localhost:9090/metrics' \
+    | awk '/^loxilb_agent_gpu_memory_used_bytes\{/ \
+      { match(\$0,/[0-9.]+$/,a); printf \"%d\",a[0]; exit }'" \
+    | tr -d ' \r')
+  GPU_MEM_USED=${GPU_MEM_USED:-0}
+
+  # D-04 check 3: monotonic — counters INCREASED during the inference batch
+  assert "ebpf_kernel_launches_total monotonically increased during inference batch (D-04 check 3)" \
+    "(( CUDA_KERNEL_LAUNCHES > PRE_CUDA_KERNEL ))"
+
+  assert "cuda_alloc_count_total monotonically increased during inference batch (D-04 check 3)" \
+    "(( CUDA_ALLOC_COUNT > PRE_CUDA_ALLOC ))"
+
+  # D-04 check 1: non-zero post-inference (already implied by monotonic above, but explicit)
+  assert "ebpf_kernel_launches_total > 0 (CUDA kprobes firing after 100 inferences)" \
+    "[[ ${CUDA_KERNEL_LAUNCHES} -gt 0 ]]"
+
+  assert "cuda_alloc_count_total > 0 (cudaMalloc kprobe events observed)" \
+    "[[ ${CUDA_ALLOC_COUNT} -gt 0 ]]"
+
+  assert "cuda_memcpy_h2d_bytes_total > 0 (H2D memcpy kprobe events observed)" \
+    "[[ ${CUDA_MEMCPY_H2D} -gt 0 ]]"
+
+  # NOTE: cuda_active_alloc_bytes is expected to underestimate gpu_memory_used_bytes
+  # because CUDA kprobe sampling is 1% — only ~1% of cudaMalloc/cudaFree calls are
+  # intercepted. ±50% tolerance is intentionally loose for this reason.
+  assert_within_pct \
+    "cuda_active_alloc_bytes ≈ gpu_memory_used_bytes ±50% (1% CUDA kprobe sampling — underestimate expected)" \
+    "${CUDA_ACTIVE_ALLOC}" "${GPU_MEM_USED}" "50"
+
+fi  # end WITH_ACCURACY_CHECK L6 block
+
+# ── HEALTH: probe health gates (D-05) ────────────────────────────────────────
+if [[ ${WITH_ACCURACY_CHECK} -eq 1 ]]; then
+  LAYER=HEALTH
+  header "[HEALTH] Probe Health Gates"
+
+  # ── Per-probe event/drop/parse-error counters ─────────────────────────────
+  _prom_int() {
+    # _prom_int PATTERN — returns integer value of first matching Prometheus line
+    ssh_x "curl -sf --max-time 5 'http://localhost:9090/metrics' \
+      | awk '/^$1\{/ { match(\$0,/[0-9.]+$/,a); printf \"%d\",a[0]; exit }'" \
+      | tr -d ' \r'
+  }
+
+  MEM_EVENTS=$(_prom_int   "loxilb_agent_memory_events_total");    MEM_EVENTS=${MEM_EVENTS:-0}
+  SCHED_EVENTS=$(_prom_int "loxilb_agent_scheduler_events_total"); SCHED_EVENTS=${SCHED_EVENTS:-0}
+  THERM_EVENTS=$(_prom_int "loxilb_agent_thermal_events_total");   THERM_EVENTS=${THERM_EVENTS:-0}
+
+  MEM_DROPS=$(_prom_int    "loxilb_agent_memory_events_dropped_total");    MEM_DROPS=${MEM_DROPS:-0}
+  SCHED_DROPS=$(_prom_int  "loxilb_agent_scheduler_events_dropped_total"); SCHED_DROPS=${SCHED_DROPS:-0}
+  THERM_DROPS=$(_prom_int  "loxilb_agent_thermal_events_dropped_total");   THERM_DROPS=${THERM_DROPS:-0}
+
+  MEM_PERR=$(_prom_int     "loxilb_agent_memory_parse_errors_total");    MEM_PERR=${MEM_PERR:-0}
+  SCHED_PERR=$(_prom_int   "loxilb_agent_scheduler_parse_errors_total"); SCHED_PERR=${SCHED_PERR:-0}
+  THERM_PERR=$(_prom_int   "loxilb_agent_thermal_parse_errors_total");   THERM_PERR=${THERM_PERR:-0}
+
+  RINGBUF_BPF_DROPS=$(_prom_int "loxilb_agent_monitor_ringbuf_bpf_drops_total")
+  RINGBUF_BPF_DROPS=${RINGBUF_BPF_DROPS:-0}
+
+  MON_PARSE_ERRS=$(_prom_int   "loxilb_agent_monitor_parse_errors_total");    MON_PARSE_ERRS=${MON_PARSE_ERRS:-0}
+  MON_EVENTS_RECV=$(_prom_int  "loxilb_agent_monitor_events_received_total");  MON_EVENTS_RECV=${MON_EVENTS_RECV:-1}
+
+  # ── Assertions ────────────────────────────────────────────────────────────
+  assert "memory_events_total > 0 (memory kprobe probe active)"       "[[ ${MEM_EVENTS}   -gt 0 ]]"
+  assert "scheduler_events_total > 0 (scheduler kprobe probe active)" "[[ ${SCHED_EVENTS} -gt 0 ]]"
+  assert "thermal_events_total > 0 (thermal kprobe probe active)"     "[[ ${THERM_EVENTS} -gt 0 ]]"
+
+  assert "memory_events_dropped_total == 0"     "[[ ${MEM_DROPS}   -eq 0 ]]"
+  assert "scheduler_events_dropped_total == 0"  "[[ ${SCHED_DROPS} -eq 0 ]]"
+  assert "thermal_events_dropped_total == 0"    "[[ ${THERM_DROPS} -eq 0 ]]"
+
+  assert "memory_parse_errors_total == 0"     "[[ ${MEM_PERR}   -eq 0 ]]"
+  assert "scheduler_parse_errors_total == 0"  "[[ ${SCHED_PERR} -eq 0 ]]"
+  assert "thermal_parse_errors_total == 0"    "[[ ${THERM_PERR} -eq 0 ]]"
+
+  assert "monitor_ringbuf_bpf_drops_total == 0 (no BPF ring-buffer overflow)" \
+    "[[ ${RINGBUF_BPF_DROPS} -eq 0 ]]"
+
+  # parse_error_rate = parse_errors / events_received < 5%
+  PARSE_ERR_RATE_OK=$(awk \
+    -v e="${MON_PARSE_ERRS}" -v r="${MON_EVENTS_RECV}" \
+    'BEGIN { print (r > 0 && (e/r) < 0.05) ? 1 : 0 }')
+  assert "monitor parse_errors_total / events_received_total < 5% (structural error rate)" \
+    "[[ ${PARSE_ERR_RATE_OK} -eq 1 ]]"
+
+fi  # end WITH_ACCURACY_CHECK HEALTH block
+
 # Relax `set -e` for all post-assertion cleanup + reporting. We have all the
 # data we need at this point; an SSH-session blip during shutdown/cleanup
 # shouldn't suppress the final report (counters track everything).
