@@ -121,19 +121,19 @@ func newFullExporterForTest(t *testing.T) (*prometheusExporterImpl, *prometheus.
 	// body does not panic on access).
 	processLabels := []string{"instance", "pid", "process_name", "device_id", "pod_name", "namespace"}
 	e.processGPUMemory = prometheus.NewGaugeVec(prometheus.GaugeOpts{Namespace: ns, Name: "process_gpu_memory_bytes", Help: "test"}, processLabels)
-	e.processKernelCount = prometheus.NewGaugeVec(prometheus.GaugeOpts{Namespace: ns, Name: "process_kernel_count", Help: "test"}, processLabels)
-	e.processMemcpyBytes = prometheus.NewGaugeVec(prometheus.GaugeOpts{Namespace: ns, Name: "process_memcpy_bytes", Help: "test"}, processLabels)
+	e.processKernelCount = prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: ns, Name: "process_kernel_count", Help: "test"}, processLabels)
+	e.processMemcpyBytes = prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: ns, Name: "process_memcpy_bytes", Help: "test"}, processLabels)
 	cudaLabels := []string{"instance", "pid", "device_id"}
-	e.cudaTotalAllocBytes = prometheus.NewGaugeVec(prometheus.GaugeOpts{Namespace: ns, Name: "cuda_total_alloc_bytes", Help: "test"}, cudaLabels)
-	e.cudaTotalFreeBytes = prometheus.NewGaugeVec(prometheus.GaugeOpts{Namespace: ns, Name: "cuda_total_free_bytes", Help: "test"}, cudaLabels)
+	e.cudaTotalAllocBytes = prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: ns, Name: "cuda_total_alloc_bytes", Help: "test"}, cudaLabels)
+	e.cudaTotalFreeBytes = prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: ns, Name: "cuda_total_free_bytes", Help: "test"}, cudaLabels)
 	e.cudaActiveAllocBytes = prometheus.NewGaugeVec(prometheus.GaugeOpts{Namespace: ns, Name: "cuda_active_alloc_bytes", Help: "test"}, cudaLabels)
-	e.cudaAllocCount = prometheus.NewGaugeVec(prometheus.GaugeOpts{Namespace: ns, Name: "cuda_alloc_count", Help: "test"}, cudaLabels)
-	e.cudaFreeCount = prometheus.NewGaugeVec(prometheus.GaugeOpts{Namespace: ns, Name: "cuda_free_count", Help: "test"}, cudaLabels)
-	e.cudaMemcpyH2DBytes = prometheus.NewGaugeVec(prometheus.GaugeOpts{Namespace: ns, Name: "cuda_memcpy_h2d_bytes", Help: "test"}, cudaLabels)
-	e.cudaMemcpyD2HBytes = prometheus.NewGaugeVec(prometheus.GaugeOpts{Namespace: ns, Name: "cuda_memcpy_d2h_bytes", Help: "test"}, cudaLabels)
-	e.cudaMemcpyD2DBytes = prometheus.NewGaugeVec(prometheus.GaugeOpts{Namespace: ns, Name: "cuda_memcpy_d2d_bytes", Help: "test"}, cudaLabels)
-	e.cudaSyncCount = prometheus.NewGaugeVec(prometheus.GaugeOpts{Namespace: ns, Name: "cuda_sync_count", Help: "test"}, cudaLabels)
-	e.cudaSyncDurationTotal = prometheus.NewGaugeVec(prometheus.GaugeOpts{Namespace: ns, Name: "cuda_sync_duration_total_ns", Help: "test"}, cudaLabels)
+	e.cudaAllocCount = prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: ns, Name: "cuda_alloc_count", Help: "test"}, cudaLabels)
+	e.cudaFreeCount = prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: ns, Name: "cuda_free_count", Help: "test"}, cudaLabels)
+	e.cudaMemcpyH2DBytes = prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: ns, Name: "cuda_memcpy_h2d_bytes", Help: "test"}, cudaLabels)
+	e.cudaMemcpyD2HBytes = prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: ns, Name: "cuda_memcpy_d2h_bytes", Help: "test"}, cudaLabels)
+	e.cudaMemcpyD2DBytes = prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: ns, Name: "cuda_memcpy_d2d_bytes", Help: "test"}, cudaLabels)
+	e.cudaSyncCount = prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: ns, Name: "cuda_sync_count", Help: "test"}, cudaLabels)
+	e.cudaSyncDurationTotal = prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: ns, Name: "cuda_sync_duration_total_ns", Help: "test"}, cudaLabels)
 	e.cudaActiveAllocs = prometheus.NewGaugeVec(prometheus.GaugeOpts{Namespace: ns, Name: "cuda_active_allocs", Help: "test"}, cudaLabels)
 	// Kernel-metric vecs touched indirectly by UpdateMetrics. Bounded-label
 	// guards are NOT installed (no call path traverses them in the cases
