@@ -269,7 +269,12 @@ ssh_x '
 
 # ── prerequisite: clean any prior agent ──────────────────────────────────────
 header "[Setup] Stop any prior agent"
-ssh_x 'sudo pkill -f "^./loxilb-agent" 2>/dev/null || true; sleep 2'
+ssh_x 'sudo pkill -f "loxilb.agent\|loxilb-agent" 2>/dev/null || true
+  sleep 2
+  # Also release ports explicitly in case zombie sockets linger
+  sudo fuser -k 50051/tcp 2>/dev/null || true
+  sudo fuser -k 9090/tcp  2>/dev/null || true
+  sleep 1'
 
 # ── prerequisite: start agent with appropriate flags ─────────────────────────
 header "[Setup] Start agent in --test-mode with --cuda-lib-paths"
