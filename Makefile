@@ -142,19 +142,30 @@ docker-arm64:
 
 # Install dependencies
 deps:
-	@echo "Installing system dependencies for Ubuntu 22.04..."
+	@echo "Installing system dependencies for Ubuntu 22.04 / 24.04..."
 	sudo apt update
 	sudo apt install -y \
 		clang \
 		llvm \
 		libbpf-dev \
 		linux-headers-$(shell uname -r) \
-		libnvidia-ml-dev \
-		nvidia-cuda-dev \
 		wget \
 		build-essential \
 		libelf-dev \
 		zlib1g-dev
+	@# CUDA dev headers + stub libs needed for -lcuda -lcudart at link time.
+	@# Ubuntu 22.04: nvidia-cuda-dev available from system repos.
+	@# Ubuntu 24.04: nvidia-cuda-dev not in system repos — must use NVIDIA CUDA keyring
+	@#   (cuda-keyring package installs during vllm_node.sh user_data bootstrap).
+	@UBUNTU_VER=$$(. /etc/os-release && echo $$VERSION_ID); \
+	if [ "$$UBUNTU_VER" = "22.04" ]; then \
+		echo "Installing CUDA dev packages (Ubuntu 22.04 path)..."; \
+		sudo apt install -y libnvidia-ml-dev nvidia-cuda-dev; \
+	else \
+		echo "Ubuntu $$UBUNTU_VER: CUDA dev packages expected from NVIDIA CUDA keyring (cuda-keyring_1.1-1 already installed by user_data)."; \
+		sudo apt install -y cuda-cudart-dev-12-6 cuda-crt-12-6 2>/dev/null || sudo apt install -y cuda-toolkit-12-6; \
+		sudo bash -c 'echo /usr/local/cuda/lib64/stubs > /etc/ld.so.conf.d/cuda-stubs.conf && ldconfig'; \
+	fi
 	@echo "Installing bpftool from source (following loxilb pattern)..."
 	./scripts/install-bpftool.sh
 	@echo "Installing bpf2go (required for 'make generate-ebpf' / 'make build')..."

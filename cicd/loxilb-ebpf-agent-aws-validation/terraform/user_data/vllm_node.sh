@@ -62,13 +62,29 @@ apt-get install -y "linux-headers-$(uname -r)" || apt-get install -y linux-heade
 apt-get install -y clang llvm libelf-dev libbpf-dev pkg-config make git
 
 # --- Go (for Wave 0 in-place builds) ---
-GO_VERSION="1.23.4"
+# go.mod requires toolchain go1.24.13
+GO_VERSION="1.24.13"
 GO_TARBALL="go${GO_VERSION}.linux-amd64.tar.gz"
 curl -fsSL "https://go.dev/dl/${GO_TARBALL}" -o "/tmp/${GO_TARBALL}"
 tar -C /usr/local -xzf "/tmp/${GO_TARBALL}"
 rm -f "/tmp/${GO_TARBALL}"
 ln -sf /usr/local/go/bin/go /usr/local/bin/go
 ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt
+
+# --- CUDA toolkit for agent build (headers + stub libs for -lcuda -lcudart) ---
+# Ubuntu 24.04: nvidia-cuda-dev is not in system repos; use NVIDIA CUDA keyring.
+# The NVIDIA Container Toolkit keyring (above) does not include cuda-toolkit;
+# a separate cuda-keyring package is needed.
+curl -fsSL "https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/cuda-keyring_1.1-1_all.deb" \
+  -o /tmp/cuda-keyring.deb
+dpkg -i /tmp/cuda-keyring.deb
+rm -f /tmp/cuda-keyring.deb
+apt-get update
+# Install only the compiler and dev headers/stubs (skip full toolkit to save ~2GB)
+apt-get install -y cuda-cudart-dev-12-6 cuda-crt-12-6 || apt-get install -y cuda-toolkit-12-6
+# Add CUDA stubs to ldconfig so -lcuda resolves at link time
+echo '/usr/local/cuda/lib64/stubs' > /etc/ld.so.conf.d/cuda-stubs.conf
+ldconfig
 
 # --- Pre-pull vLLM image (public, no auth needed; ~20GB, 10-15 min) ---
 docker pull vllm/vllm-openai:v0.17.0

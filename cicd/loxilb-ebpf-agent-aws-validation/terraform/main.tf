@@ -12,18 +12,18 @@ provider "aws" {
 }
 
 # --------------------------------------------------------------------------
-# AMI (Ubuntu 22.04 LTS amd64, Canonical)
-# Kernel 6.x — meets the CAP_BPF tier (kernel ≥5.8) required by K8S-07 dress
+# AMI (Ubuntu 24.04 LTS amd64, Canonical)
+# Kernel 6.8.x — meets the CAP_BPF tier (kernel ≥5.8) required by K8S-07 dress
 # rehearsal in Phase 8 Wave 6.
 # --------------------------------------------------------------------------
 
-data "aws_ami" "ubuntu_22_04" {
+data "aws_ami" "ubuntu_24_04" {
   most_recent = true
   owners      = ["099720109477"] # Canonical
 
   filter {
     name   = "name"
-    values = ["ubuntu/images/hvm-ssd/ubuntu-jammy-22.04-amd64-server-*"]
+    values = ["ubuntu/images/hvm-ssd/ubuntu-noble-24.04-amd64-server-*"]
   }
 
   filter {
@@ -153,7 +153,7 @@ locals {
 # --------------------------------------------------------------------------
 
 resource "aws_instance" "llb1" {
-  ami                         = data.aws_ami.ubuntu_22_04.id
+  ami                         = data.aws_ami.ubuntu_24_04.id
   instance_type               = "t3.medium"
   key_name                    = var.key_name
   subnet_id                   = aws_subnet.agent_subnet.id
@@ -180,7 +180,7 @@ resource "aws_instance" "llb1" {
 # --------------------------------------------------------------------------
 
 resource "aws_instance" "l3h1" {
-  ami                         = data.aws_ami.ubuntu_22_04.id
+  ami                         = data.aws_ami.ubuntu_24_04.id
   instance_type               = "t3.small"
   key_name                    = var.key_name
   subnet_id                   = aws_subnet.agent_subnet.id
@@ -207,7 +207,7 @@ resource "aws_instance" "l3h1" {
 # --------------------------------------------------------------------------
 
 resource "aws_instance" "l3ep1" {
-  ami                         = data.aws_ami.ubuntu_22_04.id
+  ami                         = data.aws_ami.ubuntu_24_04.id
   instance_type               = "g5.xlarge"
   key_name                    = var.key_name
   subnet_id                   = aws_subnet.agent_subnet.id
@@ -249,7 +249,7 @@ resource "aws_instance" "l3ep1" {
 # --------------------------------------------------------------------------
 
 resource "aws_instance" "l3ep3" {
-  ami                         = data.aws_ami.ubuntu_22_04.id
+  ami                         = data.aws_ami.ubuntu_24_04.id
   instance_type               = "g5.xlarge"
   key_name                    = var.key_name
   subnet_id                   = aws_subnet.agent_subnet.id
