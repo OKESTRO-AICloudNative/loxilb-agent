@@ -339,6 +339,15 @@ Plans:
 - [x] 09.5-13-PLAN.md — Wave 1: vllm-integration application-logs Alternatives section (gap 12) + double-prom-registration sync.Once coexisting-patterns section (gap 14)
 - [x] 09.5-14-PLAN.md — Wave 2: regenerate 4 llm_samples blobs + re-run SC-7-Q6/Q7/Q8/Q9/Q11/Q12/Q14 (methodology asymmetry from missing Agent tool in executor closed under canonical `subagent_proxy` by orchestrator commit e3b5bfc; 12/12 questions across 4 affected clusters PASS) + update 09.5-HUMAN-UAT.md outcomes
 
+### Phase 09.6: Real-Workload Metric Accuracy Validation (INSERTED)
+**Goal**: Validate that the agent's collected metrics are numerically correct against ground truth on a real GPU workload — fix the parse_errors=801 classifier bug, cross-validate NVML device metrics against nvidia-smi, cross-validate vLLM marker event counts against vLLM's own Prometheus endpoint, and assert zero BPF ring-buffer drops under realistic inference load.
+**Depends on**: Phase 9.5
+**Requirements**: METRIC-ACCURACY-01 (parse_errors classifier fix), METRIC-ACCURACY-02 (NVML vs nvidia-smi cross-validation, L5 harness layer), METRIC-ACCURACY-03 (vLLM marker vs vLLM /metrics cross-validation, L6 harness layer), METRIC-ACCURACY-04 (BPF drop assertion + HEALTH layer gates, parse_error_rate < 5%)
+**Plans:** TBD
+
+Plans:
+- [ ] TBD (run /gsd:plan-phase 09.6 to break down)
+
 ### Phase 10: K8s + Packaging (narrowed)
 **Goal**: The agent is distributable as a static binary, Docker image, and Helm-chart DaemonSet — with v1 K8s pod-context enrichment (cgroup parser + informer) and CAP_BPF least-privilege deployment
 **Depends on**: Phase 9.1

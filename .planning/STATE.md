@@ -3,9 +3,9 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: Scope-frozen v1.0 (testbed validation + narrowed test/pkg/CI)
 status: ready_to_plan
-stopped_at: "Phase 09.5 closed verified (8/8 SC PASS, 7/7 gap-closure invariants verified, methodology asymmetry closed under canonical subagent_proxy); ready for /gsd:discuss-phase 10 or /gsd:plan-phase 10"
-last_updated: "2026-05-18T01:55:00.000Z"
-last_activity: 2026-05-18 -- Phase 09.5 closed verified after gap-closure + proxy-retest cycle
+stopped_at: "Phase 09.6 context gathered (discuss-phase complete); ready for /gsd:plan-phase 09.6"
+last_updated: "2026-05-19T00:00:00.000Z"
+last_activity: 2026-05-19 -- Phase 09.6 inserted (real-workload metric accuracy validation); CONTEXT.md written
 progress:
   total_phases: 16
   completed_phases: 10
@@ -21,11 +21,11 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-29)
 
 **Core value:** Reliably collect GPU metrics, correlate with inference stages, and expose actionable health data to loxilb -- with clean architecture extensible to NPU/IPU hardware.
-**Current focus:** Phase 10 — K8s + Packaging (narrowed)
+**Current focus:** Phase 09.6 — Real-Workload Metric Accuracy Validation (INSERTED before Phase 10)
 
 ## Current Position
 
-Phase: 10
+Phase: 09.6
 Plan: Not started
 Status: Ready to plan
 Last activity: 2026-05-18 -- Phase 09.5 closed verified after gap-closure + proxy-retest cycle
