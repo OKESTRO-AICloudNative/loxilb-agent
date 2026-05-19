@@ -1,96 +1,57 @@
 {
   "version": "1.0",
-  "timestamp": "2026-05-16T00:45:00.000Z",
-  "phase": "08",
-  "phase_name": "Testbed Validation & Hardening",
-  "phase_dir": ".planning/phases/08-testbed-validation",
+  "timestamp": "2026-05-19T13:44:34.765Z",
+  "phase": "09.7",
+  "phase_name": "cuda-driver-api-probe-fix",
+  "phase_dir": ".planning/phases/09.7-cuda-driver-api-probe-fix",
   "plan": 0,
-  "task": "phase-8-complete-ready-to-advance",
-  "total_tasks": 1,
-  "status": "phase-complete-transition-to-phase-9",
-  "context_compaction_reason": "User requested clean closeout + context clear before transitioning to Phase 9 (Test Suite — narrowed).",
-  "completed_tasks": [
-    {"id": "F-01",   "name": "CUDA uprobe Stop() shutdown hang",                                  "status": "done", "commits": ["a17cecc", "d278d45"]},
-    {"id": "F-02",   "name": "Path A doesn't fire on containerised workloads",                    "status": "done", "commit": "a17cecc"},
-    {"id": "F-03",   "name": "Path validator allowlist too narrow for cross-NS libs",             "status": "done", "commit": "a17cecc"},
-    {"id": "F-04",   "name": "kernel_name labels show func ptrs not symbols (JIT)",               "status": "done", "commit": "a17cecc"},
-    {"id": "F-05",   "name": "vLLM marker subsystem loaded BPF from external .o",                 "status": "done", "commit": "93038f4"},
-    {"id": "F-06",   "name": "Duplicate loxilb_agent_errors_total registration",                  "status": "done", "commit": "93038f4"},
-    {"id": "F-07",   "name": "Spurious lstat WARN through /proc/<pid>/root/ chains",              "status": "done", "commit": "93038f4"},
-    {"id": "F-08A",  "name": "libvllm_markers.so not loaded into vLLM container processes",       "status": "done", "commit": "a17cecc"},
-    {"id": "F-08B",  "name": "Overlay sitecustomize.py shadowed by Debian's empty stdlib stub",   "status": "done", "commits": ["67e852b", "efd0634"]},
-    {"id": "F-01-2", "name": "Shutdown regression — parallelize uprobe link.Close under load",    "status": "done", "commit": "d278d45"}
-  ],
+  "task": 0,
+  "total_tasks": 4,
+  "status": "paused",
+  "completed_tasks": [],
   "remaining_tasks": [
+    {"id": 1, "name": "09.7-01: Add Driver API BPF handlers (cuMemAlloc/cuMemFree/cuMemAllocManaged) + regen bpf2go", "status": "not_started"},
+    {"id": 2, "name": "09.7-02: findCUDADriverLibrary() + attachDriverAPIUprobes() in cuda_uprobe.go", "status": "not_started"},
+    {"id": 3, "name": "09.7-03: Test harness + re-run Phase 09.6 accuracy sweep on AWS", "status": "not_started"},
+    {"id": 4, "name": "09.7-04: Doc sync (kprobe→tracepoint, CUDA Driver API targeting)", "status": "not_started"}
+  ],
+  "blockers": [
     {
-      "id": "phase-9-transition",
-      "name": "Begin Phase 9 (Test Suite — narrowed) per ROADMAP.md §Phase 9",
-      "status": "ready",
-      "owner": "next-session",
-      "entry_points": [
-        "/gsd:discuss-phase 9   (scope which packages get priority test coverage)",
-        "/gsd:plan-phase 9       (plan directly if scope is clear)"
-      ]
+      "description": "Wave 6 of run-aws-validation-agent.sh has 2 bugs that must be fixed before Plan 09.7-03 can run the re-validation sweep",
+      "type": "technical",
+      "workaround": "Fix with /gsd:quick before starting Phase 09.7. Two edits: (1) add '| tail -1' to uprobes assignment at line 360; (2) add '--cap-add SYS_ADMIN' to capabilities mode in agent_docker_run()"
     }
   ],
-  "open_carries": {
-    "non_blocking": [
-      "L4 harness real-inference marker assertion (~30 min + 1 AWS cycle)",
-      "closeLinksConcurrent deadline-tightening (if PROD-01 SLO tightens below 10s)",
-      "vLLM marker parse_errors=801 triage (events flow cleanly; cosmetic)"
-    ]
-  },
-  "phase_9_summary_from_roadmap": {
-    "goal": "Packages the AWS testbed exercises have unit-test coverage with race detector enabled, gRPC golden-fixture contract preserved",
-    "depends_on": "Phase 8 (complete)",
-    "requirements": ["TEST-01", "TEST-02", "TEST-03", "TEST-04", "TEST-05", "TEST-07"],
-    "success_criteria": [
-      "go test -race ./... passes with zero data races across all packages",
-      "Unit tests cover per-CPU aggregation, connection tracking, event parsing (with fuzz), config validation",
-      "Integration tests verify gRPC API matches TEST-00 golden fixtures",
-      "Test coverage exceeds 60% on core packages (correlator, collector, export, plugin)"
-    ],
-    "notes": "TEST-06 plugin-lifecycle folds into Phase 8 (closed via L4 + plugin_health gauge). TEST-08 config-validation folds into Phase 5 baseline."
-  },
-  "blockers": [],
   "human_actions_pending": [
     {
-      "action": "Run /clear to compact context, then start Phase 9 via /gsd:discuss-phase 9 or /gsd:plan-phase 9",
-      "context": "Phase 8 is fully closed and pushed to refs/heads/refactoring (HEAD = caaa03f). All AWS resources destroyed. No work in flight.",
-      "blocking": false
+      "action": "Run /gsd:quick to fix Wave 6 bugs + re-run --wave 6 to green",
+      "context": "Wave 6 fails with: (a) arithmetic syntax error from grep -cE ... || echo 0 producing multi-line '0\\n0', (b) no eBPF programs loaded because CAP_SYS_ADMIN missing from capabilities mode",
+      "blocking": true
     }
   ],
   "decisions": [
     {
-      "decision": "Phase 8 ran as findings-driven (F-01..F-08B) rather than plan-numbered",
-      "rationale": "The phase is the scope-freeze gate — its work was 'fix what real hardware reveals' against the L1-L4 harness, not pre-planned plans. Findings emerged from each AWS validation cycle and were closed atomically.",
-      "phase": "08"
+      "decision": "Wave 6 capabilities mode must include CAP_SYS_ADMIN (in addition to BPF+PERFMON+NET_ADMIN+SYS_PTRACE) to load kprobe/uprobe eBPF programs",
+      "rationale": "Discovered through Wave 6 failure on Ubuntu 24.04 kernel 6.8 AWS g5.xlarge — agent /healthz=200 but bpftool shows 0 kprobe/uprobe programs. daemonset.yaml already lists SYS_ADMIN; the test script capabilities mode was missing it.",
+      "phase": "09.7-pre"
     },
     {
-      "decision": "Parallel uprobe link.Close helper duplicated in pkg/aimon/vllm and pkg/drivers/nvidia",
-      "rationale": "Both packages need the same shutdown discipline; the helper is duplicated rather than imported because pkg/drivers/nvidia must not depend on pkg/aimon/vllm (the dependency arrow points the other way through the orchestrator). ~25 LOC duplication is acceptable for clean dep direction.",
-      "phase": "08"
+      "decision": "All grep -cE ... || echo 0 patterns inside SSH assignments must pipe through | tail -1",
+      "rationale": "grep -c exits 1 on zero matches, triggering || echo 0, producing multi-line output that crashes bash (( )) arithmetic. Discovered at Wave 6 line 361.",
+      "phase": "09.7-pre"
     },
     {
-      "decision": "F-08B sitecustomize.py bind-mounted at stdlib path, not dist-packages",
-      "rationale": "Debian-based vLLM image ships an empty /usr/lib/python3.12/sitecustomize.py at sys.path index 2 that shadows our overlay at dist-packages (index 4). The other two overlay files (markers_overlay.py, vllm/markers.py) are regular importable modules and remain in dist-packages — only sitecustomize.py has the special site-init treatment.",
-      "phase": "08"
+      "decision": "Docker cardinality flood uses Python3+ctypes (host processes), not vLLM containers",
+      "rationale": "vLLM containers take 14+ min per batch; Python3+ctypes completes 1100 processes in ~11 seconds. Commit a0b152b.",
+      "phase": "09.7-pre"
+    },
+    {
+      "decision": "Docker rm race fixed with docker update --restart=no before docker rm -f",
+      "rationale": "--restart unless-stopped races with docker rm -f; Docker restarts container between SIGKILL and removal. Commit 64f2085.",
+      "phase": "09.7-pre"
     }
   ],
-  "session_metrics": {
-    "phase_8_total_commits": ["93038f4", "a17cecc", "6ea5851", "67e852b", "efd0634", "d278d45", "caaa03f"],
-    "branch": "refactoring",
-    "head_at_handoff": "caaa03f",
-    "remote_synced_at_pause": true,
-    "aws_state": "fully-destroyed",
-    "phase_8_total_aws_spend_usd_estimate": 18,
-    "harness_assertion_count": 18,
-    "harness_pass_count": 18,
-    "harness_fail_count": 0,
-    "f01_sigterm_ms_pre_a17cecc": 10006,
-    "f01_sigterm_ms_post_a17cecc": 3826,
-    "f01_sigterm_ms_post_f08b_regression": 10032,
-    "f01_sigterm_ms_post_d278d45": 7973
-  },
-  "context_notes": "Phase 8 is complete. After /clear, start Phase 9 via /gsd:resume-work (which will read this HANDOFF.json + .continue-here.md and route to Phase 9 transition) or directly via /gsd:discuss-phase 9. All Phase 8 artifacts (architecture docs, deferred-items.md, .continue-here.md, harness scripts, instrumented overlay) are preserved in cicd/loxilb-ebpf-agent-aws-validation/ and .planning/phases/08-testbed-validation/."
+  "uncommitted_files": [],
+  "next_action": "1. /gsd:quick — fix Wave 6 in run-aws-validation-agent.sh: (a) line 360 add '| tail -1'; (b) capabilities mode add '--cap-add SYS_ADMIN'. Commit + push. Re-run --wave 6 to confirm 0 failures. 2. /gsd:execute-phase 09.7 --wave 1",
+  "context_notes": "AWS infra is UP (EP1=13.124.246.246, EP3=15.165.76.232, LLB1=52.78.43.15, CLIENT=3.38.99.76). EP1 currently has gpu-agent running in privileged mode (restored at end of Wave 6 run). Waves 0-5 all PASS. Wave 6 fails only due to the 2 script bugs. Phase 09.7 has 4 plan files ready in .planning/phases/09.7-cuda-driver-api-probe-fix/ — CONTEXT.md + RESEARCH.md + 01..04-PLAN.md. The eBPF build (bpf2go) for Plan 09.7-01 must run on Linux; EP1 has Go 1.24.13 + clang + libbpf-dev installed."
 }

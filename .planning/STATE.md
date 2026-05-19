@@ -3,9 +3,9 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: in_progress
-stopped_at: "Phase 09.6 gaps_found (GAP-09.6-01: CUDA Driver API bypass); Phase 09.7 planning next"
-last_updated: "2026-05-19T10:00:00.000Z"
-last_activity: 2026-05-19 -- Phase 09.6 marked gaps_found; Phase 09.7 added to roadmap
+stopped_at: "Phase 09.7 paused: Wave 6 harness has 2 bugs (arithmetic grep | tail -1 fix + CAP_SYS_ADMIN in capabilities mode). Waves 0-5 PASS. 09.7 has 0/4 plans executed. Next: /gsd:quick to fix Wave 6, re-run --wave 6, then /gsd:execute-phase 09.7 --wave 1"
+last_updated: "2026-05-19T13:44:34.765Z"
+last_activity: "2026-05-19 -- Waves 0-5 all green; Wave 6 bugs identified (2); Phase 09.7 plans authored; handoff written"
 progress:
   total_phases: 18
   completed_phases: 11
