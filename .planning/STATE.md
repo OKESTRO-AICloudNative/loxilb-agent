@@ -1,11 +1,11 @@
 ---
 gsd_state_version: 1.0
 milestone: v1.0
-milestone_name: Scope-frozen v1.0 (testbed validation + narrowed test/pkg/CI)
-status: verifying
+milestone_name: milestone
+status: completed
 stopped_at: "Phase 9.1 closed verified under amended D-14 (v1.0 test-readiness gate GREEN); ready for /gsd:plan-phase 10"
-last_updated: "2026-05-19T02:11:02.598Z"
-last_activity: 2026-05-19
+last_updated: "2026-05-19T02:18:07.346Z"
+last_activity: 2026-05-19 -- Phase 09.6 marked complete
 progress:
   total_phases: 17
   completed_phases: 11
@@ -25,10 +25,10 @@ See: .planning/PROJECT.md (updated 2026-03-29)
 
 ## Current Position
 
-Phase: 09.6 (Real-Workload Metric Accuracy Validation) — EXECUTING
+Phase: 09.6 — COMPLETE
 Plan: 5 of 5
-Status: Phase complete — ready for verification
-Last activity: 2026-05-19
+Status: Phase 09.6 complete
+Last activity: 2026-05-19 -- Phase 09.6 marked complete
 
 ### Phase 09.5 close notes
 
