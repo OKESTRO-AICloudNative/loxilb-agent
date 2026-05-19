@@ -162,7 +162,7 @@ func TestPushSemantics(t *testing.T) {
 	}
 }
 
-// TestLoadProbesIdempotent is deferred — attaching a real kprobe needs
+// TestLoadProbesIdempotent is deferred — attaching a real tracepoint needs
 // CAP_BPF on a live kernel. Stays t.Skip per the Phase 9 TEST-06
 // manual-only deferral (07-VALIDATION.md row "eBPF probe attach on real
 // kernel").
@@ -438,13 +438,13 @@ func withSwappedRingbufNewReader(t *testing.T, stub func(*ebpf.Map) (*ringbuf.Re
 	ringbufNewReader = stub
 }
 
-// withSwappedLinkKprobe replaces linkKprobe for the duration of the test,
+// withSwappedLinkTracepoint replaces linkTracepoint for the duration of the test,
 // restoring at t.Cleanup.
-func withSwappedLinkKprobe(t *testing.T, stub func(string, *ebpf.Program, *link.KprobeOptions) (kprobeLink, error)) {
+func withSwappedLinkTracepoint(t *testing.T, stub func(string, string, *ebpf.Program, *link.TracepointOptions) (kprobeLink, error)) {
 	t.Helper()
-	orig := linkKprobe
-	t.Cleanup(func() { linkKprobe = orig })
-	linkKprobe = stub
+	orig := linkTracepoint
+	t.Cleanup(func() { linkTracepoint = orig })
+	linkTracepoint = stub
 }
 
 // TestMemoryProbe_LoadProbes_Success verifies the happy-path LoadProbes
@@ -506,14 +506,14 @@ func TestMemoryProbe_AttachProbes_NotLoaded(t *testing.T) {
 	require.Contains(t, err.Error(), "not loaded", "must guard against unloaded probe")
 }
 
-// TestMemoryProbe_AttachProbes_KprobeError verifies the kprobe error wrap
-// at memory_linux.go:160-162: when linkKprobe returns a sentinel,
-// AttachProbes wraps it with "attach memory kprobe".
-func TestMemoryProbe_AttachProbes_KprobeError(t *testing.T) {
+// TestMemoryProbe_AttachProbes_TracepointError verifies the tracepoint error wrap
+// at memory_linux.go: when linkTracepoint returns a sentinel,
+// AttachProbes wraps it with "attach memory tracepoint".
+func TestMemoryProbe_AttachProbes_TracepointError(t *testing.T) {
 	withSwappedBPFLoader(t, func(_ interface{}, _ *ebpf.CollectionOptions) error { return nil })
 	withSwappedRingbufNewReader(t, func(_ *ebpf.Map) (*ringbuf.Reader, error) { return nil, nil })
-	sentinel := errors.New("kprobe attach failed")
-	withSwappedLinkKprobe(t, func(_ string, _ *ebpf.Program, _ *link.KprobeOptions) (kprobeLink, error) {
+	sentinel := errors.New("tracepoint attach failed")
+	withSwappedLinkTracepoint(t, func(_ string, _ string, _ *ebpf.Program, _ *link.TracepointOptions) (kprobeLink, error) {
 		return nil, sentinel
 	})
 
@@ -522,9 +522,9 @@ func TestMemoryProbe_AttachProbes_KprobeError(t *testing.T) {
 
 	err := p.AttachProbes(context.Background())
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "attach memory kprobe", "error must be wrapped with probe + operation identity")
+	require.Contains(t, err.Error(), "attach memory tracepoint", "error must be wrapped with probe + operation identity")
 	require.ErrorIs(t, err, sentinel)
-	require.Nil(t, p.link, "link must remain nil on kprobe error")
+	require.Nil(t, p.link, "link must remain nil on tracepoint error")
 }
 
 // TestMemoryProbe_AttachProbes_Success verifies the happy-path AttachProbes
@@ -535,9 +535,9 @@ func TestMemoryProbe_AttachProbes_Success(t *testing.T) {
 	withSwappedRingbufNewReader(t, func(_ *ebpf.Map) (*ringbuf.Reader, error) { return nil, nil })
 
 	fake := &fakeKprobeLink{}
-	var kprobeCalls int32
-	withSwappedLinkKprobe(t, func(_ string, _ *ebpf.Program, _ *link.KprobeOptions) (kprobeLink, error) {
-		atomic.AddInt32(&kprobeCalls, 1)
+	var tracepointCalls int32
+	withSwappedLinkTracepoint(t, func(_ string, _ string, _ *ebpf.Program, _ *link.TracepointOptions) (kprobeLink, error) {
+		atomic.AddInt32(&tracepointCalls, 1)
 		return fake, nil
 	})
 
@@ -545,11 +545,11 @@ func TestMemoryProbe_AttachProbes_Success(t *testing.T) {
 	require.NoError(t, p.LoadProbes(context.Background()))
 	require.NoError(t, p.AttachProbes(context.Background()))
 	require.NotNil(t, p.link, "link must be set after successful AttachProbes")
-	require.Equal(t, int32(1), atomic.LoadInt32(&kprobeCalls))
+	require.Equal(t, int32(1), atomic.LoadInt32(&tracepointCalls))
 
 	// Idempotency: second AttachProbes is a no-op.
 	require.NoError(t, p.AttachProbes(context.Background()))
-	require.Equal(t, int32(1), atomic.LoadInt32(&kprobeCalls), "AttachProbes must be idempotent (linkKprobe called exactly once)")
+	require.Equal(t, int32(1), atomic.LoadInt32(&tracepointCalls), "AttachProbes must be idempotent (linkTracepoint called exactly once)")
 }
 
 // TestMemoryProbe_Start_NotLoaded verifies the soft-failure exit at

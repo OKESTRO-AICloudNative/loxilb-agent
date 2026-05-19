@@ -67,20 +67,22 @@ var ringbufNewReader = ringbuf.NewReader
 // loadMemoryTraceObjects (bpf2go-generated); tests may override.
 var bpfLoadObjects = loadMemoryTraceObjects
 
-// linkKprobe is the package-private factory indirection enabling
-// test injection of link.Kprobe. Production code uses link.Kprobe;
+// linkTracepoint is the package-private factory indirection enabling
+// test injection of link.Tracepoint. Production code uses link.Tracepoint;
 // tests may override to return a fake kprobeLink. The adapter pattern
-// is needed because the production link.Kprobe returns link.Link (which
+// is needed because the production link.Tracepoint returns link.Link (which
 // has an unexported isLink() method) — we narrow to kprobeLink at the
 // seam so tests can inject a Close-only fake.
-var linkKprobe = func(symbol string, prog *ebpf.Program, opts *link.KprobeOptions) (kprobeLink, error) {
-	return link.Kprobe(symbol, prog, opts)
+var linkTracepoint = func(group, name string, prog *ebpf.Program, opts *link.TracepointOptions) (kprobeLink, error) {
+	return link.Tracepoint(group, name, prog, opts)
 }
 
-// kprobeTarget is the kernel function the memory probe attaches to.
-// oom_kill_process runs when the kernel OOM killer selects a victim
-// task — the same hook memory.bpf.c uses.
-const kprobeTarget = "oom_kill_process"
+// tracepointGroup and tracepointName identify the kernel tracepoint the
+// memory probe attaches to. tp/kmem/mm_page_alloc fires on every page
+// allocation; the BPF program applies 0.1% sampling + order>=2 filter
+// so only large allocations (16KB+) are captured.
+const tracepointGroup = "kmem"
+const tracepointName  = "mm_page_alloc"
 
 // oomEventSize is the wire size of struct mem_oom_event from
 // gpu-ebpf/headers/common_probe_events.h: a 32-byte tier1_event_header
@@ -169,9 +171,9 @@ func (p *memoryProbe) LoadProbes(ctx context.Context) error {
 	return nil
 }
 
-// AttachProbes attaches the kprobe program to its hook point.
+// AttachProbes attaches the tracepoint program to its hook point.
 // Idempotent — safe to call after a previous DetachProbes.
-// The ctx parameter is mandated by probes.ProbeProvider but is currently unused — BPF object load and kprobe attach are blocking, non-cancellable calls; ctx is reserved for a future cancellable-load implementation (WR-05, 07-REVIEW.md).
+// The ctx parameter is mandated by probes.ProbeProvider but is currently unused — BPF object load and tracepoint attach are blocking, non-cancellable calls; ctx is reserved for a future cancellable-load implementation (WR-05, 07-REVIEW.md).
 func (p *memoryProbe) AttachProbes(ctx context.Context) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -181,9 +183,9 @@ func (p *memoryProbe) AttachProbes(ctx context.Context) error {
 	if p.link != nil {
 		return nil
 	}
-	kp, err := linkKprobe(kprobeTarget, p.objs.MemoryOomKill, nil)
+	kp, err := linkTracepoint(tracepointGroup, tracepointName, p.objs.MemoryPageAlloc, nil)
 	if err != nil {
-		return fmt.Errorf("attach memory kprobe %q: %w", kprobeTarget, err)
+		return fmt.Errorf("attach memory tracepoint %q/%q: %w", tracepointGroup, tracepointName, err)
 	}
 	p.link = kp
 	return nil
