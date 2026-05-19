@@ -30,7 +30,7 @@
 
 `loxilb-ebpf-agent` is a GPU and AI-centric observability agent that runs on every GPU node in a cluster. It fuses three independent data sources into a single coherent picture of GPU health and AI inference behaviour:
 
-- **eBPF kernel monitoring** — CUDA-runtime uprobes (35 attached functions), vLLM marker uprobes (21 attached symbols), and Phase 7 scheduler / memory / thermal kprobes capture per-process GPU calls, request lifecycle markers, and host-side scheduling pressure with sub-microsecond per-event cost.
+- **eBPF kernel monitoring** — CUDA uprobes (38 attached functions: 35 in `libcudart.so` Runtime API + 3 in `libcuda.so` Driver API for PyTorch/vLLM `cuMemAlloc_v2` paths — Phase 09.7), vLLM marker uprobes (21 attached symbols), and Phase 7 scheduler / memory / thermal kprobes capture per-process GPU calls, request lifecycle markers, and host-side scheduling pressure with sub-microsecond per-event cost.
 - **NVML device polling** — temperature, power, memory totals, utilisation, throttling state, ECC error counters, and clock frequencies, sampled every `nvml.polling_interval` (default `1s`) via runtime `dlopen` of `libnvidia-ml.so` (no compile-time NVIDIA SDK dependency).
 - **Kubernetes pod-context enrichment** — least-privilege read-only access to pods, endpoints, services, and nodes turns raw PIDs into pod / namespace / tenant attribution.
 
@@ -43,13 +43,13 @@ The agent exposes that fused data to three classes of consumer:
 ### 1.2 Where it sits in the system
 
 ```
-┌──────────────────────────── GPU Node (one per agent pod) ────────────────────────────┐
-│                                                                                       │
-│  vLLM / Triton / PyTorch workloads          eBPF programs (kernel)                    │
-│  ├─ inference processes              ┌───── ├─ CUDA uprobes (35 fns)                  │
-│  ├─ CUDA runtime calls       ───────►│      ├─ vLLM marker uprobes (21 syms)          │
-│  └─ libvllm_markers.so (LD_PRELOAD)  │      ├─ scheduler/memory/thermal kprobes       │
-│                                      │      └─ ringbufs + per-CPU maps                │
+┌──────────────────────────── GPU Node (one per agent pod) ──────────────────────────────┐
+│                                                                                        │
+│  vLLM / Triton / PyTorch workloads          eBPF programs (kernel)                     │
+│  ├─ inference processes              ┌───── ├─ CUDA uprobes (38 fns: 35 Runtime + 3 Driver)│
+│  ├─ CUDA runtime calls       ───────►│      ├─ vLLM marker uprobes (21 syms)           │
+│  └─ libvllm_markers.so (LD_PRELOAD)  │      ├─ scheduler/memory/thermal kprobes        │
+│                                      │      └─ ringbufs + per-CPU maps                 │
 │                                      │                  │                              │
 │  NVML device polling   ─────────►    │                  │                              │
 │  ├─ libnvidia-ml.so (runtime dlopen) │                  ▼                              │
@@ -67,7 +67,7 @@ The agent exposes that fused data to three classes of consumer:
 │                                          /readyz                                       │
 │                                          /api/health                                   │
 │                                          /api/capacity                                 │
-└──────────────────┬───────────────────────────────┬────────────┬───────────────────────┘
+└──────────────────┬───────────────────────────────┬────────────┬────────────────────────┘
                    │ Prometheus scrape             │ gRPC pull   │ MCP read-only tools
                    ▼                               ▼             ▼
               ┌─────────────┐               ┌────────────┐  ┌──────────────┐
@@ -773,13 +773,16 @@ nvml:
 
 ### 5.2 eBPF CUDA uprobes
 
-**Status: default-on when NVIDIA driver is enabled.** Attaches uprobes to 35 CUDA runtime functions in `libcudart.so` covering memory allocation, memory copy, kernel launch + sync, and CUDA Graph paths.
+**Status: default-on when NVIDIA driver is enabled.** Attaches uprobes to 38 CUDA functions total:
+- **35 Runtime API functions** in `libcudart.so` covering memory allocation, memory copy, kernel launch + sync, and CUDA Graph paths.
+- **3 Driver API functions** in `libcuda.so` (`cuMemAlloc_v2`, `cuMemFree_v2`, `cuMemAllocManaged` — Phase 09.7 GAP-09.6-01). PyTorch ≥2.0 and vLLM route ALL GPU memory through these Driver API paths rather than `cudaMalloc`, so without this set the `cuda_alloc_count` metric stays at 0 under real inference workloads.
 
 **Requirements:**
 
 - Kernel ≥ 5.8 (for ringbuf; below that, fall back to perf events with reduced features).
-- `CAP_BPF` + `CAP_PERFMON` (5.8+) or `CAP_SYS_ADMIN` (legacy).
+- `CAP_BPF` + `CAP_PERFMON` + `CAP_SYS_ADMIN` (granular, 5.8+) or `--privileged` (legacy / dev). `CAP_SYS_ADMIN` is required even alongside the granular caps to load kprobe/uprobe programs on kernel 6.8+.
 - A discoverable `libcudart.so`. Default 8-entry search path (§2.2); override via `paths.cuda_lib_search_paths` or `--cuda-lib-paths` if your CUDA toolkit lives in a non-standard location.
+- A discoverable `libcuda.so` (NVIDIA driver). Default 6-entry fallback path starting at `/lib/x86_64-linux-gnu/libcuda.so.1`; primary discovery is `/proc/<pid>/maps` scan of running CUDA processes. Driver API attach is non-fatal — agents on headless dev hosts continue with Runtime API only.
 
 **Verify attach:**
 
@@ -2729,7 +2732,9 @@ DaemonSet `hostPort` declarations at `manifests/daemonset.yaml:69-81`.
 
 **Test seam** — code construction that allows substituting production wiring with test fixtures. The agent has four canonical patterns (Phase 9.1 D-04).
 
-**Uprobe** — user-space function-entry/exit probe attached via eBPF. The agent uses uprobes against `libcudart.so` (35 functions) and `libvllm_markers.so` (21 symbols).
+**Uprobe** — user-space function-entry/exit probe attached via eBPF. The agent uses uprobes against `libcudart.so` (35 Runtime API functions), `libcuda.so` (3 Driver API functions — Phase 09.7), and `libvllm_markers.so` (21 symbols). Total: 38 CUDA + 21 vLLM marker uprobes.
+
+**Path A vs Path B** — agent startup ordering relative to the AI workload. **Path A** (recommended for benchmarking Driver API allocations): start the agent FIRST, then start the workload. Allows uprobes to attach BEFORE PyTorch's CUDACachingAllocator pre-allocates VRAM via `cuMemAlloc_v2` at model load — produces `cuda_alloc_count > 0`. **Path B**: workload starts first, agent attaches later. The pre-allocation burst is missed; steady-state inference reuses the pool with zero new `cuMemAlloc` calls so `cuda_alloc_count` stays at 0 even though uprobes are healthy. Phase 09.7 GAP-09.6-01 closure validated Path A on AWS g5.xlarge (count=221, cuda/nvml ratio=94.7%).
 
 **YAML** — the agent's declarative configuration format. The canonical example ships at `manifests/configmap.yaml`.
 
