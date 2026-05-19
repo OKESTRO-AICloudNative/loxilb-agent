@@ -12,9 +12,15 @@ provider "aws" {
 }
 
 # --------------------------------------------------------------------------
-# AMI (Ubuntu 24.04 LTS amd64, Canonical)
-# Kernel 6.8.x — meets the CAP_BPF tier (kernel ≥5.8) required by K8S-07 dress
-# rehearsal in Phase 8 Wave 6.
+# AMIs (Canonical)
+#
+# ubuntu_24_04 — for GPU nodes (ep1/ep3): NVIDIA driver + CUDA work fine on
+#   kernel 6.17. Ubuntu 24.04 noble hvm-ssd-gp3 path.
+#
+# ubuntu_22_04 — for loxilb node (llb1): loxilb-enterprise:latest eBPF
+#   programs (tc_packet_func_slow) are rejected by kernel ≥6.17 BPF verifier
+#   (E2BIG — complexity limit). Ubuntu 22.04 ships kernel 5.15 which is
+#   compatible. See /memories/repo/loxilb-compat-notes.md.
 # --------------------------------------------------------------------------
 
 data "aws_ami" "ubuntu_24_04" {
@@ -29,6 +35,26 @@ data "aws_ami" "ubuntu_24_04" {
   filter {
     name   = "virtualization-type"
     values = ["hvm"]
+  }
+}
+
+data "aws_ami" "ubuntu_22_04" {
+  most_recent = true
+  owners      = ["099720109477"] # Canonical
+
+  filter {
+    name   = "name"
+    values = ["ubuntu/images/hvm-ssd/ubuntu-jammy-22.04-amd64-server-*"]
+  }
+
+  filter {
+    name   = "virtualization-type"
+    values = ["hvm"]
+  }
+
+  filter {
+    name   = "architecture"
+    values = ["x86_64"]
   }
 }
 
@@ -153,7 +179,10 @@ locals {
 # --------------------------------------------------------------------------
 
 resource "aws_instance" "llb1" {
-  ami                         = data.aws_ami.ubuntu_24_04.id
+  # Ubuntu 22.04 (kernel 5.15): loxilb-enterprise eBPF programs fail on kernel
+  # ≥6.17 with E2BIG from BPF verifier. Keep llb1 on 22.04 until loxilb-
+  # enterprise ships a kernel-6.17-compatible image.
+  ami                         = data.aws_ami.ubuntu_22_04.id
   instance_type               = "t3.medium"
   key_name                    = var.key_name
   subnet_id                   = aws_subnet.agent_subnet.id
