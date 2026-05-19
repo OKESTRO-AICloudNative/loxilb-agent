@@ -57,7 +57,8 @@ GPU_NODE_NAMES=("l3ep1" "l3ep3")
 
 # --- SSH / SCP options (identical to kvcache testbed) ---
 SSH_OPTS=(-o StrictHostKeyChecking=no -o ConnectTimeout=30 -o BatchMode=yes -i "$KEY_PATH"
-          -o ControlMaster=auto -o ControlPath=/tmp/ssh-agentbed-%r@%h:%p -o ControlPersist=120s)
+          -o ControlMaster=auto -o ControlPath=/tmp/ssh-agentbed-%r@%h:%p -o ControlPersist=120s
+          -o ServerAliveInterval=60 -o ServerAliveCountMax=10)
 SCP_OPTS=(-o StrictHostKeyChecking=no -o ConnectTimeout=30 -i "$KEY_PATH")
 
 # ===========================================================================
@@ -357,20 +358,36 @@ fault_deny_cap_bpf() {
   echo "Started gpu-agent on l3ep${n} WITHOUT CAP_BPF (expect degrade-and-continue)"
 }
 
-# Spawn N short-lived CUDA processes to flood {pid, kernel_name} cardinality
+# Spawn N short-lived CUDA processes to flood {pid} cardinality.
+# Uses direct Python3+ctypes on the host (no Docker) — each python3 invocation
+# gets a unique PID and calls cudaMalloc via libcudart, triggering the eBPF
+# uprobe. count > 1024 (BoundedLabelGuard cap) causes the cardinality guard
+# to fire and increment loxilb_agent_errors_total{component="cardinality"}.
+# Batched to 50 concurrent to keep CUDA driver context table from saturating.
 fault_cardinality_flood() {
-  local n="$1"; local count="${2:-2000}"; local var="EP${n}_PUB"; local ep_pub="${!var}"
-  # Run in batches of 20 to avoid overwhelming Docker daemon / exhausting GPU
-  # context slots. 500 concurrent GPU containers would crash a g5.xlarge.
-  local batch=20
-  ssh "${SSH_OPTS[@]}" ubuntu@"$ep_pub" bash -s -- "$count" "$batch" "$VLLM_IMAGE" << 'REMOTE'
-    count=$1; batch=$2; img=$3
-    spawned=0
+  local n="$1"; local count="${2:-1100}"; local var="EP${n}_PUB"; local ep_pub="${!var}"
+  ssh "${SSH_OPTS[@]}" ubuntu@"$ep_pub" bash -s -- "$count" << 'REMOTE'
+    count=$1
+    lib=$(find /usr/local/cuda*/lib64 -name 'libcudart.so.1*' 2>/dev/null | head -1 || true)
+    if [[ -z "$lib" ]]; then
+      echo "libcudart not found on host, skipping cardinality flood" >&2
+      exit 0
+    fi
+    batch=50; spawned=0
     while (( spawned < count )); do
       chunk=$(( count - spawned < batch ? count - spawned : batch ))
-      for j in $(seq 1 $chunk); do
-        docker run --rm --gpus all "$img" \
-          python -c 'import torch; x=torch.zeros(1).cuda(); del x' >/dev/null 2>&1 &
+      for j in $(seq 1 "$chunk"); do
+        python3 -c "
+import ctypes
+try:
+    c = ctypes.CDLL('$lib')
+    c.cudaFree(0)
+    ptr = ctypes.c_void_p()
+    c.cudaMalloc(ctypes.byref(ptr), 4096)
+    c.cudaFree(ptr)
+except Exception:
+    pass
+" >/dev/null 2>&1 &
       done
       wait
       spawned=$(( spawned + chunk ))

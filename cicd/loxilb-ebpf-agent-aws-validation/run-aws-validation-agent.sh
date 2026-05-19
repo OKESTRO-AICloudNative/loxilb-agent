@@ -328,7 +328,7 @@ wave5() {
 
   # 5.2 cardinality flood
   local before_drop; before_drop=$(agent_metric_get 1 'loxilb_agent_agent_errors_total' | head -1)
-  fault_cardinality_flood 1 500 || true
+  fault_cardinality_flood 1 1100 || true
   sleep 10
   local after_drop; after_drop=$(ssh "${SSH_OPTS[@]}" ubuntu@"$EP1_PUB" \
     "curl -sf http://localhost:9090/metrics | grep -E 'agent_errors_total.*component=\"cardinality\"' | awk '{print \$NF}' | head -1" 2>/dev/null)
