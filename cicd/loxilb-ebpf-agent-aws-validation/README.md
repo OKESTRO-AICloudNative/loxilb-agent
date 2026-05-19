@@ -41,18 +41,18 @@ export GHCR_TOKEN="your-ghcr-pat"
 - `jq`
 - `aws` CLI
 - `ssh` / `scp`
-- `docker` (for the local `docker save` of the agent image — see "Agent image distribution" below)
+- `rsync` (used by `build-agent-on-aws.sh` to push the workspace to `l3ep1`)
+- **No local Docker required** — the agent binary + Docker image are built on the remote AWS Linux host (`l3ep1`), not on the operator workstation. macOS workstations are dev-only per PROJECT.md §Constraints D-07.
 
 ### Agent image distribution
 
-For v1.0, the agent ships to the EC2 nodes via `docker save` + `scp` + `docker load` (no registry push). Build the image locally first:
+The agent is built on `l3ep1` and fanned out to `l3ep3`:
 
-```bash
-# From the repo root
-make docker-build   # produces loxilb/ebpf-agent:latest
-```
+1. **Build on `l3ep1`** — `build-agent-on-aws.sh --with-docker` runs `rsync workspace → make deps → make build → make docker` on the GPU node. Produces `loxilb/ebpf-agent:latest` on `l3ep1`'s local Docker registry.
+2. **Fan out to `l3ep3`** — `deploy-agent.sh` pipes `docker save | ssh l3ep3 docker load` (gzipped, no intermediate tarball on operator disk).
+3. **Run** — `agent_docker_run N <mode>` on each GPU node.
 
-`deploy-agent.sh` then handles the save → scp → load → run flow against `l3ep1` and `l3ep3`.
+Why remote build? The agent has eBPF C source, kernel-version-matched headers, `libnvidia-ml` CGO, and `//go:build linux` gates — macOS cannot produce the production artifact correctly. Promotion to GHCR is Phase 10 PKG-07.
 
 ---
 
