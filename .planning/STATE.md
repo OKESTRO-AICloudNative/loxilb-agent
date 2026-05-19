@@ -1,15 +1,15 @@
 ---
 gsd_state_version: 1.0
 milestone: v1.0
-milestone_name: milestone
-status: in_progress
-stopped_at: "Phase 09.7 paused: Wave 6 harness has 2 bugs (arithmetic grep | tail -1 fix + CAP_SYS_ADMIN in capabilities mode). Waves 0-5 PASS. 09.7 has 0/4 plans executed. Next: /gsd:quick to fix Wave 6, re-run --wave 6, then /gsd:execute-phase 09.7 --wave 1"
-last_updated: "2026-05-19T13:44:34.765Z"
-last_activity: "2026-05-19 -- Waves 0-5 all green; Wave 6 bugs identified (2); Phase 09.7 plans authored; handoff written"
+milestone_name: The original full Phase 8 design
+status: executing
+stopped_at: "Phase 09.7 resume — AWS infra confirmed still running since 2026-05-19 02:55Z (~36h, ~$90 spend); operator chose to keep infra up and fix Wave 6 now via /gsd:quick before executing 09.7-01..04"
+last_updated: "2026-05-19T22:10:35.093Z"
+last_activity: 2026-05-19 -- Phase 09.7 execution started
 progress:
   total_phases: 18
   completed_phases: 11
-  total_plans: 106
+  total_plans: 110
   completed_plans: 91
   percent: 61
 ---
@@ -21,14 +21,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-29)
 
 **Core value:** Reliably collect GPU metrics, correlate with inference stages, and expose actionable health data to loxilb -- with clean architecture extensible to NPU/IPU hardware.
-**Current focus:** Phase 09.6 — Real-Workload Metric Accuracy Validation
+**Current focus:** Phase 09.7 — cuda-driver-api-probe-fix
 
 ## Current Position
 
-Phase: 09.6 — GAPS_FOUND (GAP-09.6-01: CUDA Driver API probe gap)
-Plan: 5 of 5 (all plans executed; re-verification required after Phase 09.7)
-Status: Phase 09.6 gaps_found; Phase 09.7 planning in progress
-Last activity: 2026-05-19 -- Phase 09.6 gaps_found; AWS sweep ran, 3 bugs fixed, CUDA alloc metrics architecturally broken for vLLM (Driver API bypass); Phase 09.7 opened
+Phase: 09.7 (cuda-driver-api-probe-fix) — EXECUTING
+Plan: 1 of 4
+Status: Executing Phase 09.7
+Last activity: 2026-05-19 -- Phase 09.7 execution started
 
 ### Phase 09.5 close notes
 
@@ -257,9 +257,9 @@ Recent decisions affecting current work:
 
 ## Session Continuity
 
-Last session: 2026-05-17T16:30:00Z
-Stopped at: Phase 9.1 closed verified under amended D-14 (v1.0 test-readiness gate GREEN); ready for /gsd:plan-phase 10
-Resume file: none — Phase 9.1 SUMMARY + VERIFICATION committed; Phase 10 dir not yet created (awaiting /gsd:discuss-phase 10 or /gsd:plan-phase 10)
+Last session: 2026-05-20T08:30:00Z (autonomous CI/CD validate cycle starting)
+Stopped at: Phase 09.7 CODE+DOC-COMPLETE + GAP-09.6-01 CLOSED + CI/CD hardening committed (b23a669). All 5 review items done: Path A enforcement in validate-l1-l4.sh, VALIDATION_GUIDE + README updated, run-aws-cicd.sh chains accuracy gate, COST-LOG populated. About to teardown + re-provision + run full ./run-aws-cicd.sh to validate the automation end-to-end cold.
+Resume file: none (HANDOFF.json from 09.7 paused state superseded — Phase 09.7 fully closed)
 
 **Active work:** Phase 8.5 (Cross-layer correlation simplification) — INSERTED 2026-05-16 from /gsd:discuss-phase 9 milestone audit. Audit found `CrossLayerCorrelator` (269 LOC, //go:build linux) has 0 production callers; `EventCorrelator` (466 LOC) has 1 caller (`VLLMMarkerMonitor.ProcessEvent` discards return value, uses only `GetActiveRequests`/`GetStatistics`/`CleanupStale` for self-metrics); `EventCh()` has 0 production subscribers (only `eventch_test.go`). PROJECT.md §Validated L21 claims a "cross-layer correlation engine — existing" that was never wired; PROJECT.md §Active L34 has an unchecked "Simplified cross-layer correlation" item with no phase home. Phase 8.5 executes both: deletes dead code, slims EventCorrelator to ~40 LOC of lifecycle tracking, retracts §Validated claim, flips §Active checkbox, updates REQUIREMENTS.md CICD-03 + ROADMAP §Phase 9 SC4 wording to drop the phantom "correlator", amends Phase 02.0.5 D-02 evidence chain. Single atomic plan. Zero behavioral change to loxilb-visible surfaces (Phase 8 D-12 gRPC invariant preserved; `vllm_active_requests` gauge value unchanged).
 
