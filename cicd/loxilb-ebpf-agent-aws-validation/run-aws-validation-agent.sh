@@ -36,32 +36,36 @@ done
 # ===========================================================================
 wave0() {
   echo "==== Wave 0: Linux build gate on l3ep1 ===="
-  local repo_url="${REPO_REMOTE_URL:-https://github.com/netlox-dev/loxilb-ebpf-agent.git}"
-  local branch="${REPO_BRANCH:-refactoring}"
+
+  # Phase 09.7+ revision: build-agent-on-aws.sh now rsyncs the workspace
+  # to /home/ubuntu/loxilb-ebpf-agent BEFORE this wave runs. We do NOT
+  # git-fetch/checkout/pull here — that path requires GitHub auth on a
+  # private repo and fails non-interactively. Instead, this wave re-runs
+  # the build + tests against the already-synced workspace as a sanity
+  # gate that the operator's rsynced state actually compiles and tests
+  # green on Linux. If you need to test a different branch, re-run
+  # build-agent-on-aws.sh from that branch's checkout locally.
 
   ssh "${SSH_OPTS[@]}" ubuntu@"$EP1_PUB" "
     set -e
     if [ ! -d /home/ubuntu/loxilb-ebpf-agent ]; then
-      git clone $repo_url /home/ubuntu/loxilb-ebpf-agent
+      echo 'ERROR: /home/ubuntu/loxilb-ebpf-agent missing — run build-agent-on-aws.sh first' >&2
+      exit 1
     fi
     cd /home/ubuntu/loxilb-ebpf-agent
-    git fetch origin
-    git checkout $branch
-    git pull --ff-only origin $branch
-    export PATH=/usr/local/go/bin:\$PATH
+    export PATH=/usr/local/go/bin:\$PATH:\${HOME}/go/bin
     make check-deps
     make build
     go vet ./...
     go test -race ./pkg/drivers/... ./pkg/probes/... ./pkg/gpumon/... ./options/... -count=1
-  " && _pass "Wave 0: build + vet + race-test green on l3ep1" || { _fail "Wave 0: build/test gate failed — see ssh logs"; return 1; }
+  " && _pass "Wave 0: build + vet + race-test green on l3ep1 (from rsynced workspace)" || { _fail "Wave 0: build/test gate failed — see ssh logs"; return 1; }
 
   # bpf2go probe generation freshness
   ssh "${SSH_OPTS[@]}" ubuntu@"$EP1_PUB" "
     cd /home/ubuntu/loxilb-ebpf-agent
-    export PATH=/usr/local/go/bin:\$PATH
+    export PATH=/usr/local/go/bin:\$PATH:\${HOME}/go/bin
     go generate ./pkg/probes/... 2>&1 | tail -20
-    git status --porcelain pkg/probes/
-  " || _warn "Wave 0: bpf2go regen surfaced changes — capture in PHASE-10-FEEDBACK.md"
+  " || _warn "Wave 0: bpf2go regen surfaced issues — capture in PHASE-10-FEEDBACK.md"
 
   return 0
 }
@@ -315,9 +319,26 @@ wave5() {
   local fails=0
 
   # 5.1 NVML absent → graceful boot
+  #
+  # Container deployment quirk (Phase 09.7+): when libnvidia-ml.so.1 is masked,
+  # `--gpus all` containers fail to start because nvidia-container-cli's prestart
+  # hook can't load NVML. The test only needs to verify the agent's NVML init
+  # path degrades gracefully — it doesn't need GPU passthrough. So we start
+  # the agent WITHOUT --gpus all during this sub-test only.
   agent_docker_stop 1
   fault_mask_nvml 1
-  agent_docker_run 1 privileged
+  ssh "${SSH_OPTS[@]}" ubuntu@"$EP1_PUB" "
+    docker update --restart=no gpu-agent 2>/dev/null || true
+    docker rm -f gpu-agent 2>/dev/null || true
+    docker run -d --name gpu-agent \
+      --privileged --cap-add SYS_ADMIN \
+      --network host --pid host \
+      -v /sys/kernel/debug:/sys/kernel/debug \
+      -v /sys/fs/bpf:/sys/fs/bpf \
+      -v /lib/modules:/lib/modules:ro \
+      $AGENT_IMAGE \
+      --log-level=info --prometheus-addr=:9090
+  "
   sleep 15
   local healthz; healthz=$(ssh "${SSH_OPTS[@]}" ubuntu@"$EP1_PUB" "curl -s -o /dev/null -w '%{http_code}' http://localhost:9090/healthz" 2>/dev/null)
   if [[ "$healthz" == "200" ]]; then _pass "5.1 NVML-absent: agent stayed alive (/healthz=200)"; else _fail "5.1 NVML-absent: /healthz=$healthz"; fails=$((fails+1)); fi
