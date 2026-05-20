@@ -51,9 +51,14 @@ WORKDIR /build
 # Copy marker source
 COPY ai-framework-markers/ ./ai-framework-markers/
 
-# Build vLLM marker library
+# Build vLLM marker library — explicit `all` target.
+# `make` (no target) does NOT default to `all` here because Makefile.common is
+# `include`d first and contributes `install-headers` as the first non-pattern
+# rule, which then becomes the default target. The result is a layer that
+# returns 0 but doesn't actually build libvllm_markers.so. Explicit `all` +
+# `test -f` make the failure surface immediately.
 WORKDIR /build/ai-framework-markers/vllm
-RUN make
+RUN make all && test -f libvllm_markers.so
 
 # Stage 3: Build Go binary
 FROM golang:1.24.13 AS go-builder
