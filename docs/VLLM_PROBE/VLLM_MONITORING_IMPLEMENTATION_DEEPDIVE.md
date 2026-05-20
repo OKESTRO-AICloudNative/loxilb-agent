@@ -59,7 +59,7 @@ This document provides a code-level deep dive into the **production-ready vLLM m
 - `vllm_marker_uprobe.bpf.c`: 830 lines (20+ event uprobes)
 - `vllm_phase_detector.bpf.c`: 635 lines (prefill/decode detection)
 - `vllm_marker_monitor.go`: 928 lines (ring buffer consumer)
-- `vllm_phase_monitor.go`: 739 lines (kernel eBPF integration)
+- `vllm_phase_monitor.go`: 739 lines (bpftime integration)
 - `vllm_hello_monitor.go`: 644 lines (hello world Go)
 - `aimon/common/*.go`: 973 lines (framework infrastructure)
 
