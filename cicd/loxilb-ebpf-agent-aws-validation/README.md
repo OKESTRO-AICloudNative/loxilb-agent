@@ -1,8 +1,42 @@
 # loxilb-ebpf-agent AWS Validation Testbed
 
-This testbed validates the **loxilb-ebpf-agent** on real AWS GPU hardware against the production loxilb image. It is the scope-freeze gate for v1.0 — proving every Phase 1–7 contract on Linux/GPU **before** v1 ships new surface area (full K8s integration, fleet controller, etc. are v1.1).
+This testbed validates the **loxilb-ebpf-agent** on real AWS GPU hardware against the production loxilb image. It is the scope-freeze gate for v1.0 — proving every Phase 1–7 contract plus the Phase 09.7 Driver API closure on Linux/GPU **before** v1 ships new surface area (full K8s integration, fleet controller, etc. are v1.1).
 
 It is a sibling of [`cicd/vllm-loxilb-kvcache-aws-small/`](../vllm-loxilb-kvcache-aws-small/) and intentionally mirrors its architecture, Terraform shape, and operational discipline so operators only learn one pattern. See `.planning/phases/08-testbed-validation/08-CONTEXT.md` for the strategic context.
+
+---
+
+## TL;DR for QA — first-run path
+
+```bash
+# 1. One-time bootstrap (on the operator's macOS/Linux workstation)
+export AWS_PROFILE=your-profile
+export TF_VAR_key_name="aws-netlox"
+export TF_VAR_key_path="/path/to/aws-netlox.pem"
+export KEY_PATH="$TF_VAR_key_path"
+export GHCR_USER="your-github-username"
+export GHCR_TOKEN="your-github-pat-with-read:packages"
+
+# 2. Verify prerequisites — no local Docker required
+terraform -version    # ≥ 1.6
+jq --version
+aws sts get-caller-identity --region ap-northeast-2
+
+# 3. Run the full pipeline cold
+cd cicd/loxilb-ebpf-agent-aws-validation
+./run-aws-cicd.sh
+
+# Expected: ~95–110 min, ~$5–6 on-demand. Final line `PIPELINE: SUCCESS`
+# followed by auto-teardown (9 AWS resources destroyed).
+#
+# Key success markers in the log:
+#   • Pre-flight: 25/25 PASS
+#   • Wave 0..6: 7/7 PASS
+#   • L5/L6 accuracy gate: 5/5 + 4/4 + 11/11 PASS
+#   • cuda_alloc_count post-Path-A-restart > 0  (Driver API uprobes firing)
+```
+
+If the pipeline FAILS, infra is **preserved by default** (`PRESERVE_ON_FAIL=true`) so you can SSH and inspect. Tear down manually with `./teardown-aws-testbed.sh --yes` when done.
 
 ---
 
@@ -67,7 +101,7 @@ Same shape as `vllm-loxilb-kvcache-aws-small` — provisioned into the existing 
 | `l3ep1` | g5.xlarge (A10G) | 172.31.97.21 | **Prefill** — vLLM `:8100` **+ loxilb-ebpf-agent** (`:9090`, `:50051`, `:8888`) |
 | `l3ep3` | g5.xlarge (A10G) | 172.31.97.31 | **Decode** — vLLM `:8200` **+ loxilb-ebpf-agent** (`:9090`, `:50051`, `:8888`) |
 
-**Total cost:** ~$2.90/hr on-demand, ~$1.00/hr spot (ap-northeast-2). A full pipeline run (provision + deploy + 6 waves + teardown) takes ~3 hours → ~$8.70 on-demand / ~$3 spot. See `COST-LOG.md` for tracked runs.
+**Total cost:** ~$2.90/hr on-demand, ~$1.00/hr spot (ap-northeast-2). A full cold-start pipeline run (provision + deploy + Waves 0–6 + L5/L6 accuracy gate + teardown) takes ~95–110 minutes → ~$5–6 on-demand / ~$2 spot. Hot iterations (`SKIP_PROVISION=true SKIP_BUILD=true`) take ~8–15 minutes → ~$0.50. See `COST-LOG.md` for tracked runs (recent campaigns range $5–$95 depending on whether infra was left up between cycles).
 
 All private IPs are read dynamically from Terraform outputs by all shell scripts — no hardcoded IPs anywhere.
 
@@ -75,7 +109,7 @@ All private IPs are read dynamically from Terraform outputs by all shell scripts
 
 ## Wave Structure
 
-Six validation waves + a build-gate Wave 0, mapped 1:1 to ROADMAP §Phase 8 Success Criteria 1–7.
+Seven validation waves (build-gate Wave 0 → K8S-07 dress Wave 6, mapped 1:1 to ROADMAP §Phase 8 Success Criteria 1–7) plus a Phase 09.7 L5/L6 accuracy gate that runs through a separate script (`validate-l1-l4.sh --with-accuracy-check`) and is auto-chained at the end of `run-aws-cicd.sh` when `ACCURACY_CHECK=true` (default).
 
 | Wave | What it proves | Closes |
 |---|---|---|
@@ -97,26 +131,63 @@ See `VALIDATION_GUIDE.md` for the full wave-by-wave test definitions.
 ### Full automated pipeline
 ```bash
 cd cicd/loxilb-ebpf-agent-aws-validation
+export TF_VAR_key_name="aws-netlox"
+export TF_VAR_key_path="/path/to/aws-netlox.pem"
+export GHCR_USER="..." GHCR_TOKEN="..."
 ./run-aws-cicd.sh
 ```
-Steps: provision → deploy vLLM → deploy loxilb → deploy agent → pre-flight → Wave 0 → Wave 1 → Wave 2 → Wave 3 → Wave 4 → Wave 5 → Wave 6 → teardown.
+Steps (6 by default, 7 if `VLLM_MARKERS_OVERLAY_ENABLED=true`):
+
+1. **Provision** AWS infra (Terraform — 4 EC2 instances, subnet, SG, placement group)
+2. **Deploy vLLM + loxilb** (vLLM containers on l3ep1/l3ep3, loxilb on llb1 with two LB rules)
+3. *(optional)* **Deploy vLLM markers overlay** (Option B path-C testing)
+4. **Deploy loxilb-ebpf-agent** (remote-build on l3ep1 → fan-out to l3ep3 → docker-run on both)
+5. **Pre-flight checks** (15 checks)
+6. **Wave validation** — Waves 0 through 6 sequentially (`run-aws-validation-agent.sh --all`)
+7. **L5/L6 accuracy gate** — `validate-l1-l4.sh --with-accuracy-check --skip-l2 --keep-agent --keep-vllm`. Includes Path A enforcement step that restarts vLLM with the agent already attached, capturing the `cuMemAlloc_v2` burst at model load so `cuda_alloc_count > 0` proves Driver API uprobes are firing (Phase 09.7 GAP-09.6-01 closure). Skip with `ACCURACY_CHECK=false`.
+8. **Auto-teardown** on success (`PRESERVE_ON_FAIL=true` keeps infra alive on failure for SSH inspection).
 
 ### Manual step-by-step
+
+For QA iteration / debugging when you want to run individual steps rather than chain them:
+
 ```bash
+# 0. Bootstrap env (terraform + key path + GHCR creds)
+export TF_VAR_key_name="aws-netlox"
+export TF_VAR_key_path="/path/to/aws-netlox.pem"
+export KEY_PATH="$TF_VAR_key_path"                    # used by deploy-agent.sh + build-agent-on-aws.sh
+export GHCR_USER="..." GHCR_TOKEN="..."
+
+# 1. Provision (Terraform — ~12 min cold; reuses on subsequent runs)
 ./provision-aws-infra.sh
-./deploy-vllm.sh                  # vLLM + loxilb
-./deploy-markers.sh               # OPTIONAL — Phase 8 Option B vLLM markers overlay
-./deploy-agent.sh                 # docker save/scp/load/run for the agent
-./pre-flight-check.sh             # 15 checks
-./run-aws-validation-agent.sh --wave 0
-./run-aws-validation-agent.sh --wave 1
-./run-aws-validation-agent.sh --wave 2
-./run-aws-validation-agent.sh --wave 3
-./run-aws-validation-agent.sh --wave 4
-./run-aws-validation-agent.sh --wave 5
-./run-aws-validation-agent.sh --wave 6
-./validate-l1-l4.sh --with-accuracy-check --skip-l2   # Phase 09.7 — Driver API + Path A
-./teardown-aws-testbed.sh
+
+# 2. Deploy vLLM + loxilb on the GPU nodes + llb1
+./deploy-vllm.sh
+./deploy-markers.sh                                   # OPTIONAL — Phase 8 Option B Path-C overlay
+
+# 3. Build agent on l3ep1 + fan out to l3ep3 + run docker containers (NO local Docker needed)
+./deploy-agent.sh                                     # uses remote-build flow (build-agent-on-aws.sh --with-docker)
+# Iteration tip: set SKIP_BUILD=true to reuse an image already on l3ep1.
+
+# 4. Pre-flight (15 checks; exits 0 if no FAIL)
+./pre-flight-check.sh
+
+# 5. Run validation waves individually or all at once
+./run-aws-validation-agent.sh --wave 0                # Linux build gate (uses rsynced workspace, no git fetch)
+./run-aws-validation-agent.sh --wave 1                # Standalone agent contract
+./run-aws-validation-agent.sh --wave 2                # Agent + vLLM CUDA workload
+./run-aws-validation-agent.sh --wave 3                # Multi-node 1P+1D independence
+./run-aws-validation-agent.sh --wave 4                # loxilb routing flip via gpu-burn
+./run-aws-validation-agent.sh --wave 5                # Failure-mode harness (NVML masked, cardinality flood)
+./run-aws-validation-agent.sh --wave 6                # CAP_BPF dress (K8S-07 capability set rehearsal)
+# Or all at once:
+./run-aws-validation-agent.sh --all
+
+# 6. L5/L6 accuracy gate (Phase 09.7 — Driver API + Path A; produces cuda_alloc_count > 0)
+./validate-l1-l4.sh --with-accuracy-check --skip-l2 --keep-agent --keep-vllm
+
+# 7. Teardown
+./teardown-aws-testbed.sh --yes
 ```
 
 ### vLLM markers overlay (Option B) — opt-in Path C testing
