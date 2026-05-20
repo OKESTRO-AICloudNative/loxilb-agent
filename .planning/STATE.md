@@ -257,9 +257,9 @@ Recent decisions affecting current work:
 
 ## Session Continuity
 
-Last session: 2026-05-20T08:30:00Z (autonomous CI/CD validate cycle starting)
-Stopped at: Phase 09.7 CODE+DOC-COMPLETE + GAP-09.6-01 CLOSED + CI/CD hardening committed (b23a669). All 5 review items done: Path A enforcement in validate-l1-l4.sh, VALIDATION_GUIDE + README updated, run-aws-cicd.sh chains accuracy gate, COST-LOG populated. About to teardown + re-provision + run full ./run-aws-cicd.sh to validate the automation end-to-end cold.
-Resume file: none (HANDOFF.json from 09.7 paused state superseded — Phase 09.7 fully closed)
+Last session: 2026-05-20T10:00:00Z (autonomous CI/CD cold-validate cycle COMPLETE — PIPELINE: SUCCESS)
+Stopped at: Phase 09.7 fully validated end-to-end through CI/CD automation. `./run-aws-cicd.sh` ran 6 steps (provision → vLLM → agent-remote-build → pre-flight → Waves 0-6 → L5/L6 accuracy gate) on fresh AWS infra to completion: 7/7 Waves PASS, L5/L6 5/5 + 4/4 + 11/11 PASS, cuda_alloc_count=439 post-Path-A. Auto-teardown started after PIPELINE: SUCCESS. 8 Dockerfile/cicd fixes landed during the cycle (commits e0f40f8, 90c6cc1, 11a3570, e51768b, b3e4e3f, 2fa3e0f, 6248420 + cicd hardening b23a669 + 742e0c8 deploy-agent redesign).
+Resume file: none — Phase 09.7 ABSOLUTELY closed.
 
 **Active work:** Phase 8.5 (Cross-layer correlation simplification) — INSERTED 2026-05-16 from /gsd:discuss-phase 9 milestone audit. Audit found `CrossLayerCorrelator` (269 LOC, //go:build linux) has 0 production callers; `EventCorrelator` (466 LOC) has 1 caller (`VLLMMarkerMonitor.ProcessEvent` discards return value, uses only `GetActiveRequests`/`GetStatistics`/`CleanupStale` for self-metrics); `EventCh()` has 0 production subscribers (only `eventch_test.go`). PROJECT.md §Validated L21 claims a "cross-layer correlation engine — existing" that was never wired; PROJECT.md §Active L34 has an unchecked "Simplified cross-layer correlation" item with no phase home. Phase 8.5 executes both: deletes dead code, slims EventCorrelator to ~40 LOC of lifecycle tracking, retracts §Validated claim, flips §Active checkbox, updates REQUIREMENTS.md CICD-03 + ROADMAP §Phase 9 SC4 wording to drop the phantom "correlator", amends Phase 02.0.5 D-02 evidence chain. Single atomic plan. Zero behavioral change to loxilb-visible surfaces (Phase 8 D-12 gRPC invariant preserved; `vllm_active_requests` gauge value unchanged).
 
