@@ -10,10 +10,15 @@ RUN apt-get update && apt-get install -y \
     libelf-dev \
     zlib1g-dev \
     linux-headers-generic \
-    bpftool \
+    linux-tools-common \
     git \
     make \
     && rm -rf /var/lib/apt/lists/*
+# Note: bpftool is a virtual package on ubuntu:22.04 (provided by linux-tools-*
+# kernel-version-specific packages). linux-tools-common ships the bpftool
+# wrapper. Since this stage only COMPILES eBPF programs (clang does that,
+# not bpftool) and bpftool is needed at runtime on the target host (not
+# inside the image build), the wrapper is sufficient.
 
 # Set clang-14 as default
 RUN update-alternatives --install /usr/bin/clang clang /usr/bin/clang-14 100
