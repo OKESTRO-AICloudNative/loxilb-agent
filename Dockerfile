@@ -11,14 +11,22 @@ RUN apt-get update && apt-get install -y \
     zlib1g-dev \
     linux-headers-generic \
     linux-tools-common \
+    gcc \
+    pkg-config \
     git \
     make \
     && rm -rf /var/lib/apt/lists/*
-# Note: bpftool is a virtual package on ubuntu:22.04 (provided by linux-tools-*
-# kernel-version-specific packages). linux-tools-common ships the bpftool
-# wrapper. Since this stage only COMPILES eBPF programs (clang does that,
-# not bpftool) and bpftool is needed at runtime on the target host (not
-# inside the image build), the wrapper is sufficient.
+# Notes:
+#   - bpftool is a virtual package on ubuntu:22.04 (provided by linux-tools-*
+#     kernel-version-specific packages). linux-tools-common ships the bpftool
+#     wrapper. Since this stage only COMPILES eBPF programs (clang does that,
+#     not bpftool) and bpftool is needed at runtime on the target host (not
+#     inside the image build), the wrapper is sufficient.
+#   - gcc + pkg-config are required by libbpf's Makefile: $(CC) defaults to
+#     `cc` (gcc), not clang, and pkg-config is used to resolve libelf/zlib.
+#     The eBPF programs themselves are compiled with clang (set via
+#     update-alternatives below), but libbpf the userspace library is a
+#     normal C library and builds with gcc.
 
 # Set clang-14 as default
 RUN update-alternatives --install /usr/bin/clang clang /usr/bin/clang-14 100
