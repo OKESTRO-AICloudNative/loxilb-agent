@@ -114,9 +114,11 @@ COPY --from=go-builder /app/loxilb-agent .
 COPY --from=ebpf-builder /build/gpu-ebpf/kernel/*.o /opt/loxilb/gpu/
 
 # Copy marker libraries for vLLM instrumentation
-# These are exposed on hostPath for vLLM pods to use via LD_PRELOAD
+# These are exposed on hostPath for vLLM pods to use via LD_PRELOAD.
+# marker-builder stage unconditionally builds libvllm_markers.so via `make`;
+# if that fails the build aborts earlier, so this COPY is always safe.
 RUN mkdir -p /opt/loxilb/markers
-COPY --from=marker-builder /build/ai-framework-markers/vllm/libvllm_markers.so /opt/loxilb/markers/ 2>/dev/null || true
+COPY --from=marker-builder /build/ai-framework-markers/vllm/libvllm_markers.so /opt/loxilb/markers/
 
 # Copy default config
 RUN mkdir -p /etc/loxilb-agent
