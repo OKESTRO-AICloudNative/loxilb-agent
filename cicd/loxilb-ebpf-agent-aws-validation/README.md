@@ -48,7 +48,7 @@ export GHCR_TOKEN="your-ghcr-pat"
 
 The agent is built on `l3ep1` and fanned out to `l3ep3`:
 
-1. **Build on `l3ep1`** — `build-agent-on-aws.sh --with-docker` runs `rsync workspace → make deps → make build → make docker` on the GPU node. Produces `loxilb/ebpf-agent:latest` on `l3ep1`'s local Docker registry.
+1. **Build on `l3ep1`** — `build-agent-on-aws.sh --with-docker` runs `rsync workspace → make deps → make build → make docker` on the GPU node. Produces `loxilb-ebpf-agent:latest` (Makefile `dock=` var) on `l3ep1`'s local Docker registry.
 2. **Fan out to `l3ep3`** — `deploy-agent.sh` pipes `docker save | ssh l3ep3 docker load` (gzipped, no intermediate tarball on operator disk).
 3. **Run** — `agent_docker_run N <mode>` on each GPU node.
 

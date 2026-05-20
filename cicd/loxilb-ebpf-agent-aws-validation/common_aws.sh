@@ -34,7 +34,7 @@ fi
 # --- Container image versions ---
 VLLM_IMAGE="${VLLM_IMAGE:-vllm/vllm-openai:v0.17.0}"
 LOXILB_IMAGE="${LOXILB_IMAGE:-ghcr.io/netlox-dev/loxilb-enterprise:latest}"
-AGENT_IMAGE="${AGENT_IMAGE:-loxilb/ebpf-agent:latest}"
+AGENT_IMAGE="${AGENT_IMAGE:-loxilb-ebpf-agent:latest}"
 GPU_BURN_IMAGE="${GPU_BURN_IMAGE:-oguzpastirmaci/gpu-burn:latest}"
 
 # --- Host resolution from terraform outputs ---

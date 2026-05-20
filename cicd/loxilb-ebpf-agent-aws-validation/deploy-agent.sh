@@ -5,7 +5,7 @@
 #
 #   1. build-agent-on-aws.sh --with-docker  on l3ep1
 #        → rsync workspace → make deps → make build → make docker
-#        → produces loxilb/ebpf-agent:latest on l3ep1
+#        → produces loxilb-ebpf-agent:latest on l3ep1 (Makefile `dock=` var)
 #   2. docker save | ssh l3ep3 docker load
 #        → fans the image from l3ep1 to l3ep3 (no local docker needed)
 #   3. agent_docker_run N <mode>  on each GPU node
