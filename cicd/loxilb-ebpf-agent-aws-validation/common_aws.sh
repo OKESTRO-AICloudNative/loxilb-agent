@@ -279,29 +279,58 @@ agent_docker_run() {
     cuda_vol="-v ${cuda_path}:${cuda_path}:ro"
   fi
 
-  ssh "${SSH_OPTS[@]}" ubuntu@"$ep_pub" \
-    "docker update --restart=no gpu-agent 2>/dev/null || true
-     docker rm -f gpu-agent 2>/dev/null || true
-     mkdir -p /opt/loxilb-agent/logs /opt/loxilb-agent/config
-     docker run -d --name gpu-agent \
-       --gpus all $sec_opts \
-       --network host --pid host \
-       -v /sys/kernel/debug:/sys/kernel/debug \
-       -v /sys/fs/bpf:/sys/fs/bpf \
-       -v /lib/modules:/lib/modules:ro \
-       -v /opt/loxilb-agent/logs:/var/log/loxilb-agent \
-       -v /opt/loxilb-agent/config:/etc/loxilb-agent \
-       $cuda_vol \
-       $AGENT_IMAGE \
-       --log-level=info --prometheus-addr=:9090"
+  # Robust container teardown + start. The previous teardown
+  # (`docker update --restart=no` + `docker rm -f`) raced with the Docker
+  # daemon's auto-restart of containers carrying `--restart unless-stopped`:
+  # the daemon could spin up a replacement between rm and run, causing the
+  # subsequent `docker run --name gpu-agent` to fail with a name conflict.
+  #
+  # New approach:
+  #   1. Disable the restart policy on the existing container (if any).
+  #   2. `docker stop` (waits for the daemon-side terminate to complete).
+  #   3. `docker rm -f` (force-remove now that auto-restart is off).
+  #   4. Confirm absence with `docker ps -aq -f name=^gpu-agent$` — loops
+  #      up to 10s if the daemon still reports the container.
+  #   5. `docker run` with `--restart=no` (no auto-restart for test runs —
+  #      a crashed agent must surface as a test failure, not recover silently).
+  ssh "${SSH_OPTS[@]}" ubuntu@"$ep_pub" "
+    docker update --restart=no gpu-agent 2>/dev/null || true
+    docker stop gpu-agent 2>/dev/null || true
+    docker rm -f gpu-agent 2>/dev/null || true
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+      [ -z \"\$(docker ps -aq -f name=^gpu-agent\$ 2>/dev/null)\" ] && break
+      sleep 1
+      docker rm -f gpu-agent 2>/dev/null || true
+    done
+    mkdir -p /opt/loxilb-agent/logs /opt/loxilb-agent/config
+    docker run -d --name gpu-agent \
+      --restart=no \
+      --gpus all $sec_opts \
+      --network host --pid host \
+      -v /sys/kernel/debug:/sys/kernel/debug \
+      -v /sys/fs/bpf:/sys/fs/bpf \
+      -v /lib/modules:/lib/modules:ro \
+      -v /opt/loxilb-agent/logs:/var/log/loxilb-agent \
+      -v /opt/loxilb-agent/config:/etc/loxilb-agent \
+      $cuda_vol \
+      $AGENT_IMAGE \
+      --log-level=info --prometheus-addr=:9090
+  "
   echo "Started gpu-agent on l3ep${n} in $mode mode (cuda_vol: ${cuda_vol:-none})"
 }
 
 agent_docker_stop() {
   local n="$1"; local var="EP${n}_PUB"; local ep_pub="${!var}"
-  ssh "${SSH_OPTS[@]}" ubuntu@"$ep_pub" \
-    'docker update --restart=no gpu-agent 2>/dev/null || true
-     docker rm -f gpu-agent 2>/dev/null || true'
+  ssh "${SSH_OPTS[@]}" ubuntu@"$ep_pub" '
+    docker update --restart=no gpu-agent 2>/dev/null || true
+    docker stop gpu-agent 2>/dev/null || true
+    docker rm -f gpu-agent 2>/dev/null || true
+    for i in 1 2 3 4 5; do
+      [ -z "$(docker ps -aq -f name=^gpu-agent$ 2>/dev/null)" ] && break
+      sleep 1
+      docker rm -f gpu-agent 2>/dev/null || true
+    done
+  '
 }
 
 # ===========================================================================
