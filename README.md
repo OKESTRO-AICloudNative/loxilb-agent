@@ -1070,9 +1070,13 @@ We welcome contributions! Areas for contribution:
 
 ### How to Contribute
 
+Read the [contribution guide](CONTRIBUTING.md), [governance charter](GOVERNANCE.md)
+and [Code of Conduct](CODE_OF_CONDUCT.md). The [maintainer roster](MAINTAINERS.md)
+lists the accounts responsible for the project.
+
 1. Check [GitHub Issues](https://github.com/netlox-dev/loxilb-agent/issues) for open tasks
 2. Read [Monitoring Developer Reference](docs/GRAFANA_OPERATOR/MONITORING_DEVELOPER_REFERENCE.md) for implementation patterns
-3. Follow existing code style (see `.editorconfig`)
+3. Follow the code style in nearby files
 4. Add tests for new features
 5. Update documentation (README, operator guides, etc.)
 6. Submit pull request with clear description
@@ -1083,7 +1087,8 @@ We welcome contributions! Areas for contribution:
 
 ## 📄 License
 
-Apache License 2.0 - see [LICENSE](LICENSE) for details.
+The default project license is [Apache License 2.0](LICENSE). See
+[NOTICE](NOTICE) and individual files for component-specific terms.
 
 ---
 
@@ -1100,6 +1105,8 @@ Apache License 2.0 - see [LICENSE](LICENSE) for details.
 ---
 
 ## 📞 Support
+
+Report suspected vulnerabilities privately using the [security policy](SECURITY.md).
 
 - **Documentation:** [docs/](docs/) | [Monitoring Stack](monitoring/)
 - **Issues:** [GitHub Issues](https://github.com/netlox-dev/loxilb-agent/issues)

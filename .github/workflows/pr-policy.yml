@@ -1,0 +1,76 @@
+name: PR policy
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+  PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+
+jobs:
+  dco:
+    name: dco
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check contributor sign-offs
+        run: python3 .github/scripts/pr-policy.py dco "$PR_BASE_SHA" "$PR_HEAD_SHA"
+
+  hygiene:
+    name: hygiene gate
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check paths and commit messages
+        run: python3 .github/scripts/pr-policy.py hygiene "$PR_BASE_SHA" "$PR_HEAD_SHA"
+
+  secrets:
+    name: secret-scan
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install Gitleaks from its verified release archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          scan_dir="$RUNNER_TEMP/loxilb-gitleaks"
+          mkdir -p "$scan_dir"
+          archive="$scan_dir/gitleaks.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            --output "$archive" \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          printf '%s  %s\n' '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb' "$archive" |
+            sha256sum --check
+          tar --extract --gzip --file "$archive" --directory "$scan_dir" --no-same-owner gitleaks
+      - name: Scan the commits introduced by the pull request
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$PR_BASE_SHA" =~ ^[0-9a-f]{40}$ && "$PR_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base "$PR_BASE_SHA" "$PR_HEAD_SHA" >/dev/null
+          scan_dir="$RUNNER_TEMP/loxilb-gitleaks"
+          printf '[extend]\nuseDefault = true\n' > "$scan_dir/config.toml"
+          : > "$scan_dir/ignore"
+          result=0
+          "$scan_dir/gitleaks" git --config "$scan_dir/config.toml" \
+            --gitleaks-ignore-path "$scan_dir/ignore" --ignore-gitleaks-allow \
+            --log-opts="--diff-merges=first-parent $PR_BASE_SHA..$PR_HEAD_SHA" \
+            --redact=100 --no-banner --exit-code=2 . >/dev/null 2>&1 || result=$?
+          case "$result" in
+            0) printf 'Gitleaks found no matches in the PR commit range.\n' ;;
+            2) printf '%s\n' 'Gitleaks found potential secrets. Follow SECURITY.md and keep findings out of the PR.' >&2; exit 1 ;;
+            *) printf 'Gitleaks could not complete the scan (exit %s).\n' "$result" >&2; exit 1 ;;
+          esac

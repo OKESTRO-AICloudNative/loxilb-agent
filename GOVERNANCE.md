@@ -4,7 +4,7 @@
 - [Maintainers](#maintainers)
 - [Becoming a Maintainer](#becoming-a-maintainer)
 - [Voting](#voting)
-- [Modifications](#modifying-this-charter)
+- [Changes in Governance](#changes-in-governance)
 
 ## Values
 
@@ -24,8 +24,11 @@ LoxiLB Agent and its leadership embrace the following values:
 
 ## Maintainers
 
-LoxiLB Agent Maintainers have write access to the [LoxiLB Agent GitHub repository](https://github.com/netlox-dev/loxilb-agent). They can merge their own patches or patches from others. The current maintainers
-can be found in [MAINTAINERS.md](./MAINTAINERS.md).  Maintainers collectively manage the project's resources and contributors.
+LoxiLB Agent Maintainers have write access to the [LoxiLB Agent GitHub repository](https://github.com/netlox-dev/loxilb-agent).
+They can merge their own patches or patches from others after the DCO sign-off
+and two independent review approvals required by [CONTRIBUTING.md](./CONTRIBUTING.md).
+The current maintainers are listed in [MAINTAINERS.md](./MAINTAINERS.md).
+Maintainers collectively manage the project's resources and contributors.
 
 This privilege is granted with some expectation of responsibility: maintainers are people who care about the LoxiLB Agent project and want to help it grow and
 improve. A maintainer is not just someone who can make changes, but someone who has demonstrated their ability to collaborate with the team, get the most
@@ -74,7 +77,8 @@ Any Maintainer may demand a vote be taken.
 
 Most votes require a simple majority of all Maintainers to succeed, except where
 otherwise noted. Two-thirds majority votes mean at least two-thirds of all 
-existing maintainers.
+existing maintainers. A removal vote uses the remaining maintainers as its
+denominator. Round fractional two-thirds thresholds up.
 
 ## Changes in Governance
 

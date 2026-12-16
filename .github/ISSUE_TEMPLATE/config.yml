@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a suspected vulnerability privately
+    url: https://github.com/netlox-dev/loxilb-agent/security/policy
+    about: Follow the security policy before sharing any sensitive details.
+  - name: Contribution and review guide
+    url: https://github.com/netlox-dev/loxilb-agent/blob/main/CONTRIBUTING.md
+    about: Read the contribution process and Linux testing guidelines.
