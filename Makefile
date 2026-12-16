@@ -236,3 +236,7 @@ test-scenarios: test-workloads
 	cd test-workloads && ./test_scenarios.sh
 
 .PHONY: build clean test run docker subsys subsys-clean generate-ebpf test-ebpf test-nvml test-commonmon api-gen deps build-markers lint test-workloads test-basic test-scenarios
+
+.PHONY: security
+security:
+	bash .github/scripts/artifact-security.sh
