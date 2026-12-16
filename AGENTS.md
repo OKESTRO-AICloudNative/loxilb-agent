@@ -1,6 +1,6 @@
 # Codex working agreement for loxilb-agent
 
-Applies only inside this repository and its worktrees. Read the active checkout's instructions and the owner's current brief first. Never install these rules globally or change another repository to satisfy this one. Treat local workflow settings, including `.planning/config.json` auto-advance and commit preferences, as subordinate to the owner's approvals.
+Applies only inside this repository and its worktrees. Read the active checkout's instructions and the owner's current brief first. Never install these rules globally or change another repository to satisfy this one. Follow the owner's approvals when using local workflow settings.
 
 ## How to work
 

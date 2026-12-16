@@ -46,7 +46,7 @@ func (r *errCountReader) Read() (ringbuf.Record, error) {
 	}
 	r.mu.Unlock()
 
-	// Block until close (simulates no-data state that triggers reconnect)
+	// Block until close once the configured errors are exhausted.
 	<-r.closeCh
 	return ringbuf.Record{}, ringbuf.ErrClosed
 }
@@ -118,8 +118,9 @@ func TestReadEvents_Reconnects(t *testing.T) {
 	mon.readBackoffs = []time.Duration{1 * time.Millisecond, 2 * time.Millisecond, 3 * time.Millisecond}
 	mon.maxReconnectAttempts = 3
 
-	// Phase 1: inject a reader that returns io.EOF 3 times then blocks
-	mon.ringBuf = newErrCountReader(3)
+	// Each retry consumes one EOF. The following EOF triggers reconnect.
+	firstReader := newErrCountReader(mon.maxReconnectAttempts + 1)
+	mon.ringBuf = firstReader
 
 	// Phase 2: after reconnect, the factory returns a reader with real events
 	postReconnectRecords := []ringbuf.Record{
@@ -134,32 +135,25 @@ func TestReadEvents_Reconnects(t *testing.T) {
 		return postReconnectReader, nil
 	}
 
-	// Provide a fake collection with the expected map key so reconnect succeeds
+	// The factory only needs a non-nil map identity, never a kernel FD.
 	mon.collection = &ebpf.Collection{
 		Maps: map[string]*ebpf.Map{
-			"vllm_marker_events": nil, // factory ignores the map argument
+			"vllm_marker_events": {},
 		},
 	}
 
-	// Wire up goroutine lifecycle manually (bypassing Start)
-	mon.stopCh = make(chan struct{})
-	mon.running = true
-
+	// Keep this test as the only eventCh consumer. Close both mock readers
+	// even on timeout, without calling Close on the placeholder kernel map.
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	defer func() {
+		cancel()
+		firstReader.Close()
+		postReconnectReader.Close()
+		mon.wg.Wait()
+	}()
 
-	mon.wg.Add(4)
+	mon.wg.Add(1)
 	go mon.readEvents(ctx)
-	go mon.processEvents(ctx)
-	// Lightweight stubs for periodicProcessDiscovery and periodicCleanup
-	go func() {
-		defer mon.wg.Done()
-		<-mon.stopCh
-	}()
-	go func() {
-		defer mon.wg.Done()
-		<-mon.stopCh
-	}()
 
 	// Wait for the 2 post-reconnect events to arrive on eventCh
 	received := 0
@@ -183,11 +177,6 @@ func TestReadEvents_Reconnects(t *testing.T) {
 	// Verify the factory was called (reconnect path used it)
 	if atomic.LoadInt32(&factoryCalled) != 1 {
 		t.Errorf("expected ringBufFactory called once, got %d", atomic.LoadInt32(&factoryCalled))
-	}
-
-	// Clean shutdown
-	if err := mon.Stop(ctx); err != nil {
-		t.Fatalf("Stop returned error: %v", err)
 	}
 }
 
@@ -261,29 +250,15 @@ func TestReadEvents_NonTransientErrorNoReconnect(t *testing.T) {
 	}
 	mon.ringBuf = reader
 
-	mon.collection = &ebpf.Collection{
-		Maps: map[string]*ebpf.Map{
-			"vllm_marker_events": nil,
-		},
-	}
-
-	mon.stopCh = make(chan struct{})
-	mon.running = true
-
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	defer func() {
+		cancel()
+		reader.Close()
+		mon.wg.Wait()
+	}()
 
-	mon.wg.Add(4)
+	mon.wg.Add(1)
 	go mon.readEvents(ctx)
-	go mon.processEvents(ctx)
-	go func() {
-		defer mon.wg.Done()
-		<-mon.stopCh
-	}()
-	go func() {
-		defer mon.wg.Done()
-		<-mon.stopCh
-	}()
 
 	// Should receive the valid event despite the preceding error
 	select {
@@ -297,10 +272,6 @@ func TestReadEvents_NonTransientErrorNoReconnect(t *testing.T) {
 	reconnects := atomic.LoadUint64(&mon.ringbufReconnects)
 	if reconnects != 0 {
 		t.Errorf("expected ringbufReconnects == 0, got %d", reconnects)
-	}
-
-	if err := mon.Stop(ctx); err != nil {
-		t.Fatalf("Stop returned error: %v", err)
 	}
 }
 

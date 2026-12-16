@@ -74,6 +74,7 @@ func TestNewCommonMonitorWithNilOptions(t *testing.T) {
 // TestMonitorLifecycle tests start and stop
 func TestMonitorLifecycle(t *testing.T) {
 	config := DefaultCommonMonitorConfig()
+	config.EnableNetwork = false // Exercise monitor state without attaching kernel probes.
 	opts := &options.Options{
 		LogLevel: "debug",
 	}
@@ -83,7 +84,7 @@ func TestMonitorLifecycle(t *testing.T) {
 
 	// Test start
 	err = monitor.Start()
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	assert.True(t, monitor.IsRunning())
 
 	// Test double start
@@ -99,6 +100,17 @@ func TestMonitorLifecycle(t *testing.T) {
 	// Test double stop
 	err = monitor.Stop()
 	assert.NoError(t, err) // Should not error
+}
+
+func TestMonitorStartMissingNetworkObject(t *testing.T) {
+	config := DefaultCommonMonitorConfig()
+	config.NetworkKprobePath = t.TempDir() + "/missing.o"
+	monitor, err := NewCommonMonitor(config, &options.Options{})
+	require.NoError(t, err)
+
+	require.ErrorContains(t, monitor.Start(), config.NetworkKprobePath)
+	assert.False(t, monitor.IsRunning())
+	require.NoError(t, monitor.Stop())
 }
 
 // TestGetStats tests statistics retrieval
@@ -126,6 +138,7 @@ func TestGetStats(t *testing.T) {
 // TestUpdatePIDFilter tests PID filter updates
 func TestUpdatePIDFilter(t *testing.T) {
 	config := DefaultCommonMonitorConfig()
+	config.EnableNetwork = false // Exercise monitor state without attaching kernel probes.
 	opts := &options.Options{
 		LogLevel: "debug",
 	}
@@ -157,6 +170,7 @@ func TestUpdatePIDFilter(t *testing.T) {
 // TestEnableDisableProbeCategory tests dynamic probe control
 func TestEnableDisableProbeCategory(t *testing.T) {
 	config := DefaultCommonMonitorConfig()
+	config.EnableNetwork = false // Exercise monitor state without attaching kernel probes.
 	opts := &options.Options{
 		LogLevel: "debug",
 	}
@@ -169,7 +183,11 @@ func TestEnableDisableProbeCategory(t *testing.T) {
 	require.NoError(t, err)
 	defer monitor.Stop()
 
-	// Disable network probes
+	// Exercise both transitions from the disabled initial state.
+	require.False(t, monitor.config.EnableNetwork)
+	require.NoError(t, monitor.EnableProbeCategory("network"))
+	require.True(t, monitor.config.EnableNetwork)
+
 	err = monitor.DisableProbeCategory("network")
 	assert.NoError(t, err)
 	assert.False(t, monitor.config.EnableNetwork)

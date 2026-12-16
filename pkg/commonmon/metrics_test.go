@@ -69,7 +69,7 @@ func TestMetricsLabels(t *testing.T) {
 	require.NoError(t, err)
 
 	// Test network latency metric labels
-	metrics.networkLatencyP99Ms.WithLabelValues("1234", "8080", "80").Set(5.0)
+	metrics.networkLatencyP99Ms.WithLabelValues(metrics.instanceID, "1234", "8080", "80").Set(5.0)
 
 	// Test CPU throttle metric labels
 	metrics.cpuThrottleEventsTotal.WithLabelValues("0").Inc()

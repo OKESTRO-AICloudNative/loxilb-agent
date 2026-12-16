@@ -51,7 +51,7 @@ CLANG_BPF_SYS_INCLUDES = $(shell $(CLANG) -v -E - </dev/null 2>&1 \
 	| sed -n '/<...> search starts here:/,/End of search list./{ s| \(/.*\)|-idirafter \1|p }')
 
 # Compiler flags
-CFLAGS = $(INCLUDES) -Wall -g -O2
+CFLAGS = $(INCLUDES) -Wall -g -O2 -ffile-prefix-map=$(CURDIR)=.
 LDFLAGS = -L$(LIBBPF_DIR)
 LIBS = -lelf -lz
 
@@ -82,17 +82,11 @@ llvm-check:
 		fi; \
 	done
 
-# Build libbpf if not present
+# Only the static archive and headers are needed by the agent.
+export BUILD_STATIC_ONLY := 1
 $(OBJECT_LIBBPF):
-	@if [ ! -d $(LIBBPF_DIR) ]; then \
-		echo "Error: Need libbpf submodule at $(LIBBPF_DIR)"; \
-		echo "Run: git submodule update --init"; \
-		exit 1; \
-	fi
-	@echo "Building libbpf..."
-	cd $(LIBBPF_DIR) && $(MAKE) all
-	cd $(LIBBPF_DIR) && mkdir -p build && DESTDIR=build $(MAKE) install_headers
-	cd $(LIBBPF_DIR) && DESTDIR=build $(MAKE) install
+	$(MAKE) -C $(LIBBPF_DIR) EXTRA_CFLAGS="-ffile-prefix-map=$(abspath $(LIBBPF_DIR))=." libbpf.a
+	$(MAKE) -C $(LIBBPF_DIR) DESTDIR=build install_headers
 
 # Compile userspace library
 $(LIB_OBJ): %.o: %.c gpu_libdp.h $(OBJECT_LIBBPF)
