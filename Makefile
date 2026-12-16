@@ -108,13 +108,9 @@ endif
 endif
 endif
 
+# Use the checked-in libbpf and the bpf2go version selected by go.mod.
+BUILD_INFO ?= $(shell git rev-parse --verify HEAD)
 subsys:
-	@echo "Setting up GPU eBPF dependencies..."
-	@if [ ! -f gpu-ebpf/libbpf/.git ]; then \
-		echo "Initializing libbpf submodule..."; \
-		git submodule update --init --recursive gpu-ebpf/libbpf; \
-	fi
-	@echo "Using bpftime from: $(BPFTIME_DIR)"
 	cd gpu-ebpf && $(MAKE) ENABLE_GPU_DEVICE=$(ENABLE_GPU_DEVICE)
 	@echo ""
 	@echo "✅ eBPF subsystem built:"
@@ -131,27 +127,17 @@ subsys:
 	fi
 	@echo ""
 
-# Generate eBPF Go bindings using bpf2go
-# Output: pkg/gpumon/cudaTrace_bpfel.go — NOT committed to git; must exist before go build.
-# Re-run whenever gpu-ebpf/programs/cuda_runtime_trace.bpf.c changes.
-.PHONY: generate-ebpf
 generate-ebpf: subsys
-	@echo "Generating eBPF Go bindings with bpf2go..."
-	@if ! command -v bpf2go > /dev/null 2>&1; then \
-		echo "bpf2go not found — installing via go install..."; \
-		go install github.com/cilium/ebpf/cmd/bpf2go@latest; \
-	fi
-	cd pkg/gpumon && go generate ./cuda_uprobe.go
+	cd pkg/gpumon && GOFLAGS="-mod=readonly" go generate ./cuda_uprobe.go
 
 subsys-clean:
 	cd gpu-ebpf && $(MAKE) clean
+	rm -f pkg/gpumon/cudatrace_x86_bpfel.go pkg/gpumon/cudatrace_x86_bpfel.o
 
-# build depends on generate-ebpf, NOT subsys directly.
-# Reason: go build needs pkg/gpumon/cudaTrace_bpfel.go (created by bpf2go/go generate).
-# That file is not committed to git — it is generated from the compiled .bpf.o output.
-# Chain: build → generate-ebpf → subsys → (eBPF compile) → (bpf2go) → go build
+# CGO expands SRCDIR into absolute paths in the Go action ID even with
+# -trimpath. Keep the revision in BuildInfo and omit that path-dependent ID.
 build: generate-ebpf
-	@go build $(GO_BUILD_TAGS) -o ${bin} -ldflags="-X 'main.BuildInfo=${shell date '+%Y_%m_%d_%Hh:%Mm'}-${shell git branch --show-current}'"
+	go build -mod=readonly -trimpath -buildvcs=false $(GO_BUILD_TAGS) -o $(bin) -ldflags="-buildid= -X main.BuildInfo=$(BUILD_INFO)"
 	@if [ -n "$(GO_BUILD_TAGS)" ]; then \
 		echo "Built with tags: $(GO_BUILD_TAGS)"; \
 	fi
@@ -159,11 +145,8 @@ build: generate-ebpf
 clean: subsys-clean
 	go clean
 	rm -f ${bin}
-	@echo "Note: bpf2go-generated files (pkg/gpumon/cudaTrace_bpfel.go etc.) are also removed by subsys-clean via go clean"
 
-# Build and install the vLLM instrumentation marker library.
-# One-time setup on the remote testbed — must run before 'make build' or 'make test'.
-# Requires: gcc, make, sudo
+# Optional vLLM instrumentation for workloads using markers.
 build-markers:
 	@echo "Building and installing vLLM marker library..."
 	cd ai-framework-markers/vllm && sudo make clean && sudo make && sudo make install
@@ -225,8 +208,6 @@ deps:
 		libyaml-cpp-dev
 	@echo "Installing bpftool from source (following loxilb pattern)..."
 	./scripts/install-bpftool.sh
-	@echo "Installing bpf2go (required for 'make generate-ebpf' / 'make build')..."
-	go install github.com/cilium/ebpf/cmd/bpf2go@latest
 	@echo ""
 	@echo "✅ All dependencies installed successfully!"
 	@echo ""

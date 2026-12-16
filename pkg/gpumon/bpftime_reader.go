@@ -20,6 +20,7 @@
 package gpumon
 
 /*
+#cgo CPPFLAGS: -I${SRCDIR}/../../gpu-ebpf/libbpf/src/build/usr/include
 #cgo LDFLAGS: ${SRCDIR}/../../gpu-ebpf/kernel/libgpudp.a -lelf -lz
 // libgpudp.a contains embedded libbpf with all BPF functions
 

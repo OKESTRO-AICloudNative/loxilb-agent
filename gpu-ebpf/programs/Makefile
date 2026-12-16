@@ -51,7 +51,7 @@ BPF_CFLAGS = -target bpf \
 	-Wno-address-of-packed-member \
 	-Wno-tautological-compare \
 	-Wno-unknown-warning-option \
-	-O2 -g
+	-O2 -g -fdebug-compilation-dir=.
 
 # Default target
 all: llvm-check vmlinux.h $(BPF_OBJECTS)
@@ -66,43 +66,11 @@ llvm-check:
 		fi; \
 	done
 
-# Generate vmlinux.h from BTF (shared with kernel directory)
+# A failed BTF dump must never leave a usable-looking header.
+BTF ?= /sys/kernel/btf/vmlinux
 vmlinux.h:
-	@if [ -f $(KERNEL_DIR)/vmlinux.h ]; then \
-		echo "Using existing vmlinux.h from $(KERNEL_DIR)"; \
-		cp $(KERNEL_DIR)/vmlinux.h .; \
-	elif [ -f /sys/kernel/btf/vmlinux ]; then \
-		echo "Generating vmlinux.h from BTF..."; \
-		$(BPFTOOL) btf dump file /sys/kernel/btf/vmlinux format c > $@; \
-	else \
-		echo "Warning: /sys/kernel/btf/vmlinux not found"; \
-		echo "Creating minimal vmlinux.h (some features may not work)"; \
-		{ \
-		echo "/* Minimal vmlinux.h for GPU device tracing */"; \
-		echo "#ifndef __VMLINUX_H__"; \
-		echo "#define __VMLINUX_H__"; \
-		echo "typedef unsigned char __u8;"; \
-		echo "typedef unsigned short __u16;"; \
-		echo "typedef unsigned int __u32;"; \
-		echo "typedef unsigned long long __u64;"; \
-		echo "typedef signed char __s8;"; \
-		echo "typedef short __s16;"; \
-		echo "typedef int __s32;"; \
-		echo "typedef long long __s64;"; \
-		echo "typedef __u8  u8;"; \
-		echo "typedef __u16 u16;"; \
-		echo "typedef __u32 u32;"; \
-		echo "typedef __u64 u64;"; \
-		echo "typedef __s8  s8;"; \
-		echo "typedef __s16 s16;"; \
-		echo "typedef __s32 s32;"; \
-		echo "typedef __s64 s64;"; \
-		echo "typedef int pid_t;"; \
-		echo "typedef unsigned int uid_t;"; \
-		echo "typedef unsigned int gid_t;"; \
-		echo "#endif /* __VMLINUX_H__ */"; \
-		} > $@; \
-	fi
+	$(BPFTOOL) btf dump file $(BTF) format c > $@.tmp
+	mv $@.tmp $@
 
 # Compile eBPF programs
 %.o: %.bpf.c vmlinux.h

@@ -44,6 +44,7 @@
 
 # Kernel Module Compile Results
 *.mod*
+!/go.mod
 *.cmd
 .tmp_versions/
 modules.order
@@ -81,6 +82,9 @@ claudedocs/
 gpu-tests/
 
 # Build artifacts and local tools
+/gpu-ebpf/libbpf/src/build/
+/gpu-ebpf/programs/vmlinux.h
+/pkg/gpumon/cudatrace_x86_bpfel.go
 loxicmd/
 cmd/
 cmd/loxicmd-enterprise/

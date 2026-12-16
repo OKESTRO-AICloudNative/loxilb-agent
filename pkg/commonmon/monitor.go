@@ -17,6 +17,7 @@
 package commonmon
 
 /*
+#cgo CPPFLAGS: -I${SRCDIR}/../../gpu-ebpf/libbpf/src/build/usr/include
 #cgo LDFLAGS: ${SRCDIR}/../../gpu-ebpf/kernel/libgpudp.a -lelf -lz
 
 #include <stdlib.h>

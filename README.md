@@ -79,28 +79,25 @@ The loxilb eBPF agent provides **four-layer comprehensive observability** for AI
 - CUDA Toolkit 11.0+ with libcudart.so (for CUDA probe)
 - Root/sudo access (for eBPF program loading)
 
-**Build Dependencies:**
+**Linux AMD64 build dependencies** (Ubuntu 24.04)
+
+Use Go 1.26.12, GCC, Clang and LLVM 18, make, libelf and zlib development
+files, bpftool and kernel BTF. CGO needs both `nvml.h` and a linkable
+`libnvidia-ml.so`. A driver library or the CUDA toolkit link stub works
+for compilation. Never place the stub on the runtime library path.
+The agent uses the checked-in libbpf and runs bpf2go from `go.mod`.
+Building does not require a GPU, a marker installation or root.
+
+For reproducible builds, use fresh checkouts of one commit, the same
+toolchain, external header paths, libraries and identical BTF bytes. Record
+the toolchain and dependency versions, include paths and BTF digest. Override `BPFTOOL` or `BTF` on the make command line
+for a versioned bpftool executable or a saved BTF file. Use a clean tree
+when changing these inputs. The default BTF path is `/sys/kernel/btf/vmlinux`.
+
+For an optional CUDA workload environment, follow the vendor instructions
+for your distribution. The existing Ubuntu 22.04 example uses CUDA 12.x.
+
 ```bash
-# Ubuntu/Debian
-sudo apt-get install -y clang llvm libbpf-dev linux-headers-$(uname -r) \
-  gcc make clang llvm libelf-dev gcc-multilib libpcap-dev vim net-tools \ 
-  linux-tools-$(uname -r) elfutils dwarves git libbsd-dev bridge-utils wget unzip \
-  build-essential bison flex iproute2 curl
-
-# AWS Ubuntu/Debian 
-sudo apt-get install -y clang llvm libbpf-dev linux-headers-$(uname -r) \
-  gcc make clang llvm libelf-dev gcc-multilib libpcap-dev vim net-tools \ 
-  linux-tools-aws elfutils dwarves git libbsd-dev bridge-utils wget unzip \
-  build-essential bison flex iproute2 curl
-
-# RHEL/CentOS
-sudo yum install -y clang llvm libbpf-devel kernel-devel bpftool gcc make 
-
-# Go 1.24
-wget https://go.dev/dl/go1.24.0.linux-amd64.tar.gz && sudo tar -xzf go1.24.0.linux-amd64.tar.gz --directory /usr/local/
-export PATH="${PATH}:/usr/local/go/bin"
-
-# CUDA 12.X . The vLLM requires minimum CUDA 12.x
 wget https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2204/x86_64/cuda-keyring_1.1-1_all.deb
 sudo dpkg -i cuda-keyring_1.1-1_all.deb
 sudo apt update
@@ -117,16 +114,15 @@ export LD_LIBRARY_PATH=/usr/local/cuda-12.6/lib64:$LD_LIBRARY_PATH
 ### Build & Run
 
 ```bash
-# Clone repository
-git clone https://github.com/netlox-dev/loxilb-ebpf-agent.git
-cd loxilb-ebpf-agent
-
-# Install dependency files
-make deps
-
-# Build eBPF programs and Go agent
-make clean && make generate-ebpf
-go build -o loxilb-agent main.go
+git clone https://github.com/netlox-dev/loxilb-agent.git
+cd loxilb-agent
+export GOWORK=off GOTOOLCHAIN=local CGO_ENABLED=1 GOFLAGS=-mod=readonly
+go mod download
+go mod verify
+make build
+go test -count=1 ./...
+git diff --exit-code -- go.mod go.sum
+sha256sum loxilb-agent gpu-ebpf/programs/*.o
 
 # Run with default settings
 sudo ./loxilb-agent \

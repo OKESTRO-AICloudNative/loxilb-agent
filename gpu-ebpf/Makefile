@@ -21,10 +21,6 @@ KERN_INST = $(addsuffix _install,$(KERN))
 kerninstalldir = $(shell pwd)/gpu-ebpf-kern
 export kerninstalldir
 
-# libbpf submodule setup
-LIBBPF_DIR = libbpf
-LIBBPF_SUBMODULE = $(LIBBPF_DIR)/.git
-
 # bpftime setup for GPU kernel instrumentation
 BPFTIME_DIR = ../3rdparty/bpftime
 BPFTIME_INSTALL = $(BPFTIME_DIR)/install
@@ -40,18 +36,11 @@ BPFTIME_ACTUAL_LIB = $(shell [ -f $(BPFTIME_USER_LIB) ] && echo "$(BPFTIME_USER_
 # Enable GPU device monitoring (requires bpftime)
 ENABLE_GPU_DEVICE ?= 0
 
-.PHONY: clean $(ALL_TARGETS) $(KERN_CLEAN) $(KERN_INST) check-submodule check-bpftime check-sizes
+.PHONY: clean $(ALL_TARGETS) $(KERN_CLEAN) $(KERN_INST) check-bpftime check-sizes
 
-all: check-submodule $(ALL_TARGETS)
+all: $(ALL_TARGETS)
 clean: $(KERN_CLEAN)
 install: $(KERN_INST)
-
-# Check and initialize libbpf submodule if needed
-check-submodule:
-	@if [ ! -f $(LIBBPF_SUBMODULE) ]; then \
-		echo "Initializing libbpf submodule..."; \
-		git submodule update --init --recursive $(LIBBPF_DIR); \
-	fi
 
 # Check bpftime installation for GPU device monitoring
 check-bpftime:
@@ -72,13 +61,13 @@ check-bpftime:
 		echo "GPU device monitoring: DISABLED (set ENABLE_GPU_DEVICE=1 to enable)"; \
 	fi
 
-$(KERN): check-submodule check-bpftime
+$(KERN): check-bpftime
 	$(MAKE) -C $@ ENABLE_GPU_DEVICE=$(ENABLE_GPU_DEVICE) \
 		BPFTIME_INCLUDE=$(BPFTIME_ACTUAL_INCLUDE) \
 		BPFTIME_LIB=$(BPFTIME_ACTUAL_LIB)
 
 # Build common probe programs (Tier 1)
-$(PROGRAMS): check-submodule
+$(PROGRAMS): $(filter kernel%,$(ALL_TARGETS))
 	$(MAKE) -C $@
 
 $(KERN_CLEAN):
@@ -94,9 +83,6 @@ $(KERN_INST):
 check-sizes:
 	gcc -I headers/ utils/check_sizes.c -o /tmp/check_sizes && /tmp/check_sizes
 
-# Clean including libbpf
+# Clean including vendored libbpf
 distclean: clean
-	@if [ -d $(LIBBPF_DIR) ]; then \
-		echo "Cleaning libbpf..."; \
-		git submodule deinit -f $(LIBBPF_DIR) || true; \
-	fi
+	$(MAKE) -C kernel distclean
