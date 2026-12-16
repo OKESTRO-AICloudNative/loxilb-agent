@@ -1,0 +1,22 @@
+loxilb-agent
+https://github.com/netlox-dev/loxilb-agent
+
+This distribution includes work bearing the following notices, among others.
+Copyright (c) 2024-2026 loxilb-io
+Copyright (c) 2024-2026 LoxiLB Authors
+
+The default project license is the Apache License, Version 2.0 (see LICENSE).
+Individual components carry their own terms. Preserve the copyright and
+license notices in the corresponding source files.
+
+  * eBPF sources under gpu-ebpf/programs/ include files marked
+    (GPL-2.0 OR BSD-2-Clause). See each file's SPDX identifier.
+  * gpu-ebpf/userspace/gpu_device_monitor.c is marked
+    (LGPL-2.1 OR BSD-2-Clause).
+  * Linux headers under gpu-ebpf/headers/linux/ include files marked
+    GPL-2.0 WITH Linux-syscall-note. See the individual headers.
+  * libbpf (https://github.com/libbpf/libbpf) is included under
+    gpu-ebpf/libbpf/. See LICENSE, LICENSE.BSD-2-Clause and
+    LICENSE.LGPL-2.1 in that directory and the individual file notices.
+
+Consult the accompanying notices for dependencies included in each build.

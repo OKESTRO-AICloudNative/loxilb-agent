@@ -3,7 +3,8 @@
 When contributing to this repository, please first discuss the change you wish to make via issue,
 email, or any other method with the owners of this repository before making a change. 
 
-Please note we have a code of conduct, please follow it in all your interactions with the project.
+Follow the [Code of Conduct](CODE_OF_CONDUCT.md) in all project interactions.
+Report suspected vulnerabilities privately using [SECURITY.md](SECURITY.md).
 
 ## Pull Request Process
 
@@ -11,13 +12,45 @@ Please note we have a code of conduct, please follow it in all your interactions
    build.
 2. Update the README.md with details of changes to the interface, this includes new environment 
    variables, exposed ports, useful file locations and container parameters.
-3. Increase the version numbers in any examples files and the README.md to the new version that this
-   Pull Request would represent. The versioning scheme we use is [SemVer](http://semver.org/).
-4. You may merge the Pull Request in once you have the sign-off of two other developers, or if you 
-   do not have permission to do that, you may request the second reviewer to merge it for you.
+3. For release changes, update affected versions in examples and documentation.
+   The project uses [Semantic Versioning](https://semver.org/).
+4. Before merge, obtain approval from two distinct developers other than the PR
+   author. Every contribution commit requires its author's DCO sign-off. These
+   requirements also apply to maintainer-authored changes. Request a maintainer
+   to merge if you lack permission.
    
 *  Detailed instructions to help new developers setup the development/test environment can be found [here](./README.md#-development)
-*  Alternatively, they can email developers at [loxilb-devel@netlox.io]. , checkout existing issues in [github](https://github.com/netlox-dev/loxilb-agent/issues) , visit the loxilb [forum](https://www.loxilb.io/forum) or loxilb [slack channel](https://netlox.slack.com/archives/C03J0JSGBAN)
+*  Contributors can also [email the developers](mailto:loxilb-devel@netlox.io), check [GitHub issues](https://github.com/netlox-dev/loxilb-agent/issues), or visit the LoxiLB [forum](https://www.loxilb.io/forum) or [Slack channel](https://netlox.slack.com/archives/C03J0JSGBAN).
+
+## Worktrees and Linux verification
+
+Use a dedicated Git worktree and a purpose-based branch name such as
+`feat/gpu-attribution`, `fix/reader-shutdown` or `docs/monitoring-guide`.
+The `codex/` prefix is prohibited for project branches.
+
+Use macOS for editing, inspection and transfer. Run builds, tests, linters
+and documentation or template validation on the designated Linux testbed.
+Use a separate Linux worktree at the same full base commit and transfer only
+the intended changes. Follow [AGENTS.md](AGENTS.md) for project workflow.
+
+In the [pull request template](.github/PULL_REQUEST_TEMPLATE.md), record the
+tested revision, commands, environment and actual results. Include the
+kernel, architecture and GPU driver or CUDA versions when relevant. Report
+blocked and skipped checks with their reasons. Keep credentials, private
+infrastructure details and internal review evidence out of the PR.
+
+### Automated pull request checks
+
+The PR policy workflow runs three checks on pull requests targeting `main`.
+
+| Check | Scope |
+| --- | --- |
+| `dco` | Each commit introduced by the PR needs a `Signed-off-by` trailer whose email matches the author's email. |
+| `hygiene gate` | Detects AI co-author credits and session links in those commits. It also flags additions or edits under private workspace paths in the PR diff. |
+| `secret-scan` | Gitleaks scans introduced commits. Findings are withheld from the workflow log. Follow [SECURITY.md](SECURITY.md) for suspected exposure. |
+
+The checks cover the PR changes. Existing `main` history requires a separate
+review. Keep workflow and policy changes in the PR review scope.
 
 ## Sign Your Commits
 
@@ -28,7 +61,7 @@ Licensing is important to open source projects. It provides some assurances that
 the software will continue to be available based under the terms that the
 author(s) desired. We require that contributors sign off on commits submitted to
 our project's repositories. The [Developer Certificate of Origin
-(DCO)](https://probot.github.io/apps/dco/) is a way to certify that you wrote and
+(DCO)](https://developercertificate.org/) is a way to certify that you wrote and
 have the right to contribute the code you are submitting to the project.
 
 You sign-off by adding the following to your commit messages. Your sign-off must
@@ -104,7 +137,7 @@ further defined and clarified by project maintainers.
 ### Enforcement
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
-reported by contacting the project team at [loxilb-devel@netlox.io]. All
+reported using the private contact in [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). All
 complaints will be reviewed and investigated and will result in a response that
 is deemed necessary and appropriate to the circumstances. The project team is
 obligated to maintain confidentiality with regard to the reporter of an incident.

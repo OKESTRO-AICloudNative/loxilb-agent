@@ -89,6 +89,7 @@ cmd/loxicmd-enterprise/
 3rdparty/
 loxilb-agent
 scripts/
+!/.github/scripts/
 # pkg/mcp
 # docs/
 templates/

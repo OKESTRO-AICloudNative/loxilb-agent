@@ -1,0 +1,43 @@
+name: Bug report
+description: Report an unexpected result in LoxiLB Agent
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For suspected vulnerabilities, use the [security policy](https://github.com/netlox-dev/loxilb-agent/security/policy).
+        Public reports must omit credentials, workload data and infrastructure identifiers.
+  - type: input
+    id: revision
+    attributes:
+      label: Agent revision
+      description: Give the release, commit SHA or container image digest.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Linux environment
+      description: Include kernel, architecture, deployment mode and enabled collectors. For GPU issues, include GPU model, driver and CUDA versions.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Provide the smallest repeatable scenario with sanitized options or configuration.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and observed behavior
+      description: For metric discrepancies, include the metric name, unit, sampling interval and how you computed the expected value.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Redacted evidence
+      description: Include a short log excerpt, counters or a last known working revision if available.
+      render: text
