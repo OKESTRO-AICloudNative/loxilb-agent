@@ -14,6 +14,7 @@ Report suspected vulnerabilities privately using [SECURITY.md](SECURITY.md).
    variables, exposed ports, useful file locations and container parameters.
 3. For release changes, update affected versions in examples and documentation.
    The project uses [Semantic Versioning](https://semver.org/).
+   Follow [RELEASE.md](RELEASE.md) for the Release PR and publication procedure.
 4. Before merge, obtain approval from two distinct developers other than the PR
    author. Every contribution commit requires its author's DCO sign-off. These
    requirements also apply to maintainer-authored changes. Request a maintainer
@@ -46,7 +47,7 @@ The PR policy workflow runs three checks on pull requests targeting `main`.
 | Check | Scope |
 | --- | --- |
 | `dco` | Each commit introduced by the PR needs a `Signed-off-by` trailer whose email matches the author's email. |
-| `hygiene gate` | Detects AI co-author credits and session links in those commits. It also flags additions or edits under private workspace paths in the PR diff. |
+| `hygiene gate` | Detects AI co-author credits and session links in PR commits, flags changes under private workspace paths, and checks Release PR version headings. |
 | `secret-scan` | Gitleaks scans introduced commits. Findings are withheld from the workflow log. Follow [SECURITY.md](SECURITY.md) for suspected exposure. |
 
 The checks cover the PR changes. Existing `main` history requires a separate

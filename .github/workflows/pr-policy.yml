@@ -33,6 +33,10 @@ jobs:
           persist-credentials: false
       - name: Check paths and commit messages
         run: python3 .github/scripts/pr-policy.py hygiene "$PR_BASE_SHA" "$PR_HEAD_SHA"
+      - name: Check release version
+        env:
+          PR_HEAD_REF: ${{ github.head_ref }}
+        run: python3 .github/scripts/release-pr.py "$PR_BASE_SHA" "$PR_HEAD_SHA" "$PR_HEAD_REF"
 
   secrets:
     name: secret-scan
