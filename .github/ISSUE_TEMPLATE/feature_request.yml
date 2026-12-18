@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Keep private deployment information out of public proposals.
-        Report vulnerabilities through the [security policy](https://github.com/netlox-dev/loxilb-agent/security/policy).
+        Report vulnerabilities through the [security policy](https://github.com/loxilb-io/loxilb-agent/security/policy).
   - type: textarea
     id: problem
     attributes:

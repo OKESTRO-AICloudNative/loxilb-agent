@@ -1036,7 +1036,7 @@ spec:
       hostPID: true  # Required for uprobe attachment
       containers:
       - name: agent
-        image: ghcr.io/netlox-dev/loxilb-ebpf-agent:latest
+        image: ghcr.io/loxilb-io/loxilb-agent:latest
         securityContext:
           privileged: true
           capabilities:
@@ -1479,7 +1479,7 @@ func (r *VLLMEventReader) Close() error {
 
 **Document Owner:** loxilb-ebpf-agent team  
 **Review Cycle:** Quarterly  
-**Feedback:** [GitHub Issues](https://github.com/netlox-dev/loxilb-agent/issues)
+**Feedback:** [GitHub Issues](https://github.com/loxilb-io/loxilb-agent/issues)
 
 ---
 

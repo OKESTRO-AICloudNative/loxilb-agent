@@ -114,7 +114,7 @@ export LD_LIBRARY_PATH=/usr/local/cuda-12.6/lib64:$LD_LIBRARY_PATH
 ### Build & Run
 
 ```bash
-git clone https://github.com/netlox-dev/loxilb-agent.git
+git clone https://github.com/loxilb-io/loxilb-agent.git
 cd loxilb-agent
 export GOWORK=off GOTOOLCHAIN=local CGO_ENABLED=1 GOFLAGS=-mod=readonly
 go mod download
@@ -1070,14 +1070,14 @@ Read the [contribution guide](CONTRIBUTING.md), [governance charter](GOVERNANCE.
 and [Code of Conduct](CODE_OF_CONDUCT.md). The [maintainer roster](MAINTAINERS.md)
 lists the accounts responsible for the project.
 
-1. Check [GitHub Issues](https://github.com/netlox-dev/loxilb-agent/issues) for open tasks
+1. Check [GitHub Issues](https://github.com/loxilb-io/loxilb-agent/issues) for open tasks
 2. Read [Monitoring Developer Reference](docs/GRAFANA_OPERATOR/MONITORING_DEVELOPER_REFERENCE.md) for implementation patterns
 3. Follow the code style in nearby files
 4. Add tests for new features
 5. Update documentation (README, operator guides, etc.)
 6. Submit pull request with clear description
 
-**Questions?** Open a [GitHub Discussion](https://github.com/netlox-dev/loxilb-agent/discussions)
+**Questions?** Open a [GitHub Discussion](https://github.com/loxilb-io/loxilb-agent/discussions)
 
 ---
 
@@ -1105,8 +1105,8 @@ The default project license is [Apache License 2.0](LICENSE). See
 Report suspected vulnerabilities privately using the [security policy](SECURITY.md).
 
 - **Documentation:** [docs/](docs/) | [Monitoring Stack](monitoring/)
-- **Issues:** [GitHub Issues](https://github.com/netlox-dev/loxilb-agent/issues)
-- **Discussions:** [GitHub Discussions](https://github.com/netlox-dev/loxilb-agent/discussions)
+- **Issues:** [GitHub Issues](https://github.com/loxilb-io/loxilb-agent/issues)
+- **Discussions:** [GitHub Discussions](https://github.com/loxilb-io/loxilb-agent/discussions)
 - **Email:** support@loxilb.io
 
 **Quick Links:**

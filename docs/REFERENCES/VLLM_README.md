@@ -421,7 +421,7 @@ See: [IMPLEMENTATION_COMPLETE.md](./IMPLEMENTATION_COMPLETE.md)
 
 ## Support & Contact
 
-- **GitHub Issues:** https://github.com/netlox-dev/loxilb-agent/issues
+- **GitHub Issues:** https://github.com/loxilb-io/loxilb-agent/issues
 - **Community Forum:** https://discuss.loxilb.io/
 - **Email:** support@loxilb.io
 - **Slack:** #loxilb-gpu-monitoring

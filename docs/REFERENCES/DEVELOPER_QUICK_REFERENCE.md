@@ -459,7 +459,7 @@ journalctl -u loxilb-ebpf-agent | grep "ring buffer full"
 **Before asking:**
 1. Check [TROUBLESHOOTING.md](TROUBLESHOOTING.md)
 2. Review [Known Issues](IMPLEMENTATION_COMPLETE.md#issues-encountered--solutions)
-3. Check GitHub Issues: https://github.com/netlox-dev/loxilb-agent/issues
+3. Check GitHub Issues: https://github.com/loxilb-io/loxilb-agent/issues
 
 **When reporting issues, include:**
 ```bash

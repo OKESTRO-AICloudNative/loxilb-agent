@@ -29,7 +29,7 @@ docker run -d --name loxilb-agent \
   -v /sys/kernel/debug:/sys/kernel/debug:ro \
   -v /dev/shm:/dev/shm:ro \
   -e ENABLE_VLLM_MONITORING=true \
-  ghcr.io/netlox-dev/loxilb-ebpf-agent:v2.0
+  ghcr.io/loxilb-io/loxilb-agent:v2.0
 
 # 3. Access Prometheus metrics
 curl http://localhost:9090/metrics | grep vllm
@@ -527,7 +527,7 @@ docker logs --tail 100 vllm-server 2>&1 | grep -i error
 
 ## Support
 
-- **GitHub Issues:** https://github.com/netlox-dev/loxilb-agent/issues
+- **GitHub Issues:** https://github.com/loxilb-io/loxilb-agent/issues
 - **Community Slack:** #loxilb-gpu-monitoring
 - **Email:** support@loxilb.io
 
