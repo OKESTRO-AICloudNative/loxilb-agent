@@ -21,7 +21,7 @@ Report suspected vulnerabilities privately using [SECURITY.md](SECURITY.md).
    to merge if you lack permission.
    
 *  Detailed instructions to help new developers setup the development/test environment can be found [here](./README.md#-development)
-*  Contributors can also [email the developers](mailto:loxilb-devel@netlox.io), check [GitHub issues](https://github.com/netlox-dev/loxilb-agent/issues), or visit the LoxiLB [forum](https://www.loxilb.io/forum) or [Slack channel](https://netlox.slack.com/archives/C03J0JSGBAN).
+*  Contributors can also [email the developers](mailto:loxilb-devel@netlox.io), check [GitHub issues](https://github.com/loxilb-io/loxilb-agent/issues), or visit the LoxiLB [forum](https://www.loxilb.io/forum) or [Slack channel](https://netlox.slack.com/archives/C03J0JSGBAN).
 
 ## Worktrees and Linux verification
 

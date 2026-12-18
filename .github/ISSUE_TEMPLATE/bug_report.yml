@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        For suspected vulnerabilities, use the [security policy](https://github.com/netlox-dev/loxilb-agent/security/policy).
+        For suspected vulnerabilities, use the [security policy](https://github.com/loxilb-io/loxilb-agent/security/policy).
         Public reports must omit credentials, workload data and infrastructure identifiers.
   - type: input
     id: revision

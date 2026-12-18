@@ -24,7 +24,7 @@ LoxiLB Agent and its leadership embrace the following values:
 
 ## Maintainers
 
-LoxiLB Agent Maintainers have write access to the [LoxiLB Agent GitHub repository](https://github.com/netlox-dev/loxilb-agent).
+LoxiLB Agent Maintainers have write access to the [LoxiLB Agent GitHub repository](https://github.com/loxilb-io/loxilb-agent).
 They can merge their own patches or patches from others after the DCO sign-off
 and two independent review approvals required by [CONTRIBUTING.md](./CONTRIBUTING.md).
 The current maintainers are listed in [MAINTAINERS.md](./MAINTAINERS.md).

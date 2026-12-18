@@ -262,7 +262,7 @@ spec:
       hostPID: true  # For uprobe attachment
       containers:
       - name: agent
-        image: ghcr.io/netlox-dev/loxilb-ebpf-agent:v2.0
+        image: ghcr.io/loxilb-io/loxilb-agent:v2.0
         securityContext:
           privileged: true
         env:
@@ -288,7 +288,7 @@ spec:
       value: "1"
   
   - name: agent
-    image: ghcr.io/netlox-dev/loxilb-ebpf-agent:v2.0
+    image: ghcr.io/loxilb-io/loxilb-agent:v2.0
     securityContext:
       capabilities:
         add: ["SYS_PTRACE", "SYS_ADMIN"]
@@ -442,7 +442,7 @@ spec:
 ## Contact
 
 **Team:** loxilb-ebpf-agent maintainers  
-**Repository:** [github.com/netlox-dev/loxilb-agent](https://github.com/netlox-dev/loxilb-agent)  
+**Repository:** [github.com/loxilb-io/loxilb-agent](https://github.com/loxilb-io/loxilb-agent)  
 **Questions:** Open a GitHub issue with tag `enhancement:vllm-monitoring`
 
 ---

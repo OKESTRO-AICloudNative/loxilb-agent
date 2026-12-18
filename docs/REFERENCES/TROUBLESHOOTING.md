@@ -740,7 +740,7 @@ When reporting issues, include:
 
 ### Community Support
 
-- GitHub Issues: https://github.com/netlox-dev/loxilb-agent/issues
+- GitHub Issues: https://github.com/loxilb-io/loxilb-agent/issues
 - Slack: #loxilb-gpu-monitoring
 - Email: support@loxilb.io
 

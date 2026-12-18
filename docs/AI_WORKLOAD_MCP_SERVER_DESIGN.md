@@ -1897,7 +1897,7 @@ import (
     "context"
     "encoding/json"
     "net/http"
-    "github.com/netlox-dev/loxilb-agent/pkg/mcp/tools"
+    "github.com/loxilb-io/loxilb-agent/pkg/mcp/tools"
 )
 
 type MCPServer struct {
