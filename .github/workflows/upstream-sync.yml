@@ -1,0 +1,103 @@
+# 원본 저장소(이 포크의 parent)를 이 포크에 자동으로 반영한다.
+# - 기본 브랜치: GitHub 'Sync fork'(merge-upstream). 이 파일 때문에 원본보다 1커밋 앞서므로 원본이 바뀌면 병합 커밋이 생긴다.
+# - 다른 브랜치(INCLUDE_BRANCHES 정규식, 비우면 없음)와 태그: 원본과 같은 커밋을 가리키도록 맞춘다.
+#   원본의 브랜치·태그 목록은 토큰 없이 git ls-remote로 읽는다(원본 조직이 IP 허용 목록을 켜면 토큰을 쓴 API 조회가 막히므로).
+# - 원본에서 들어온 다른 워크플로는 이 포크에서 끈다(원본 전용 러너·비밀값이 필요해 실패하므로).
+# 토큰: 조직 비밀값 FORK_SYNC_TOKEN(Contents·Workflows 쓰기 권한)이 있으면 그것을 쓴다.
+#       없으면 GITHUB_TOKEN을 쓰는데, 원본이 .github/workflows 파일을 고친 변경은 권한 때문에 반영하지 못하고 경고만 남긴다.
+name: 원본 자동 동기화
+
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+env:
+  INCLUDE_BRANCHES: ".*"
+  HAS_SYNC_TOKEN: ${{ secrets.FORK_SYNC_TOKEN != '' }}
+
+jobs:
+  sync:
+    if: github.repository_owner == 'OKESTRO-AICloudNative'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: 원본 확인
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          read -r UP DEF < <(gh api "repos/$GITHUB_REPOSITORY" --jq '"\(.parent.full_name) \(.default_branch)"')
+          echo "UPSTREAM=$UP" >> "$GITHUB_ENV"
+          echo "DEFAULT_BRANCH=$DEF" >> "$GITHUB_ENV"
+          echo "원본: $UP / 기본 브랜치: $DEF / 동기화 토큰: $HAS_SYNC_TOKEN"
+
+      - name: 기본 브랜치 반영
+        env:
+          GH_TOKEN: ${{ secrets.FORK_SYNC_TOKEN || github.token }}
+        run: |
+          set -euo pipefail
+          if OUT=$(gh api -X POST "repos/$GITHUB_REPOSITORY/merge-upstream" -f branch="$DEFAULT_BRANCH" 2>&1); then
+            echo "$OUT" | jq -r '"결과: \(.merge_type) - \(.message)"'
+          elif [ "$HAS_SYNC_TOKEN" != true ] && grep -qiE 'workflow|not accessible by integration' <<<"$OUT"; then
+            echo "::warning::원본이 워크플로 파일을 바꿔 GITHUB_TOKEN으로는 반영할 수 없습니다. 조직 비밀값 FORK_SYNC_TOKEN을 등록하거나 저장소 화면의 Sync fork로 맞춰 주세요. ($OUT)"
+          else
+            echo "::error::기본 브랜치 동기화 실패: $OUT"
+            exit 1
+          fi
+
+      - name: 다른 브랜치와 태그 반영
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.FORK_SYNC_TOKEN || github.token }}
+        run: |
+          set -uo pipefail
+          fail=0
+          report() {  # $1 = 메시지, $2 = API 출력
+            if [ "$HAS_SYNC_TOKEN" != true ] && grep -qiE 'workflow|not accessible by integration' <<<"$2"; then
+              echo "::warning::$1 (워크플로 파일 변경 포함, FORK_SYNC_TOKEN 필요)"
+            else
+              echo "::error::$1: $2"; fail=1
+            fi
+          }
+          sync_refs() {  # $1 = heads | tags
+            git -c credential.helper= ls-remote "--$1" "https://github.com/$UPSTREAM.git" | awk '$2 !~ /\^\{\}$/ { print $2, $1 }' > upstream.txt || { echo "::error::원본 $1 목록을 읽지 못했습니다"; fail=1; return; }
+            gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/$1" --paginate --jq '.[] | "\(.ref) \(.object.sha)"' > fork.txt || { fail=1; return; }
+            while read -r ref sha; do
+              if [ "$1" = heads ]; then
+                name=${ref#refs/heads/}
+                [ "$name" = "$DEFAULT_BRANCH" ] && continue
+                [ -n "$INCLUDE_BRANCHES" ] && [[ "$name" =~ ^(${INCLUDE_BRANCHES})$ ]] || continue
+              fi
+              cur=$(awk -v r="$ref" '$1 == r { print $2 }' fork.txt)
+              [ "$cur" = "$sha" ] && continue
+              if [ -z "$cur" ]; then
+                OUT=$(gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="$ref" -f sha="$sha" 2>&1) && echo "추가: $ref" || report "추가 실패 $ref" "$OUT"
+              else
+                OUT=$(gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/${ref#refs/}" -f sha="$sha" -F force=true 2>&1) && echo "갱신: $ref" || report "갱신 실패 $ref" "$OUT"
+              fi
+            done < upstream.txt
+          }
+          sync_refs heads
+          sync_refs tags
+          exit $fail
+
+      - name: 원본에서 들어온 워크플로 끄기
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows" --paginate \
+            --jq '.workflows[] | select(.state == "active" and (.path | startswith(".github/workflows/")) and .path != ".github/workflows/upstream-sync.yml") | "\(.id) \(.path)"' |
+          while read -r id path; do
+            gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/$id/disable" --silent && echo "끔: $path"
+          done
